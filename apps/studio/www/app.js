@@ -8,6 +8,7 @@ import {displayOptions,changeDisplay,workspaceMenu,initDisplay} from './workspac
 import {switchAngle} from './angles.js';
 import {presetType} from './library-tools.js';
 import {parseCaptions} from './captions.js';
+import {projectMenu,updatePosters,versionBrowser} from './version-browser.js';
 import {effectShelf} from './effect-gallery.js';
 import {icon,adjustmentPanel,readAdjustments,refreshAdjustments,bindWorkspace,showPane,mediaShelf,addMedia,placeMedia,detachPlan} from './desk.js';
 import {actionGate,activeJob,formDrafts,syncControls,musicOrderReason,submitMusic} from './control-state.js';
@@ -125,7 +126,9 @@ function notice(m){if(!m)return;el('notice').textContent=m;el('notice').hidden=f
 function modal(title,html){dialogEpoch++;el('dialog-title').textContent=title;el('dialog-body').innerHTML=html;if(!el('dialog').open)el('dialog').showModal();sync();}
 function dismiss(){dialogEpoch++;el('dialog').close();}
 function safeAction(action){return async(...args)=>{const project=s.p?.id;try{await action(...args);}catch(e){if(s.p?.id!==project&&e.project!==s.p?.id)return;notice(e.message);if(e.status===409&&s.p)await reload().catch(()=>{});}};}
-const renderNav=()=>{el('projects').innerHTML=s.projects.map(p=>btn('open-project',p.title,p.id===s.p?.id?'active':'',p.id)).join('');};
+const renderNav=()=>projectMenu(s.projects,s.p?.id);
+el('project-query').oninput=renderNav;
+el('project-query').parentElement.insertAdjacentHTML('afterbegin',icon('search'));
 function currentResult(project){return s.p?.id===project.id&&project.revision>=s.p.revision;}
 async function refreshList(){const token=++lastList,rows=await api('/api/projects');if(token===lastList){s.projects=rows;renderNav();}}
 async function choose(id,tab='edit'){
@@ -168,6 +171,8 @@ function pageHeading(title,description,topic){
 }
 const toggleDrawer=open=>{
   document.body.classList.toggle('drawer-open',open);
+  if(open)refreshList().catch(e=>notice(e.message));
+  updatePosters(open);
   el('library-toggle').setAttribute('aria-expanded',String(open));
 };
 el('library-toggle').innerHTML=icon('menu');
@@ -1041,6 +1046,8 @@ async function runAction(act,id){
  const go=(pid,tab)=>stillHere()?choose(pid,tab):refreshList();
  const display=(name,html)=>{if(stillHere()&&nonce===dialogEpoch)modal(name,html);};
  switch(act){
+ case 'versions':
+   transport?.pause();return versionBrowser(id,{api,choose,refresh:refreshList,notify:notice});
  case 'open-project':return choose(id);
  case 'mode':return leaveNewMode(id);
  case 'create':case 'create-run':return create(act==='create-run');

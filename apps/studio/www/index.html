@@ -11,7 +11,8 @@
   <aside id="drawer" class="sidebar">
     <div class="brand"><span class="mark" aria-hidden="true"><i></i><i></i><i></i></span><strong>Video Studio</strong></div>
     <button id="new" class="new-project"><span aria-hidden="true">＋</span> 新建工程</button>
-    <h2>最近工程</h2><nav id="projects" aria-label="最近工程"></nav>
+    <label class="project-search"><input type="search" id="project-query" aria-label="搜索本机工程" placeholder="搜索工程"></label>
+    <h2>最近工程 <span id="project-count"></span><small>历史版本</small></h2><nav id="projects" aria-label="最近工程"></nav>
     <div class="side-bottom">
       <button class="help-entry" data-guide="current"><span class="help-symbol" aria-hidden="true">?</span> 使用帮助</button>
       <button id="legacy">历史素材与成片</button><a href="/blind">看片盲评</a><button id="environment">本机与账号</button>

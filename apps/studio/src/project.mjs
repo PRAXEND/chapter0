@@ -1,3 +1,4 @@
+import {projectCard,forkData,describeRevision} from './project-versions.mjs';
 import {readRecording} from './recorded-wave.mjs';
 import {verifiedAngles} from '../www/angles.js';
 import {parseCube,digest,readCube} from './color-grade.mjs';
@@ -550,7 +551,40 @@ export function createStore(root=defaultRoot(),{probeMedia,onRevision}={}) {
       if(changes.profile){if(p.timeline.clips.length)throw fault('已有片段的工程须沿用原时间基准。');p.profile=profileOf(changes.profile);}
     });
   }
-  function list(){return db.prepare('SELECT body FROM projects ORDER BY rowid DESC').all().map(r=>{const p=JSON.parse(r.body);return {id:p.id,title:p.title,mode:p.mode,revision:p.revision,updatedAt:p.updatedAt};}).sort((a,b)=>b.updatedAt.localeCompare(a.updatedAt));}
+  function list(){
+    const rows=[];
+    for(const r of db.prepare('SELECT body FROM projects ORDER BY rowid DESC').iterate())rows.push(projectCard(JSON.parse(r.body)));
+    return rows.sort((a,b)=>b.updatedAt.localeCompare(a.updatedAt));
+  }
+  function versions(id,before=Number.MAX_SAFE_INTEGER){
+    if(!Number.isSafeInteger(before)||before<1)throw fault('请选择有效的历史版本。');
+    const q=db.prepare('SELECT body FROM history WHERE project=? AND revision<? ORDER BY revision DESC LIMIT 25');
+    const rows=[];let prior;
+    for(const r of q.iterate(checkId(id),before)){
+      const now=JSON.parse(r.body);
+      if(prior)rows.at(-1).change=describeRevision(prior,now);
+      if(rows.length===24)return {rows,before:rows.at(-1).revision};
+      rows.push(projectCard(now));prior=now;
+    }
+    if(prior)rows.at(-1).change=describeRevision(prior,null);
+    return {rows,before:null};
+  }
+  async function fork(id,{revision:rev,title,requestId},styles,signal){
+    if(!Number.isSafeInteger(rev)||rev<1||typeof title!=='string'||!title.trim()||title.trim().length>160||
+      !validRequestId(requestId))throw fault('请指定工程版本、副本名称和请求编号。');
+    const fingerprint=intentHash({fork:id,revision:rev,title:title.trim()});
+    function accepted(){
+      const r=db.prepare('SELECT project,fingerprint FROM project_requests WHERE request_id=?').get(requestId);
+      if(!r)return;
+      if(r.fingerprint!==fingerprint)throw fault('该请求已用于另一份工程。',409);
+      return get(r.project);
+    }
+    const prior=accepted();if(prior)return prior;
+    signal?.throwIfAborted();
+    const data=forkData(revision(id,rev),title.trim());
+    const directory=await realpath(paths(id).directory);
+    return loadProject(data,directory,styles,{signal,accepted,requestId,fingerprint});
+  }
   function revision(id,rev){const row=db.prepare('SELECT body FROM history WHERE project=? AND revision=?').get(checkId(id),rev);if(!row)throw fault('工程版本不存在。',404);return JSON.parse(row.body);}
   function snapshot(p,destination=path.join(paths(p.id).directory,'project.vstudio.json')){
     const out=copy(p), dir=path.dirname(destination);
@@ -567,23 +601,33 @@ export function createStore(root=defaultRoot(),{probeMedia,onRevision}={}) {
   function getJob(id){const row=db.prepare('SELECT body FROM jobs WHERE id=?').get(checkId(id));if(!row)throw fault('找不到该任务。',404);return JSON.parse(row.body);}
   async function importSnapshot(file,styles) {
     const {readFile}=await import('node:fs/promises');const data=JSON.parse(await readFile(file,'utf8'));
+    return loadProject(data,await realpath(path.dirname(file)),styles);
+  }
+  async function loadProject(data,directory,styles,request){
     if(data.schema!==1||!Array.isArray(data.assets)||!Array.isArray(data.timeline?.clips))throw fault('工程文件格式无效。');
-    const directory=await realpath(path.dirname(file));const validated=[];
+    const validated=[],signal=request?.signal;
     if(!['topic','script','interview'].includes(data.mode))throw fault('导入工程的类型无效。');
     for(const group of [data.assets,data.timeline.clips]){const ids=group.map(v=>checkId(v.id));if(new Set(ids).size!==ids.length)throw fault('工程含重复编号。');}
     for(const asset of data.assets){
       const name=path.resolve(directory,asset.path);const actual=await realpath(name);
       if(!actual.startsWith(directory+path.sep))throw fault('请从包含 assets 子目录的工程根目录打开。');
-      const hash=createHash('sha256');for await(const block of createReadStream(actual))hash.update(block);
-      if(hash.digest('hex')!==asset.sha256)throw fault('工程素材内容已改变。');
-      validated.push({...asset,...await probeMedia(actual),path:actual});
+      signal?.throwIfAborted();
+      if(!/^[a-f0-9]{64}$/.test(asset.sha256))throw fault('工程素材指纹无效。');
+      validated.push({...asset,path:actual});
     }
     // Publish the imported copy only after the media and all relationships validate.
     const id=randomUUID(), dirs=paths(id);
     try{
       for(const dir of Object.values(dirs))await mkdir(dir,{recursive:true,mode:0o700});
       const assets=[];
-      for(const a of validated){checkId(a.id);const dest=path.join(dirs.assets,a.sha256+path.extname(a.path));await copyFile(a.path,dest,constants.COPYFILE_FICLONE);assets.push({...a,path:dest});}
+      for(const a of validated){
+        signal?.throwIfAborted();checkId(a.id);
+        const dest=path.join(dirs.assets,a.sha256+path.extname(a.path));
+        await copyFile(a.path,dest,constants.COPYFILE_FICLONE);
+        const hash=createHash('sha256');for await(const block of createReadStream(dest,{signal}))hash.update(block);
+        if(hash.digest('hex')!==a.sha256)throw fault('工程素材内容已改变。');
+        assets.push({...a,...await probeMedia(dest,{signal}),path:dest});
+      }
       if(Object.hasOwn(data,'luts')){
         if(!Array.isArray(data.luts)||data.luts.length>64)throw fault('工程调色表目录无效。');
         const list=[];
@@ -604,8 +648,17 @@ export function createStore(root=defaultRoot(),{probeMedia,onRevision}={}) {
         if(!styles)throw fault('打开此工程需要核对随工程保存的风格资料。');
         await styles.restorePortable(p.style,directory,{projectDirectory:dirs.directory});
       }
-      return transaction(()=>persist(p,true));
+      signal?.throwIfAborted();
+      const result=transaction(()=>{
+        if(request){
+          const prior=request.accepted();if(prior)return prior;
+          db.prepare('INSERT INTO project_requests VALUES(?,?,?)').run(request.requestId,id,request.fingerprint);
+        }
+        return persist(p,true);
+      });
+      if(result.id!==id)rmSync(dirs.directory,{recursive:true,force:true});
+      return result;
     }catch(e){rmSync(dirs.directory,{recursive:true,force:true});throw e;}
   }
-  return {root,db,paths,get,list,create,addAsset,addLut,placeRecording,placeScene,mediaShelf,reuseAssets,preview,history:id=>transaction(()=>journal.state(get(id)),true),undo:(id,base)=>playHistory(id,base,false),redo:(id,base)=>playHistory(id,base,true),apply:(id,base,commands,actor)=>apply(id,base,commands,actor),applySceneEdit,setMeta,configure,revision,snapshot,importSnapshot,saveJob,saveCutPair,getJob,listJobs,close:()=>db.close()};
+  return {root,db,paths,get,list,versions,fork,create,addAsset,addLut,placeRecording,placeScene,mediaShelf,reuseAssets,preview,history:id=>transaction(()=>journal.state(get(id)),true),undo:(id,base)=>playHistory(id,base,false),redo:(id,base)=>playHistory(id,base,true),apply:(id,base,commands,actor)=>apply(id,base,commands,actor),applySceneEdit,setMeta,configure,revision,snapshot,importSnapshot,saveJob,saveCutPair,getJob,listJobs,close:()=>db.close()};
 }

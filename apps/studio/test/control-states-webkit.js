@@ -900,5 +900,34 @@ try{
    truth(restored.timeline.clips.find(x=>x.id===added.id).shape==='polygon','撤销只影响图层');
    ok('画面上编排标题与图形、手柄添加顶点、拖动记录关键帧、合成预览、应用与撤销');
  }
+ {
+   const initial=await projectNow();
+   const q=s=>document.querySelector(s);
+   el('library-toggle').click();
+   input('project-query','找不到这个工程');truth(!q('[data-act=open-project]'),'搜索过滤');
+   input('project-query','');await wait(()=>button('versions',b.id),'工程抽屉版本入口');
+   click('versions',b.id);
+   await wait(()=>q('.version-browser .history-preview img')?.naturalWidth,'查看最新版本合成帧',18000);
+   const v=q('.version-browser'),form=v.querySelector('form'),rows=v.querySelectorAll('[data-version]');
+   truth(rows.length>1&&rows[0].getBoundingClientRect().bottom<=rows[1].getBoundingClientRect().top,'版本行不重叠');
+   rows[1].click();
+   const key=Number(rows[1].dataset.version);
+   await wait(()=>v.querySelector('.history-preview span').textContent==='v'+key,'查看旧版',18000);
+   form.elements.cursor.value=3;form.elements.cursor.dispatchEvent(new Event('input'));
+   await wait(()=>!v.querySelector('.history-preview img').hidden,'拖动历史帧',18000);
+   form.elements.compare.click();
+   await wait(()=>v.querySelector('.history-preview span').textContent.startsWith('最新'),'同帧对照',18000);
+   truth(form.querySelector('button[type=submit]').disabled,'比较最新时禁止另存错误版本');
+   form.elements.compare.click();await wait(()=>!v.querySelector('.history-preview img').hidden,'回到所选版本');
+   form.elements.copyName.value='控件测试 · 另存工程';
+   form.querySelector('button[type=submit]').click();
+   await wait(()=>el('current-title').textContent==='控件测试 · 另存工程','旧版本另存',20000);
+   const fork=(await request('/api/projects')).find(k=>k.title==='控件测试 · 另存工程');
+   const copied=await request('/api/projects/'+fork.id);
+   truth(copied.forkedFrom.revision===key&&copied.id!==b.id&&copied.revision===1&&
+     !(copied.settings.shareFrames||copied.settings.shareTranscript||copied.settings.cloudEnabled),'另存的工程授权隔离');
+   truth(initial.revision===(await projectNow()).revision,'另存不影响原工程');
+   ok('本机工程搜索、历史版本、帧定位和另存独立工程');
+ }
  report({passed:true,checks:checked});
 }catch(error){report({error:error.message,phase:document.querySelector('.rh-status small,.style-screen output')?.textContent,video:[...document.querySelectorAll('#project-monitor video')].map(v=>[v.readyState,v.networkState,v.paused,v.seeking,v.currentTime,v.duration,v.error?.code,v.style.display]),checks:checked,screen:document.getElementById('current-title')?.textContent,notice:document.getElementById('notice')?.textContent,monitor:el('monitor-status')?.textContent,frame:el('monitor-seek')?.value});}

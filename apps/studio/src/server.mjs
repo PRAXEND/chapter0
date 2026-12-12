@@ -146,7 +146,7 @@ export async function startStudio({root=defaultRoot(),port=0,legacyRoot,dependen
       }
       if(parts[0]!=='api'){
         const name=url.pathname==='/'?'index.html':url.pathname.slice(1);
-        const pageFiles=['index.html','app.js','motion-clock.js','timeline-player.js','timeline.js','studio.css','timeline.css','workbench.css','guide.js','guide-data.js','guide-controls.js','control-state.js','retime.js','speed-room.js','clip-automation.js','advanced-inspector.js','advanced-inspector.css','adjustments.js','desk.js','splice.js','workspace.js','tracks.js','track-panel.js','precision.js','paired-cut.js','monitor-tools.js','monitor-guides.js','plane-editor.js','voice-room.js','voice-input.js','punch-processor.js','envelopes.js','envelope-editor.js','mask-editor.js','effect-plans.js','effect-gallery.js','frame-tools.js','color-grade.js','color-room.js','caption-room.js','captions.js','library-tools.js','library-room.js','export-model.js','export-room.js','audio-meter.js','clip-rhythm.js','rhythm-room.js','style-desk.js','settings-desk.js','media-page.js','angles.js','graphic-layer.js','graphic-room.js','canvas-tools.js','canvas-room.js','camera-room.js','glass.css'];
+        const pageFiles=['index.html','app.js','motion-clock.js','timeline-player.js','timeline.js','studio.css','timeline.css','workbench.css','guide.js','guide-data.js','guide-controls.js','control-state.js','retime.js','speed-room.js','clip-automation.js','advanced-inspector.js','advanced-inspector.css','adjustments.js','desk.js','splice.js','workspace.js','tracks.js','track-panel.js','precision.js','paired-cut.js','monitor-tools.js','monitor-guides.js','plane-editor.js','voice-room.js','voice-input.js','punch-processor.js','envelopes.js','envelope-editor.js','mask-editor.js','effect-plans.js','effect-gallery.js','frame-tools.js','color-grade.js','color-room.js','caption-room.js','captions.js','library-tools.js','library-room.js','export-model.js','export-room.js','audio-meter.js','clip-rhythm.js','rhythm-room.js','style-desk.js','settings-desk.js','media-page.js','version-browser.js','angles.js','graphic-layer.js','graphic-room.js','canvas-tools.js','canvas-room.js','camera-room.js','glass.css'];
         const helpImage=/^guide\/(new|edit|inspector|advanced|assets|style|settings|deliver|tools|blind)\.jpg$/.test(name);
         if((!pageFiles.includes(name)&&!helpImage)||method!=='GET')throw fault('页面不存在。',404);
         res.setHeader('Content-Type',helpImage?'image/jpeg':name.endsWith('.css')?'text/css; charset=utf-8':name.endsWith('.js')?'text/javascript; charset=utf-8':'text/html; charset=utf-8');
@@ -229,6 +229,26 @@ export async function startStudio({root=defaultRoot(),port=0,legacyRoot,dependen
         if(!id&&method==='POST'){const b=await readJson(req);b.style=await pinnedStyle(styles,b.style);return json(res,disclose(store.create(b)),201);}
         if(!id)throw fault('缺少工程编号。');
         const p=store.get(id);
+        if(action==='versions'&&!part&&method==='GET'){
+          const before=url.searchParams.has('before')?Number(url.searchParams.get('before')):undefined;
+          return json(res,store.versions(id,before));
+        }
+        if(['version-frame','fork'].includes(action)&&method==='POST'&&!part){
+          const b=await readJson(req),controller=new AbortController();
+          const abort=()=>{if(!res.writableEnded)controller.abort();};
+          res.once('close',abort);
+          try{
+            if(action==='fork')return json(res,disclose(await store.fork(id,b,styles,controller.signal)),201);
+            if(!Number.isSafeInteger(b.revision)||b.revision<1||!Number.isSafeInteger(b.frame)||b.frame<0)
+              throw fault('请选择有效的版本和预览帧。');
+            const source=store.revision(id,b.revision);
+            if(!activeClips(source).some(c=>!c.hidden&&c.enabled!==false&&b.frame<c.start+c.duration))
+              throw fault('预览帧超出此版本的范围。');
+            const still=await drafts.still(source,b.frame,controller.signal,null,{key:'history-960-1',quality:'proxy'});
+            const bytes=await readFile(path.join(store.paths(id).cache,'drafts',still.name));
+            res.writeHead(200,{'Content-Type':'image/jpeg','Cache-Control':'no-store'});return res.end(bytes);
+          }finally{res.off('close',abort);}
+        }
         if(action==='revisions'&&method==='GET'){
           const streams=subscribers.get(id)||new Set();
           subscribers.set(id,streams);streams.add(res);
