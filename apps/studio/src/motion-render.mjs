@@ -167,5 +167,5 @@ export async function prepareMotionOverlay(layers,profile,{work,directory,projec
   }
   // Captions retain their higher track regardless of the order in which timeline edits inserted them.
   await paintAss([...ordinary,...layers.filter(c=>c.track==='caption')]);
-  return {inputs,filter:filters.join(';'),map:'['+current+']',info:{clips:presets.size,uniqueFrames:states.size,...raster}};
+  return {inputs,nextInput:inputIndex,filter:filters.join(';'),map:'['+current+']',info:{clips:presets.size,uniqueFrames:states.size,...raster}};
 }

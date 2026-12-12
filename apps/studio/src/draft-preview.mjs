@@ -13,7 +13,7 @@ import {windowIdentity,timelineFrames} from './playback-identity.mjs';
 // Projects can be reopened at the same revision after upgrading the compositor.
 const inputs=['../www/motion-anchor.js','./audio-channel.mjs','../www/mix-routing.js','./type-motion.mjs','../www/type-design.js','./lens-effects.mjs','../www/lens-effects.js','../www/layer-links.js','./path-matte.mjs','../www/mask-path.js','./metal-preview.mjs','../scripts/metal-preview.swift','../www/frame-clock.js','./playback-identity.mjs','./draft-preview.mjs','./preview-parts.mjs','./mix-bus.mjs','../www/canvas-tools.js','./grade-diagnostic.mjs','./retime-audio.mjs','./color-grade.mjs','../www/color-grade.js','./envelopes.mjs','../www/envelopes.js','./proxies.mjs','../www/tracks.js','./adjustments.mjs','../www/adjustments.js','./media.mjs','./motion-components.mjs','./motion-dom.mjs','./motion-render.mjs','./motion-font.mjs',
   './motion-jsx.generated.mjs','../scripts/motion-webkit.swift','../www/motion-clock.js',
-  './presentation.mjs','../www/clip-automation.js','../www/retime.js','./clip-mask.mjs','./clip-edit.mjs','./framing.mjs','./news-effects.mjs','./graphic-keys.mjs','./text-tracks.mjs','./polygon.mjs','./viewport.mjs'];
+  './presentation.mjs','./portrait-paper.mjs','../www/clip-automation.js','../www/retime.js','./clip-mask.mjs','./clip-edit.mjs','./framing.mjs','./news-effects.mjs','./graphic-keys.mjs','./text-tracks.mjs','./polygon.mjs','./viewport.mjs'];
 const rendererVersion=Promise.all(inputs.map(name=>readFile(new URL(name,import.meta.url)))).then(parts=>{
   const hash=createHash('sha256').update(os.release());
   for(const bytes of parts)hash.update(bytes);
@@ -145,7 +145,7 @@ export function draftPreviews(store,media){
       }
       const render=mode==='window'&&media.renderPreviewWindow||media.renderProject;
       const parts=mode==='window'&&!frozenPicture&&media.fileHash&&media.renderPreviewWindow?
-        previewParts(folder,stamp.picture,stamp.mix,media.fileHash,signal):null;
+        previewParts(folder,stamp.picture,stamp.mix,media.fileHash,signal,await rendererVersion):null;
       const result=await render(scaled,{directory,output,proxies,preview:true,window:{fromFrame,toFrame},signal,frozenPicture,parts});
       if(mode==='window'&&media.renderPreviewWindow&&toFrame<length){
         // A prepared region includes its priming headers. Plain MP4 remains

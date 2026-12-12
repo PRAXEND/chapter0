@@ -1,12 +1,12 @@
 import {lstat,link,readFile,rename,unlink,writeFile} from 'node:fs/promises';
-import {randomUUID} from 'node:crypto';
+import {randomUUID,createHash} from 'node:crypto';
 import path from 'node:path';
 
 // Immutable file links avoid a second video encode and do not copy large
 // picture files. Never read the old audio stream from a video link. Check
 // stored hashes before reuse, including on a reopen.
-export const partFile=/^(?:picture-[\da-f]{64}\.mp4|mix-[\da-f]{64}\.wav)(\.sha256)?$/;
-export function previewParts(folder,picture,mix,fileHash,signal){
+export const partFile=/^(?:(?:picture|paper)-[\da-f]{64}\.mp4|mix-[\da-f]{64}\.wav)(\.sha256)?$/;
+export function previewParts(folder,picture,mix,fileHash,signal,renderer=''){
   function part(name){
     const file=path.join(folder,name),label=file+'.sha256';
     async function get(){
@@ -36,7 +36,10 @@ export function previewParts(folder,picture,mix,fileHash,signal){
     }
     return {get,publish};
   }
-  return {picture:part('picture-'+picture+'.mp4'),mix:part('mix-'+mix+'.wav')};
+  // Only the generated texture can survive a change in copy. Its key
+  // includes the renderer and exact drawing instructions, never a user ID.
+  const paper=input=>part('paper-'+createHash('sha256').update(renderer).update(input).digest('hex')+'.mp4');
+  return {picture:part('picture-'+picture+'.mp4'),mix:part('mix-'+mix+'.wav'),paper};
 }
 
 // Names are derived from the edit, not from the bytes written to disk. Keep

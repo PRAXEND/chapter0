@@ -3,8 +3,12 @@
 // export and the complete editor instead of the isolated playback component.
 // '1080 1 auto editor cold' starts from the first still with no rendered
 // windows. Report cold start separately, keep the same streaming limits.
+// v8-portrait and v8-landscape add real news or explainer JSX across
+// a boundary and in the final window. Both use widescreen HD sources.
 // Generated sources only. Measures presented frame callbacks, not physical display or speaker latency.
-import {editorMonitor} from '../test/editor-playback-webkit.js';
+import {componentClip} from '../src/motion-components.mjs';
+import {contentStage} from '../www/motion-clock.js';
+import {editorMonitor,playbackWitness} from '../test/editor-playback-webkit.js';
 import {execFile,execFileSync} from 'node:child_process';
 import assert from 'node:assert/strict';
 import path from 'node:path';
@@ -25,14 +29,17 @@ const store=server.store;
 const proxies=createProxyStore(store,media),drafts=draftPreviews(store,media),player=timelinePlayback(store,media,drafts,proxies);
 const {signal}=new AbortController();
 const spec=process.argv[2]||'1080',uhd=spec.startsWith('uhd'),n=spec.endsWith('single')?1:2;
-assert.ok(['1080','single','uhd','uhd-single'].includes(spec));
+const vertical=spec==='v8-portrait',styled=spec.startsWith('v8-');
+assert.ok(['1080','single','uhd','uhd-single','v8-portrait','v8-landscape'].includes(spec));
 const width=uhd?3840:1920,height=uhd?2160:1080;
 process.env.VIDEO_STUDIO_MOTION_CACHE=path.join(dir,'motion-cache');
 const ff=await requiredTool('ffmpeg');
 const log=(type,details)=>{console.log(JSON.stringify({type,...details}));};
 const run=async(type,f)=>{let start=performance.now();let v=await f();log(type,{ms:Math.round(performance.now()-start)});return v;};
 try{
- const {id}=store.create({mode:'script',profile:{width,height,fps:30}});
+ const profile={width:vertical?height:width,height:vertical?width:height,fps:30};
+ const style=styled?{id:vertical?'henry-hot-news':'henry-technical-explainer',version:8}:undefined;
+ const {id}=store.create({mode:'script',profile,...(styled?{style,title:'运动和颜色',settings:{sceneSound:false}}:{})});
  const assets=[];
  for(let k=0;k<n;k++){
   const file=path.join(dir,'input'+k+'.mp4');
@@ -48,12 +55,20 @@ try{
     {id:'m'+i,track:'music',assetId:assets[1].id,gain:.13});
   for(const c of clips)commands.push({op:'add',clip:{...c,start:i*180,duration:180}});
  }
+ if(styled){
+   for(const start of [162,1670]){
+     commands.push({op:'add',clip:componentClip({
+       id:'jsx'+start,componentId:vertical?'hot-reaction-text':'impact-title',start,duration:54,
+       props:vertical?{text:'开始转向'}:{title:'运动与颜色',label:'校准'}
+     },contentStage(profile,style))});
+   }
+ }
  let p=store.apply(id,store.get(id).revision,commands);
  const rounds=Number(process.argv[3]||1);
  if(!Number.isInteger(rounds)||rounds<1||rounds>30)throw Error('测试轮数须为 1 到 30。');
  const quality=process.argv[4]||'auto',editor=process.argv[5]==='editor',cold=process.argv[6]==='cold';
  if(cold)assert.ok(rounds===1&&editor&&!uhd,'cold requires a single HD editor run');
- log('sequence',{layers:n,input:p.profile,preview:previewProject(p,quality).profile,quality,editor,cold});
+ log('sequence',{layers:n,input:p.profile,preview:previewProject(p,quality).profile,quality,editor,cold,...(styled?{style}:{})});
  if(quality==='proxy')for(const a of assets)assert.ok((await proxies.apply(p,{id:a.id,op:'prepare'},signal)).ready);
  if(uhd&&quality==='auto'){
    await run('background-proxies',async()=>{
@@ -148,6 +163,7 @@ try{
      // Both count toward the gap threshold. The native frame counters are
      // reported independently and checked even when callbacks are coalesced.
      let paint=last;
+     const witness=${process.env.VIDEO_STUDIO_PROBE_CLOCK==='1'?'('+playbackWitness.toString()+')(panel)':'null'};
      for(const v of panel.querySelectorAll('video')){
        for(const event of ['stalled','waiting'])v.addEventListener(event,()=>{
          if(transport.playing)waiting.push([event,transport.displayedFrame,v.currentTime,v.readyState]);
@@ -169,6 +185,7 @@ try{
        last=current;frame=f;
      }
      const result={quality,cold,stream,first,frame,elapsed:now()-start-first,max,over,seams,paints,waiting,seeks:seeks.map(Math.round),slow:transport.perSeek?.filter((_,i)=>seeks[i]>=100),seekP95:cold?null:seeks.sort((a,b)=>a-b)[18],counts:st.counts};
+     if(witness)result.events=witness();
      transport.destroy();send(result);
    }catch(error){send({error:String(error),stack:error.stack});}
  `);

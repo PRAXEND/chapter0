@@ -122,3 +122,44 @@ test('local window survives unrelated edits, stale receipts fail, audio and pict
   await writeFile(a.path,'corrupt');
   await assert.rejects(read(),/指纹/);
 });
+
+test('v8 caption changes reuse only the texture, verify its bytes and never serve the old copy',
+  {skip:os.availableParallelism()<3||process.env.VIDEO_STUDIO_SERIAL_PAPER==='1'},async t=>{
+  const dir=await mkdtemp(path.join(os.tmpdir(),'studio-texture-'));
+  const store=createStore(dir,{probeMedia:media.probeMedia});
+  const drafts=draftPreviews(store,media),player=timelinePlayback(store,media,drafts);
+  t.after(async()=>{await drafts.close();store.close();await rm(dir,{recursive:true,force:true});});
+  const source=path.join(dir,'source.mp4'),ff=await requiredTool('ffmpeg');
+  execFileSync(ff,[...ffBase,'-f','lavfi','-i','testsrc2=s=320x180:r=30:d=3','-c:v','libx264',source]);
+  const {id}=store.create({mode:'script',profile:{width:270,height:480,fps:30},
+    style:{id:'henry-hot-news',version:8},title:'核验文字'});
+  const a=await store.addAsset(id,source);
+  let p=store.apply(id,store.get(id).revision,[
+    {op:'add',clip:{id:'a',track:'video',assetId:a.id,start:0,duration:90}},
+    {op:'add',clip:{id:'line',track:'caption',start:0,duration:60,text:'第一句'}}
+  ]);
+  const folder=path.join(store.paths(id).cache,'drafts');
+  const {signal}=new AbortController();
+  async function check(text){
+    if(text)p=store.apply(id,p.revision,[{op:'update',id:'line',changes:{text}}]);
+    const d=await player.describe(p,{mode:'play',frame:0,revision:p.revision,signal});
+    const file=path.join(folder,d.name);
+    const caption=execFileSync(ff,[...ffBase,'-ss','0.5','-i',file,'-vf','crop=270:140:0:316',
+      '-frames:v','1','-an','-f','hash','-hash','sha256','-'],{encoding:'utf8'});
+    const textures=(await readdir(folder)).filter(v=>/^paper-.*\.mp4$/.test(v)).sort();
+    const receipts=await Promise.all(textures.map(async name=>{
+      const disk=path.join(folder,name);
+      return {disk,ino:(await stat(disk)).ino,sha256:await media.fileHash(disk)};
+    }));
+    return {caption,receipts};
+  }
+  const first=await check(),next=await check('这是修改后的内容');
+  assert.notEqual(first.caption,next.caption);
+  assert.ok(first.receipts.length>=2);
+  assert.deepEqual(next.receipts,first.receipts);
+  await writeFile(next.receipts[0].disk,'truncated');
+  const last=await check('需要恢复底纹');
+  assert.notEqual(last.caption,next.caption);
+  assert.equal(last.receipts[0].sha256,first.receipts[0].sha256);
+  assert.deepEqual(last.receipts.slice(1),first.receipts.slice(1));
+});

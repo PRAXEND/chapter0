@@ -14,11 +14,11 @@ import {animatedLayer,volumeFilter} from './envelopes.mjs';
 import {decibels,outputView,laneOf,lanesOf,audioRole} from '../www/tracks.js';
 import {validateAdjustments,hasAlpha} from '../www/adjustments.js';
 import {transformSource,grade,matteChain,audioFilters,mergeAlpha} from './adjustments.mjs';
-import {fileURLToPath} from 'node:url';
-import {portraitLayout,portraitScript,portraitGraph,portraitEnding} from './presentation.mjs';
+import {withPortraitPaper,writePaper} from './portrait-paper.mjs';
+import {portraitLayout,portraitGraph,portraitEnding} from './presentation.mjs';
 import {shakeFilter,newsTransition} from './news-effects.mjs';
 import {activeStyleMusicCredit} from './style-audio.mjs';
-import { stat, mkdir, writeFile, rename, link, unlink, symlink } from 'node:fs/promises';
+import { stat, mkdir, writeFile, rename, link, unlink } from 'node:fs/promises';
 import { createHash } from 'node:crypto';
 import { createReadStream } from 'node:fs';
 import path from 'node:path';
@@ -470,31 +470,33 @@ async function readSources(project,relevant,directory,fps,signal){
   return media;
 }
 
-async function pictureLayers(project,{work,directory,profile,layout,fromFrame,toFrame,projectLength,clips,signal,firstInput=2}){
+async function pictureLayers(project,{work,directory,profile,layout,fromFrame,toFrame,projectLength,clips,signal,firstInput=2,preparing}){
   const fps=profile.fps;
   const layers = clips.filter(c => !c.adjustment && ['caption', 'graphic'].includes(c.track) && c.start < toFrame && c.start + c.duration > fromFrame);
   const stageLayers=layout||project.settings?.captionDisplay==='sidecar'?layers.filter(c=>c.track!=='caption'):layers;
   const freeCaptions=layout&&project.settings?.captionDisplay!=='sidecar'&&layers.filter(c=>c.track==='caption'&&c.portraitPlacement==='free');
   if(freeCaptions?.length)await writeFile(path.join(work,'placed-captions.ass'),createAss(freeCaptions,project.profile));
-  if (layout) {
-    await symlink(fileURLToPath(new URL('./fonts',import.meta.url)),path.join(work,'fonts'));
-    await writeFile(path.join(work,'portrait.ass'),portraitScript(project,layout,fromFrame,toFrame,projectLength));
-  }
+  if(layout&&!preparing)await writePaper(work,project,layout,fromFrame,toFrame,projectLength);
   let motion;
   if (stageLayers.some(c => c.track === 'graphic' && c.motion)) {
     const {prepareMotionOverlay} = await import('./motion-render.mjs');
     motion = await prepareMotionOverlay(stageLayers, profile, {work, directory, projectId: project.id, fromFrame, toFrame, signal,firstInput});
   } else if (stageLayers.length) await writeFile(path.join(work, 'layers.ass'), createAss(stageLayers, profile));
   const overlay = fromFrame ? `settb=${baseText(fps)},setpts=N+${fromFrame},ass=layers.ass,setpts=N` : 'ass=layers.ass';
+  // Keep JSX and backdrop work independent. The prepared paper, if
+  // available, is the last input so recovery cannot renumber motion layers.
+  const paper=await preparing;
+  signal?.throwIfAborted();
+  const paperInput=paper?.length?(motion?.nextInput??firstInput):null;
   let map=motion?.map??'0:v:0';
   let filters=motion?['-filter_complex',motion.filter]:stageLayers.length?['-vf',overlay]:[];
   if(layout){
     const base=motion?.map || (stageLayers.length?'[vstage]':'[0:v]');
     const before=motion?.filter || (stageLayers.length?'[0:v]'+overlay+'[vstage]':'');
-    filters=['-filter_complex',[before,portraitGraph(project,layout,base,fromFrame,projectLength,toFrame,Boolean(freeCaptions?.length),profile.master10)].filter(Boolean).join(';')];
+    filters=['-filter_complex',[before,portraitGraph(project,layout,base,fromFrame,projectLength,toFrame,Boolean(freeCaptions?.length),profile.master10,paperInput)].filter(Boolean).join(';')];
     map='[outportrait]';
   }
-  return {layers,motion,filters,map};
+  return {layers,motion,filters,map,paper};
 }
 
 // Render only the requested picture. Reuse the same picture span, ASS, native JSX and
@@ -541,6 +543,20 @@ export function renderPreviewWindow(project,options){
   return render(project,{...options,preview:true},options.frozenPicture,options.proxies,options.parts);
 }
 
+// Both jobs write distinct files into one render scratch directory. Reap
+// the sibling on failure before the owner removes that directory.
+async function concurrentLayers(footage,overlays,signal){
+  const controller=new AbortController();
+  const cancel=signal?AbortSignal.any([signal,controller.signal]):controller.signal;
+  const tasks=[footage(cancel),overlays(cancel)];
+  try{return await Promise.all(tasks);}
+  catch(error){
+    controller.abort();
+    await Promise.allSettled(tasks);
+    throw error;
+  }
+}
+
 async function render(project, { directory, output, preview = false, format='h264', window, signal, onProgress = () => {} }, frozenPicture, proxies, parts) {
   project=outputView(project);
   const prores=format==='prores',hevc=format==='hevc';
@@ -563,25 +579,37 @@ async function render(project, { directory, output, preview = false, format='h26
   const media=await readSources(project,relevant,directory,fps,signal),pictures=pictureSources(media,proxies);
   const srtPath = output.slice(0, -4) + '.srt';
   await mkdir(path.dirname(output), { recursive: true });
-  const result = await scratch(path.dirname(output), async work => {
+  const result=await scratch(path.dirname(output),work=>withPortraitPaper({
+    work,project,parts,layout:prores||frozenPicture||cachedPicture?null:layout,
+    from:fromFrame,to:toFrame,total:projectLength,ffmpeg,signal
+  },async preparing=>{
     await prepareGrades(project,spans.flatMap(s=>[...(s.layers||[s.top,s.under].filter(Boolean)),...s.grades||[]]),work,signal);
-    let gpu=false;
-    for (const [i, span] of spans.entries()) {
-      onProgress((i / spans.length) * 0.45);
-      const file=path.join(work,`span-${i}.mp4`);
-      if(parts&&spans.length===1&&length>=8)
-        gpu=await metalPreview(span,pictures,profile,file,signal);
-      if(!gpu)await renderSpan(span,pictures,{...profile,interactive:!!parts},ffmpeg,file,signal);
-    }
-    onProgress(0.45);
-    const picture = cachedPicture || frozenPicture || await assemblePicture(spans, work, {...profile,interactive:!!parts}, ffmpeg, melt, signal);
-    onProgress(0.6);
-    const mix = cachedMix || await renderMix(audible, media, work, fps, mixStart, mixEnd, ffmpeg, signal, layout && portraitEnding(projectLength,fps),project.timeline.master);
+    const footage=async signal=>{
+      let gpu=false;
+      for (const [i, span] of spans.entries()) {
+        onProgress((i / spans.length) * 0.45);
+        const file=path.join(work,`span-${i}.mp4`);
+        if(parts&&spans.length===1&&length>=8)
+          gpu=await metalPreview(span,pictures,profile,file,signal);
+        if(!gpu)await renderSpan(span,pictures,{...profile,interactive:!!parts},ffmpeg,file,signal);
+      }
+      onProgress(0.45);
+      const picture = cachedPicture || frozenPicture || await assemblePicture(spans, work, {...profile,interactive:!!parts}, ffmpeg, melt, signal);
+      onProgress(0.6);
+      const mix = cachedMix || await renderMix(audible, media, work, fps, mixStart, mixEnd, ffmpeg, signal, layout && portraitEnding(projectLength,fps),project.timeline.master);
+      return {gpu,picture,mix};
+    };
     // A verified frozen picture may supply only video. Always rebuild the mix and its ducking
     // from this revision. The playback route has matched every visible layer and the end clock.
-    const {layers,motion,filters,map}=frozenPicture||cachedPicture
+    const overlays=async signal=>frozenPicture||cachedPicture
       ? {layers:clips.filter(c=>c.track==='caption'),filters:[],map:'0:v:0'}
-      : await pictureLayers(project,{work,directory,profile,layout,fromFrame,toFrame,projectLength,clips,signal});
+      : await pictureLayers(project,{work,directory,profile,layout,fromFrame,toFrame,projectLength,clips,signal,preparing});
+    // An interactive window is short. Keep the long-form composition
+    // sequential to bound concurrent graphics and decoder memory.
+    const fast=parts&&length<=Math.ceil(6*fps)&&width*height<=1920*1080&&
+      !cachedPicture&&!frozenPicture&&clips.some(c=>c.motion&&c.start<toFrame&&c.start+c.duration>fromFrame);
+    const [{gpu,picture,mix},{layers,motion,filters,map,paper}]=fast
+      ?await concurrentLayers(footage,overlays,signal):[await footage(signal),await overlays(signal)];
     await writeFile(path.join(work,'captions.srt'),createSrt(layers,fps,{fromFrame,toFrame}));
     const final=path.join(work,prores?'final.mov':'final.mp4');
     const mbps=preview?0:(project.settings?.videoMbps??0);
@@ -600,7 +628,7 @@ async function render(project, { directory, output, preview = false, format='h26
     const inWindow=clips.filter(c=>c.start<toFrame&&c.start+c.duration>fromFrame);
     const trackCredit=activeStyleMusicCredit({...project,timeline:{...project.timeline,clips:inWindow}});
     const seek=frozenPicture&&fromFrame?['-ss',rounded(Math.max(0,fromFrame/fps-0.000001))]:[];
-    await run(ffmpeg, [...ffBase, ...seek, ...inputArgs(picture), ...inputArgs(mix), ...(motion?.inputs ?? []), ...filters, '-map', map, '-map', '1:a:0', ...encoding, ...colorTags, ...mixWindow, ...(trackCredit?['-metadata','comment='+trackCredit.line]:[]), ...(prores?['-c:a','pcm_s24le']:['-c:a','aac','-b:a','192k']),'-ar','48000','-movflags','+faststart',...muxClock(fps), '-t', rounded(length / fps), final], { cwd: work, signal });
+    await run(ffmpeg, [...ffBase, ...seek, ...inputArgs(picture), ...inputArgs(mix), ...(motion?.inputs ?? []), ...(paper||[]), ...filters, '-map', map, '-map', '1:a:0', ...encoding, ...colorTags, ...mixWindow, ...(trackCredit?['-metadata','comment='+trackCredit.line]:[]), ...(prores?['-c:a','pcm_s24le']:['-c:a','aac','-b:a','192k']),'-ar','48000','-movflags','+faststart',...muxClock(fps), '-t', rounded(length / fps), final], { cwd: work, signal });
     const info = await probeMedia(final, { signal });
     if (!info.hasAudio || info.width !== width || info.height !== height || Math.abs(info.duration - length / fps) > 1 / fps || (info.frames && info.frames !== length)) throw new Error('导出结果与工程的帧数或规格不符');
     const sha256 = await fileHash(final,{signal});
@@ -618,8 +646,8 @@ async function render(project, { directory, output, preview = false, format='h26
     }
     if(parts)await Promise.all([!cachedPicture&&parts.picture.publish(output,sha256),!cachedMix&&parts.mix.publish(mix)]);
     onProgress(1);
-    return { videoPath: output, srtPath, sha256, duration: info.duration, frames: length, engine: gpu?'metal':melt ? 'mlt' : 'ffmpeg', revision: project.revision, ...(motion && {motion: motion.info}), ...(window && { window: { fromFrame, toFrame } }) };
-  });
+    return { videoPath: output, srtPath, sha256, duration: info.duration, frames: length, engine: gpu?'metal':melt ? 'mlt' : 'ffmpeg', revision: project.revision, ...(paper?.length&&{parallelPaper:true}), ...(motion && {motion: motion.info}), ...(window && { window: { fromFrame, toFrame } }) };
+  }));
   return result;
 }
 

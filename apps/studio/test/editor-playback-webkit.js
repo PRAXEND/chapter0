@@ -65,3 +65,36 @@ export async function editorMonitor(quality,cold=false){
   };
   return {panel,transport,state};
 }
+
+// Enabled only for timing investigations. Keep the event loop, media clock
+// and visibility readings separate from pass/fail. No change to the player.
+export function playbackWitness(panel){
+  const events={timers:[],media:[],visibility:[]};
+  const now=()=>performance.now(),at=now();
+  let nextJS=at,lastVideo=at,shown=0,done=false,watch;
+  const visibility=()=>events.visibility.push([Math.round(now()-at),document.visibilityState]);
+  visibility();document.addEventListener('visibilitychange',visibility);
+  const timerId=setInterval(()=>{
+    const t=now();
+    if(t-nextJS>=60)events.timers.push([Math.round(t-at),Math.round(t-nextJS)]);
+    nextJS=t;
+  },20);
+  const video=Array.from(panel.querySelectorAll('video')).find(v=>v.src.startsWith('blob:')&&!v.paused);
+  function trace(_,meta){
+    if(done)return;
+    const time=now();
+    if(time-lastVideo>=65)events.media.push({at:Math.round(time-at),gap:Math.round(time-lastVideo),
+      mediaMs:Math.round(meta.mediaTime*1000),presented:meta.presentedFrames-shown,
+      ready:video.readyState,clockDeltaMs:Math.round((video.currentTime-meta.mediaTime)*1000)});
+    shown=meta.presentedFrames;lastVideo=time;
+    watch=video.requestVideoFrameCallback(trace);
+  }
+  watch=video?.requestVideoFrameCallback?.(trace);
+  return ()=>{
+    done=true;
+    if(watch!=null)video.cancelVideoFrameCallback?.(watch);
+    clearInterval(timerId);
+    document.removeEventListener('visibilitychange',visibility);
+    return events;
+  };
+}
