@@ -1,3 +1,4 @@
+import {sequenceEditor} from './sequence-source.mjs';
 import {projectCard,forkData,describeRevision} from './project-versions.mjs';
 import {readRecording} from './recorded-wave.mjs';
 import {verifiedAngles} from '../www/angles.js';
@@ -660,5 +661,6 @@ export function createStore(root=defaultRoot(),{probeMedia,onRevision}={}) {
       return result;
     }catch(e){rmSync(dirs.directory,{recursive:true,force:true});throw e;}
   }
-  return {root,db,paths,get,list,versions,fork,create,addAsset,addLut,placeRecording,placeScene,mediaShelf,reuseAssets,preview,history:id=>transaction(()=>journal.state(get(id)),true),undo:(id,base)=>playHistory(id,base,false),redo:(id,base)=>playHistory(id,base,true),apply:(id,base,commands,actor)=>apply(id,base,commands,actor),applySceneEdit,setMeta,configure,revision,snapshot,importSnapshot,saveJob,saveCutPair,getJob,listJobs,close:()=>db.close()};
+  const placeSequence=sequenceEditor({get,revision,paths,apply});
+  return {root,db,paths,get,list,versions,placeSequence,fork,create,addAsset,addLut,placeRecording,placeScene,mediaShelf,reuseAssets,preview,history:id=>transaction(()=>journal.state(get(id)),true),undo:(id,base)=>playHistory(id,base,false),redo:(id,base)=>playHistory(id,base,true),apply:(id,base,commands,actor)=>apply(id,base,commands,actor),applySceneEdit,setMeta,configure,revision,snapshot,importSnapshot,saveJob,saveCutPair,getJob,listJobs,close:()=>db.close()};
 }

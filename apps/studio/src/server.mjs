@@ -90,7 +90,7 @@ export async function startStudio({root=defaultRoot(),port=0,legacyRoot,dependen
   const store=createStore(root,{probeMedia:dependencies.probeMedia||media.probeMedia,onRevision});
   store.db.exec('CREATE TABLE IF NOT EXISTS studio_preferences (key TEXT PRIMARY KEY, value TEXT NOT NULL)');
   const styles=dependencies.styles||createStyleLibrary(root);
-  const artwork=trackArtwork();
+  const artwork=trackArtwork(),versionsInFlight=new Map();
   const shortlist=sourceSelection(store,dependencies.sourceSelection);
   const drafts=draftPreviews(store,dependencies.media||media);
   const proxies=createProxyStore(store,dependencies.media||media);
@@ -233,11 +233,19 @@ export async function startStudio({root=defaultRoot(),port=0,legacyRoot,dependen
           const before=url.searchParams.has('before')?Number(url.searchParams.get('before')):undefined;
           return json(res,store.versions(id,before));
         }
-        if(['version-frame','fork'].includes(action)&&method==='POST'&&!part){
+        if(['version-frame','fork','sequence'].includes(action)&&method==='POST'&&!part){
           const b=await readJson(req),controller=new AbortController();
           const abort=()=>{if(!res.writableEnded)controller.abort();};
           res.once('close',abort);
+          if(stopped||res.destroyed)controller.abort();
+          let settle;
+          versionsInFlight.set(controller,new Promise(r=>{settle=r;}));
           try{
+            controller.signal.throwIfAborted();
+            if(action==='sequence'){
+              const {project,clipId,reused}=await store.placeSequence(id,b,controller.signal);
+              return json(res,{project:disclose(project),clipId,reused},201);
+            }
             if(action==='fork')return json(res,disclose(await store.fork(id,b,styles,controller.signal)),201);
             if(!Number.isSafeInteger(b.revision)||b.revision<1||!Number.isSafeInteger(b.frame)||b.frame<0)
               throw fault('请选择有效的版本和预览帧。');
@@ -247,7 +255,7 @@ export async function startStudio({root=defaultRoot(),port=0,legacyRoot,dependen
             const still=await drafts.still(source,b.frame,controller.signal,null,{key:'history-960-1',quality:'proxy'});
             const bytes=await readFile(path.join(store.paths(id).cache,'drafts',still.name));
             res.writeHead(200,{'Content-Type':'image/jpeg','Cache-Control':'no-store'});return res.end(bytes);
-          }finally{res.off('close',abort);}
+          }finally{res.off('close',abort);versionsInFlight.delete(controller);settle();}
         }
         if(action==='revisions'&&method==='GET'){
           const streams=subscribers.get(id)||new Set();
@@ -558,7 +566,9 @@ export async function startStudio({root=defaultRoot(),port=0,legacyRoot,dependen
   server.requestTimeout=0;
   await new Promise((resolve,reject)=>{server.once('error',reject);server.listen(port,'127.0.0.1',resolve);});
   authority='127.0.0.1:'+server.address().port;queue.recover();
-  return {url:'http://'+authority+'/open/'+token,store,queue,async close(){if(stopped)return;stopped=true;const done=new Promise(r=>server.close(r));for(const streams of subscribers.values())for(const stream of streams)stream.end();server.closeIdleConnections();const installer=installChild;const settled=installer?once(installer,'close').catch(()=>{}):Promise.resolve();installer?.kill('SIGTERM');await Promise.all([settled,exportsQueue.close(),queue.close(),drafts.close(),proxies.close()]);await director.close?.();await done;store.close();await release();}};
+  return {url:'http://'+authority+'/open/'+token,store,queue,async close(){if(stopped)return;stopped=true;const done=new Promise(r=>server.close(r));for(const streams of subscribers.values())for(const stream of streams)stream.end();server.closeIdleConnections();const installer=installChild;const settled=installer?once(installer,'close').catch(()=>{}):Promise.resolve();installer?.kill('SIGTERM');
+    for(const controller of versionsInFlight.keys())controller.abort();
+    await Promise.all([settled,...versionsInFlight.values(),artwork.close(),exportsQueue.close(),queue.close(),drafts.close(),proxies.close()]);await director.close?.();await done;store.close();await release();}};
 }
 async function pinnedStyle(styles,selector){const pin=selectedStyle(selector);await styles.get(pin.id,pin.version);return pin;}
 if(process.argv[1]&&import.meta.url===pathToFileURL(path.resolve(process.argv[1])).href){

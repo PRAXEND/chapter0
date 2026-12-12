@@ -8,7 +8,11 @@ import {fault} from './project.mjs';
 export function trackArtwork() {
   const pending = new Map();
   let tail = Promise.resolve();
-  return async function artwork(cache, asset, type, milliseconds) {
+  const controller=new AbortController(),{signal}=controller;
+  artwork.close=()=>{controller.abort();return tail;};
+  return artwork;
+  async function artwork(cache, asset, type, milliseconds) {
+    signal.throwIfAborted();
     const wave = type === 'waveform',poster=type==='poster';
     if (wave ? !asset.hasAudio : !['video','image'].includes(asset.kind)) throw fault('素材没有此轨道的预览。',404);
     if (!Number.isSafeInteger(milliseconds) || milliseconds < 0) throw fault('无效的原片时间。');
@@ -16,9 +20,11 @@ export function trackArtwork() {
     const directory=path.join(cache,'track-art-v1');
     const file=path.join(directory,asset.sha256+'-'+(wave?'peak-v2':type)+'-'+at+(wave?'.png':'.jpg'));
     if ((await stat(file).catch(()=>null))?.size) return file;
+    signal.throwIfAborted();
     if (pending.has(file)) return pending.get(file);
     if (pending.size >= 160) throw fault('轨道缩略图正在载入。',503);
     const build = async () => {
+      signal.throwIfAborted();
       await mkdir(directory,{recursive:true});
       const temp=path.join(directory,randomUUID()+path.extname(file));
       try {
@@ -33,7 +39,8 @@ export function trackArtwork() {
           'showwavespic=s=1600x64:colors=white:draw=full:scale=sqrt:filter=peak'];
         const args=wave ? [...inputArgs(asset.path),'-filter_complex','[0:a:0]'+envelope.join(',')+'[v]','-map','[v]'] :
           [...(at?['-ss',String(at/1000)]:[]),...inputArgs(asset.path),'-map','0:v:0','-vf',poster?'scale=480:306:force_original_aspect_ratio=decrease':'scale=112:56:force_original_aspect_ratio=increase,crop=112:56','-q:v',poster?'3':'5'];
-        await run(ffmpeg,[...ffBase,...args,'-frames:v','1','-threads','1',temp]);
+        await run(ffmpeg,[...ffBase,...args,'-frames:v','1','-threads','1',temp],{signal});
+        signal.throwIfAborted();
         await rename(temp,file);return file;
       } finally {await rm(temp,{force:true});}
     };

@@ -177,6 +177,23 @@ const toggleDrawer=open=>{
   el('library-toggle').setAttribute('aria-expanded',String(open));
 };
 el('quick-find').innerHTML=icon('search')+'<kbd>⌘ K</kbd>';
+function browseVersions(id,sequence=false,clipId){
+  transport?.pause();
+  const p=s.p,clip=p?.timeline.clips.find(c=>c.id===clipId);
+  const source=clip&&p.assets.find(a=>a.id===clip.assetId)?.source;
+  const target=p&&s.tab==='edit'&&id!==p.id?{
+    p,sequence,frame:playhead(),clip:clip&&{id:clip.id,source},
+    async placed({project,clipId}){
+      if(s.p?.id===p.id&&s.tab==='edit'){
+        drafts.capture();
+        if(currentResult(project))s.p=project;
+        s.clip=clipId;draw();await pickClip(clipId,true);
+      }
+      await refreshList();
+    }
+  }:null;
+  return versionBrowser(id,{api,choose,refresh:refreshList,notify:notice,target});
+}
 function findTool(){
   if(document.querySelector('dialog[open]')||document.documentElement.classList.contains('preview-expanded'))return;
   toggleDrawer(false);transport?.pause();
@@ -186,7 +203,7 @@ function findTool(){
     length:editing?activeClips(p).reduce((n,c)=>c.hidden||c.enabled===false?n:Math.max(n,c.start+c.duration),0):0,
     command:(id,spec)=>timeline?.command(id,spec),jump:n=>timeline?.jump(n),
     open:()=>{toggleDrawer(true);requestAnimationFrame(()=>el('project-query').focus());},
-    project:id=>{transport?.pause();versionBrowser(id,{api,choose,refresh:refreshList,notify:notice});},
+    project:browseVersions,projects:s.projects,
     current:()=>s.p?.id===p?.id&&s.p?.revision===p?.revision&&s.tab===tab&&s.clip===clip,
     help:()=>document.querySelector('.help-entry').click(),edit:()=>choose(p.id)});
 }
@@ -699,6 +716,8 @@ function updateActivity(job){
 function inspector(c){
   if(!c)return '<p class="help">选择片段可修剪、锁定或调整声音。拖动时间线上的片段可移动起点。</p>';
   const fps=frameRate(),asset=s.p.assets.find(a=>a.id===c.assetId),timed=asset&&asset.kind!=='image';
+  const ref=asset?.source?.kind==='sequence'&&c.track==='video'?asset.source:null;
+  const origin=ref&&s.projects.find(project=>project.id===ref.projectId&&project.id!==s.p.id);
   const canSwitchAudioTrack=['narration','music'].includes(c.track)&&!c.soundBinding&&!c.speechGroup;
   const choices=lanesOf(s.p).filter(l=>l.role===c.track||canSwitchAudioTrack&&['music','narration'].includes(l.role));
   const video=c.track==='video',text=!c.motion&&!c.adjustment&&['caption','graphic'].includes(c.track),sound=asset?.hasAudio;
@@ -716,6 +735,11 @@ function inspector(c){
     ${shortcut('envelope','关键帧',video?'画面与声音关键帧':'音量关键帧','keyframes')}
     ${video?shortcut('mask','蒙版','蒙版与钢笔','layers')+shortcut('grade','调色台','调色与示波器','grade'):''}</div>`:''}
   ${section('time',`
+  ${ref?`<div class="sequence-inspect">
+    <small>${icon('layers')} 子序列 · v${esc(ref.revision)}${origin&&origin.revision!==ref.revision?'　源工程 v'+esc(origin.revision):''}</small>
+    ${origin?`<div class="actions">${btn('open-project','打开源工程','',ref.projectId)}${!isLocked(s.p,c)?btn('sequence-version','选择版本','',c.id):''}</div>`:
+      '<span>源工程未在本机找到，仍可剪辑已合成的区间。</span>'}
+  </div>`:''}
   ${c.motion?componentFields(c):text?`<div ${!c.text&&c.geometry?.width?'hidden':''}>${field('文字',area('clip-text',c.text,2))}</div>`:''}
   <div class="three">${[['起点（秒）','at',c.start/fps],['长度（秒）','len',c.duration/fps],['原片入点（秒）','in',(c.sourceIn||0)/fps],[c.timeMap?'改为固定速率（当前为时间曲线）':'速率','speed',c.speed??1],['音量','gain',c.gain??1]].filter((_,i)=>i<2||(i<4?timed:asset?.hasAudio)).map(([label,id,v])=>field(label,input('clip-'+id,Number(v.toFixed(4)),'number','step="any" min="0"'))).join('')}</div>
   ${c.cameraAngles&&video&&!c.timeMap&&(c.speed??1)===1?field('切换机位 · 保留同期声',select('clip-camera',c.cameraAngles.map((a,i)=>[a.id,(i+1)+' · '+assetName(a.id)]),c.assetId)):''}
@@ -1066,8 +1090,12 @@ async function runAction(act,id){
  const go=(pid,tab)=>stillHere()?choose(pid,tab):refreshList();
  const display=(name,html)=>{if(stillHere()&&nonce===dialogEpoch)modal(name,html);};
  switch(act){
- case 'versions':
-   transport?.pause();return versionBrowser(id,{api,choose,refresh:refreshList,notify:notice});
+ case 'versions':return browseVersions(id);
+ case 'sequence-version':{
+   const clip=p.timeline.clips.find(c=>c.id===id),src=p.assets.find(a=>a.id===clip?.assetId)?.source;
+   if(src?.kind==='sequence'&&!isLocked(p,clip))return browseVersions(src.projectId,true,id);
+   return;
+ }
  case 'open-project':return choose(id);
  case 'mode':return leaveNewMode(id);
  case 'create':case 'create-run':return create(act==='create-run');

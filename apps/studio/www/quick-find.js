@@ -24,7 +24,7 @@ export function matchActions(entries,input){
     return {item,score};
   }).filter(Boolean).sort((a,b)=>b.score-a.score).map(x=>x.item);
 }
-function catalog({p,id,view,editing,command,jump,open,edit,project,help}){
+function catalog({p,id,view,editing,command,jump,open,edit,project,projects,help}){
   const items=[];
   function add(section,title,logo,tags,run,blocked=''){
     items.push({section,title,logo,tags,run,blocked});
@@ -79,6 +79,10 @@ function catalog({p,id,view,editing,command,jump,open,edit,project,help}){
       tool(section,'effect',label,family==='color'?'grade':'fx','效果 '+key,policies.get(family),spec);
     }
     for(const m of p.timeline.markers||[])add('标记',m.label||'标记 '+timecode(m.frame,p.profile.fps),'pin','定位 '+timecode(m.frame,p.profile.fps),()=>jump(m.frame));
+    if(a?.source?.kind==='sequence'&&projects?.some(item=>item.id===a.source.projectId))
+      add('工程','更新子序列','layers','替换 换版本 sequence',()=>project(a.source.projectId,true,c.id),video);
+    for(const item of projects||[])if(item.id!==p.id&&item.frames)
+      add('工程','子序列 · '+item.title,'layers','嵌套 复用工程 导入历史 sequence nested',()=>project(item.id,true));
   }else if(p)add('工作区','打开剪辑台','edit','时间线 编辑 timeline',edit);
   if(p){
     add('工程','历史版本','history','回看 版本管理 另存副本 恢复 复制工程 history',()=>project(p.id));

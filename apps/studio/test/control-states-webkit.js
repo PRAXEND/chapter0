@@ -944,6 +944,31 @@ try{
      !(copied.settings.shareFrames||copied.settings.shareTranscript||copied.settings.cloudEnabled),'另存的工程授权隔离');
    truth(initial.revision===(await projectNow()).revision,'另存不影响原工程');
    ok('本机工程搜索、历史版本、帧定位和另存独立工程');
+   el('library-toggle').click();
+   click('versions',b.id);
+   await wait(()=>q('.version-browser [data-version]'),'选区间做子序列');
+   const room=q('.version-browser'),fields=room.querySelector('form').elements;
+   fields.use.value='append';fields.use.dispatchEvent(new Event('change'));
+   const before=initial.timeline.clips.find(c=>c.track==='video'&&!c.hidden&&c.enabled!==false&&c.duration>=5);
+   fields.cursor.value=before.start;fields.setIn.click();
+   fields.cursor.value=before.start+4;fields.setOut.click();
+   truth(room.querySelector('.history-range small').textContent.endsWith('5 帧'),'选区含出点帧');
+   room.querySelector('[type=submit]').click();
+   await wait(()=>q('.sequence-inspect button[data-act=sequence-version]')||!room.querySelector('[role=alert]').hidden,'选区放入父工程',35000);
+   truth(!room.isConnected,'合成子序列 '+room.querySelector('[role=alert]').textContent);
+   const placed=await request('/api/projects/'+fork.id);
+   const source=placed.assets.find(a=>a.source?.kind==='sequence');
+   truth(source?.source.projectId===b.id&&placed.timeline.clips.find(c=>c.assetId===source.id)?.duration===5,'父工程收到五帧片段');
+   truth(initial.revision===(await projectNow()).revision,'子序列未改动原时间线');
+   q('.sequence-inspect [data-act=sequence-version]').click();
+   await wait(()=>q('.version-browser [data-version]'),'重新选择源版本');
+   const update=q('.version-browser');
+   truth(update.querySelector('[type=submit]').disabled,'已固定的版本和同一区间不会重复提交');
+   update.querySelector('[name=full]').click();
+   truth(!update.querySelector('[type=submit]').disabled,'重新取段后允许切换版本');
+   update.querySelector('[data-close]').click();
+   ok('历史区间合成为子序列、保留源版本和重新取段');
+
  }
  report({passed:true,checks:checked});
 }catch(error){report({error:error.message,phase:document.querySelector('.rh-status small,.style-screen output')?.textContent,video:[...document.querySelectorAll('#project-monitor video')].map(v=>[v.readyState,v.networkState,v.paused,v.seeking,v.currentTime,v.duration,v.error?.code,v.style.display]),checks:checked,screen:document.getElementById('current-title')?.textContent,notice:document.getElementById('notice')?.textContent,monitor:el('monitor-status')?.textContent,frame:el('monitor-seek')?.value});}
