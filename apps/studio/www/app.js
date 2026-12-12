@@ -8,7 +8,7 @@ import {displayOptions,changeDisplay,workspaceMenu,initDisplay} from './workspac
 import {switchAngle} from './angles.js';
 import {presetType} from './library-tools.js';
 import {parseCaptions} from './captions.js';
-import {icon,adjustmentPanel,readAdjustments,refreshAdjustments,bindWorkspace,showPane,mediaShelf,addMedia,placeMedia,separateAudio} from './desk.js';
+import {icon,adjustmentPanel,readAdjustments,refreshAdjustments,bindWorkspace,showPane,mediaShelf,addMedia,placeMedia,detachPlan} from './desk.js';
 import {actionGate,activeJob,formDrafts,syncControls,musicOrderReason,submitMusic} from './control-state.js';
 import {motionCues,defaultMotionGeometry,motionGeometry,hasMotionText,contentStage} from './motion-clock.js';
 import {mountClipInspector} from './advanced-inspector.js';
@@ -1077,12 +1077,14 @@ async function runAction(act,id){
     return;
  }
  case 'detach':{
-    const c=p.timeline.clips.find(c=>c.id===id),ops=separateAudio(c,p.assets.find(a=>a.id===c?.assetId));
-    const g=groupOf(p,id),audio=ops.slice(1).map(op=>routeClip(p,op.clip));
-    if(g)ops.push({op:'ungroup',id:g.id});
-    ops.push({op:'group',group:{id:crypto.randomUUID(),kind:'link',name:'画面与同期声',...g,
-      members:[...(g?.members||[id]),...audio.map(c=>c.id)]}});
-    await edit(ops);if(stillHere())await pickClip(ops[1].clip.id,false);return;
+    const c=p.timeline.clips.find(c=>c.id===id),target=targetLane(p,'narration',editorView.targets?.narration);
+    const {plan,selected,ownTrack,muted}=detachPlan(p,c,target);
+    await edit(plan);
+    if(stillHere()){
+      await pickClip(selected,false);
+      if(ownTrack)notice(muted?'已分离到独立同期声轨，保留静音。':'目标轨混音设置不同，已分离到独立同期声轨，保留原轨混音。');
+    }
+    return;
  }
  case 'insert-here':return insertAt(p,id,playhead());
  case 'clip-mute':{const c=p.timeline.clips.find(c=>c.id===id);return edit([{op:'update',id,changes:{muted:!c.muted}}]);}

@@ -27,6 +27,9 @@ export async function followMask(p,c,{frame,x,y,size},directory,signal){
   const width=2*Math.round(plane.profile.width*factor/2),height=2*Math.round(plane.profile.height*factor/2);
   if(Math.min(width,height)<32)throw fault('跟踪画面太小，请放大后再试。',422);
   const clips=plane.timeline.clips.filter(k=>!c.adjustment||k.id!==c.id).map(k=>({...k,muted:true}));
+  // Camera shake is applied after grading but before the alpha mask.
+  // The sampler for color intentionally omits it. Tracking must keep it.
+  if(!c.adjustment&&c.pictureEffects?.length)clips[0].pictureEffects=c.pictureEffects;
   if(!clips.some(k=>k.track==='video'&&p.assets.some(a=>a.id===k.assetId&&a.kind==='video')))
     throw fault('请选择带有运动的录像，静态图片可直接记录关键帧。',422);
   const target={...plane,profile:{width,height,fps},timeline:{...plane.timeline,clips}};

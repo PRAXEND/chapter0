@@ -1,5 +1,5 @@
 import {curveRuns} from './clip-automation.js';
-import {soundEffect} from './tracks.js';
+import {soundEffect,laneFor,lanesOf,groupOf} from './tracks.js';
 import {meterFrame} from './audio-meter.js';
 import {filterMedia,folders} from './library-tools.js';
 import {blendModes,pictureRanges,audioRanges} from './adjustments.js';
@@ -192,6 +192,25 @@ export function separateAudio(c,asset){
   return [{op:'update',id:c.id,changes:{muted:true}},{op:'add',clip}];
 }
 
+export function detachPlan(p,c,target='narration'){
+  const [mute,add]=separateAudio(c,p.assets.find(a=>a.id===c?.assetId));
+  const source=laneFor(p,c),dest=lanesOf(p).find(l=>l.id===target&&l.role==='narration');
+  if(!dest||dest.locked||source.locked)throw Error('请先选择可编辑的旁白轨，并确认画面轨已解锁。');
+  const bus=l=>({muted:!!(l.muted||l.hidden),solo:!!l.solo,pan:l.pan||0,compression:l.compression||0,gainDb:l.gainDb||0});
+  const plan=[mute],g=groupOf(p,c.id),mix=bus(source);
+  // Don't change the sound of an existing destination track or apply group
+  // gain twice. Keep the source bus on a dedicated track when mixes differ.
+  if(JSON.stringify(mix)!==JSON.stringify(bus(dest))){
+    const lane={id:crypto.randomUUID(),role:'narration',name:'同期声',...mix};
+    plan.push({op:'lane-add',lane,index:lanesOf(p).indexOf(dest)});
+    add.clip.laneId=lane.id;
+  }else if(dest.id!=='narration')add.clip.laneId=dest.id;
+  plan.push(add);
+  if(g)plan.push({op:'ungroup',id:g.id});
+  plan.push({op:'group',group:{id:crypto.randomUUID(),kind:'link',name:'画面与同期声',...g,
+    members:[...(g?.members||[c.id]),add.clip.id]}});
+  return {plan,selected:add.clip.id,ownTrack:add.clip.laneId!==undefined&&add.clip.laneId!==dest.id,muted:mix.muted};
+}
 export function parseSrt(text,fps){
   const blocks=text.replace(/^\uFEFF/,'').replace(/\r\n?/g,'\n').trim().split(/\n[ \t]*\n+/);
   if(blocks.length>10000)throw Error('每次最多导入一万条字幕。');

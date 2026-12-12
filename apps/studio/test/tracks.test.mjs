@@ -10,7 +10,7 @@ import {ffBase,requiredTool} from '../src/media-runtime.mjs';
 import {probeMedia,renderProject,renderProjectFrame} from '../src/media.mjs';
 import {pictureIdentity,playbackIdentity} from '../src/playback-identity.mjs';
 import {groupSelection,activeClips,groupOf,lanesOf,timelineRows,dropLane,targetLane} from '../www/tracks.js';
-import {separateAudio,editRange,placeMedia} from '../www/desk.js';
+import {detachPlan,separateAudio,editRange,placeMedia} from '../www/desk.js';
 import {workspaceOptions} from '../www/workspace.js';
 
 const profile={width:160,height:90,fps:24};
@@ -282,4 +282,41 @@ test('an adjustment cannot extend picture duration into a hidden shot or leave b
   assert.equal(timelineFrames(p),24);assert.equal(p.timeline.clips[2].duration,1440);
   p.timeline.clips[0].hidden=true;
   assert.equal(timelineFrames(p),0);
+});
+
+test('same-source detached pairs share an audio clock through speed, trim and split while other links remain independent',async t=>{
+  const f=await fixture(t),a=f.asset.id;
+  let p=f.apply([add(a,'v',{sourceIn:8,duration:32})]);
+  const [mute,sound]=separateAudio(clip(p,'v'),f.asset),sid=sound.clip.id;
+  const ops=[mute,sound,{op:'group',group:{id:'pair',kind:'link',name:'访谈',members:['v',sid]}}];
+  p=f.apply(ops);
+  const cut={op:'time-map',id:'v',points:[{frame:0,sourceFrame:0},{frame:16,sourceFrame:8},{frame:32,sourceFrame:32}]};
+  p=f.apply([cut],'codex');
+  assert.deepEqual(clip(p,sid).timeMap,clip(p,'v').timeMap);
+  assert.throws(()=>f.apply([cut,{op:'time-map',id:sid,points:null}]),/关联/);
+  p=f.apply([{op:'split',id:'v',atFrame:18,newId:'v2'}]);
+  assert.equal(p.timeline.groups.length,2);
+  const right=groupOf(p,'v2').members.find(id=>id!=='v2');
+  assert.equal(clip(p,right).start,18);
+  p=f.apply([{op:'speed',id:right,speed:2}]);
+  assert.equal(clip(p,'v2').duration,clip(p,right).duration);
+  assert.equal(clip(p,'v2').speed,clip(p,right).speed);
+  p=f.apply([{op:'trim',id:'v',edge:'start',atFrame:2}]);
+  assert.equal(clip(p,sid).start,2);
+  p=f.apply([{op:'lock',id:sid,locked:true}]);
+  assert.throws(()=>f.apply([{op:'time-map',id:'v',points:null}]),/锁/);
+});
+
+
+test('separation cannot unmute original sound, apply destination gain or lose source channel processing',async t=>{
+  const f=await fixture(t),a=f.asset.id;
+  let p=f.apply([add(a,'v',{sourceIn:3,duration:24}),update('video',{muted:true,gainDb:-8,pan:-40,compression:55}),update('narration',{gainDb:6})]);
+  const {plan,selected,ownTrack}=detachPlan(p,clip(p,'v'));
+  assert.equal(ownTrack,true);
+  p=f.apply(plan);
+  const active=activeClips(p).find(k=>k.id===selected);
+  assert.equal(active.muted,true);
+  assert.equal(active.busPan,-40);
+  assert.equal(active.busCompression,55);
+  assert.ok(Math.abs(active.gain-10**(-8/20))<1e-8);
 });

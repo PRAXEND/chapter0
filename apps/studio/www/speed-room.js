@@ -1,3 +1,4 @@
+import {groupOf,syncPairs} from './tracks.js';
 import {sheet} from './track-panel.js';
 import {draftSurface} from './frame-tools.js';
 import {wavePainter} from './desk.js';
@@ -12,13 +13,17 @@ export function speedRoom({p,view,commit,signal},c,format){
   const asset=p.assets.find(a=>a.id===c?.assetId);
   if(!canRemap(c,asset)||c.duration<6||c.hidden||c.enabled===false)
     throw Error('请先选择一段至少 6 帧的可用录像或声音。');
-  const video=c.track==='video',listen=asset.hasAudio&&!c.muted&&(c.gain??1)>0;
+  const video=c.track==='video';
   let playback,request,link;
   function silence(){
     request?.abort();request=null;
     if(playback){playback.pause();playback.removeAttribute('src');playback.load();playback=null;}
     if(link){URL.revokeObjectURL(link);link=null;}
   }
+  const synced=syncPairs(p,groupOf(p,c.id)).find(pair=>pair.includes(c.id));
+  const auditionId=synced?.[1]||c.id;
+  const sound=p.timeline.clips.find(k=>k.id===auditionId);
+  const listen=asset.hasAudio&&!sound.muted&&(sound.gain??1)>0;
   const {duration}=c,original=timeKeys(c),span=original.at(-1).sourceFrame;
   let knots,section,local=clamp(view.frame-c.start,0,duration-1),dirty=false,drag,surface;
   const replacing=original.length>10&&!c.timeMap?.ramp;
@@ -45,7 +50,7 @@ export function speedRoom({p,view,commit,signal},c,format){
       </div>
       <div class="draw-row">${button('flat','整段匀速')}${button('restore','还原')}</div>
     </aside></div>`;
-  const d=sheet({title:'变速曲线',signal,content,confirm:'应用时间曲线',
+  const d=sheet({title:synced?'变速曲线 · 画面与同期声同步':'变速曲线',signal,content,confirm:synced?'应用到音画':'应用时间曲线',
     extra:listen?'<button type="button" data-hear title="试听光标附近最多 6 秒，使用当前曲线和片段的原声效果">试听变速</button><small data-hearing role="status"></small>':'',
     submit:()=>dirty&&commit([{op:'time-map',id:c.id,ramp:knots}],p.revision),
     init:f=>{
@@ -66,7 +71,7 @@ export function speedRoom({p,view,commit,signal},c,format){
         feedback.textContent='正在生成试听…';hear.textContent='停止';
         try{
           const response=await fetch('/api/projects/'+encodeURIComponent(p.id)+'/rhythm',{method:'POST',signal:req.signal,
-            headers:{'Content-Type':'application/json'},body:JSON.stringify({clipId:c.id,baseRevision:p.revision,
+            headers:{'Content-Type':'application/json'},body:JSON.stringify({clipId:auditionId,baseRevision:p.revision,
             listen:[[first,end]],...dirty&&{ramp:knots}})});
           if(!response.ok)throw Error((await response.json()).error||'无法试听。');
           const blob=await response.blob();

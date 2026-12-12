@@ -14,6 +14,22 @@ export const audioRole=key=>key==='narration'||key==='music'||key==='video';
 export const accepts=(role,target)=>role===target||(['music','narration'].includes(role)&&['music','narration'].includes(target));
 export const isLocked=(p,c)=>!!(c?.locked||c&&laneFor(p,c)?.locked);
 export const decibels=value=>Math.pow(10,value/20);
+// Only automatically bind a unique, coextensive, already synchronous
+// recording. An ordinary link between different media isn't a time pair.
+export function syncPairs(p,group,live=new Map(p.timeline.clips.map(c=>[c.id,c]))){
+  if(!group||group.kind!=='link')return [];
+  const buckets=new Map();
+  for(const id of group.members){
+    const c=live.get(id);
+    if(!c||!audioRole(c.track)||c.track==='video'&&!c.muted||!c.assetId||c.soundBinding)continue;
+    const index=JSON.stringify([c.assetId,c.start,c.duration,c.sourceIn??0,c.speed??1,
+      c.timeMap?.points?.map(k=>[k.frame,k.sourceFrame]),c.timeMap?.offsetFrames||0,
+      c.sampleWindow?.offsetFrames||0,c.sampleWindow?.durationFrames||c.duration]);
+    if(!buckets.has(index))buckets.set(index,[[],[]]);
+    buckets.get(index)[c.track==='video'?0:1].push(c.id);
+  }
+  return [...buckets.values()].filter(([v,a])=>v.length===1&&a.length===1).map(([v,a])=>[v[0],a[0]]);
+}
 export function linkedIds(p,ids,isolated=null){
   const expanded=new Set(ids);
   for(const g of groupsOf(p)){

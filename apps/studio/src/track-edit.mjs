@@ -2,7 +2,7 @@ import {copyAttributes} from '../www/library-tools.js';
 import {validateAdjustments} from '../www/adjustments.js';
 import {randomUUID} from 'node:crypto';
 import {isDeepStrictEqual as same} from 'node:util';
-import {lanesOf,roles,laneOf,laneFor,groupsOf,audioRole,stockLanes,activeClips} from '../www/tracks.js';
+import {syncPairs,lanesOf,roles,laneOf,laneFor,groupsOf,audioRole,stockLanes,activeClips} from '../www/tracks.js';
 
 const fail=(s,status=422)=>{throw Object.assign(Error(s),{status});};
 const check=(ok,s)=>{if(!ok)fail(s);};
@@ -190,9 +190,14 @@ export function linkedMoves(p,commands,actor){
   if(!groupsOf(p).length)return commands;
   const live=new Map(p.timeline.clips.map(c=>[c.id,c])),edits=new Map(),manual=new Set(),removed=new Set();
   const result=[...commands];
+  const retime=new Map();
   for(const cmd of commands){
     if(!cmd)continue;
     if(cmd.op==='ungroup')removed.add(cmd.id);
+    if(['time-map','speed','trim','split'].includes(cmd.op)){
+      if(!retime.has(cmd.id))retime.set(cmd.id,[]);
+      retime.get(cmd.id).push(cmd);
+    }
     const start=cmd.op==='move'?cmd.start:cmd.op==='update'?cmd.changes?.start:undefined;
     if(start===undefined||!live.has(cmd.id))continue;
     if(actor==='user'&&cmd.individual===true){manual.add(cmd.id);continue;}
@@ -200,6 +205,15 @@ export function linkedMoves(p,commands,actor){
   }
   for(const group of groupsOf(p)){
     if(removed.has(group.id))continue;
+    if(retime.size)for(const [v,a] of syncPairs(p,group,live)){
+      const picture=retime.get(v),sound=retime.get(a);
+      if(picture&&sound){
+        const timing=list=>list.map(({id,newId,...cmd})=>cmd);
+        if(!same(timing(picture),timing(sound)))fail('关联的同期声和画面须使用相同的剪点和速度，需要单独变速请先解除关联。');
+      }else for(const cmd of picture||sound||[]){
+        result.push({...cmd,id:picture?a:v,...cmd.op==='split'&&{newId:randomUUID()}});
+      }
+    }
     const deltas=group.members.filter(k=>edits.has(k)).map(k=>edits.get(k));
     if(!deltas.length)continue;
     if(!deltas.every(n=>n===deltas[0]))fail('关联片段应按相同距离移动，若要单独调整请先解除关联。');

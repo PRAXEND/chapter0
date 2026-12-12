@@ -92,6 +92,7 @@ export function maskEditor({p,view,commit,signal},clip,format=String){
         button('accept').hidden=!proposal;
         f.querySelector('.primary').disabled=!!(request||proposal);
         fields.patch.disabled=!!request;
+        button('discard').disabled=button('accept').disabled=!!request;
       };
       const restore=()=>{
         if(original){
@@ -113,7 +114,7 @@ export function maskEditor({p,view,commit,signal},clip,format=String){
             body:JSON.stringify({clipId:clip.id,baseRevision:p.revision,x,y,size,frame})});
           const info=await result.json();
           if(!result.ok)throw Error(info.error||'跟踪失败');
-          if(!f.isConnected||req.signal.aborted)return;
+          if(!f.isConnected||req.signal.aborted||req!==request)return;
           const anchor=info.points.find(k=>k.frame===local());
           if(!anchor)throw Error('无法确认起始帧。请重新选择。');
           const positions=['x','y'].map((key,i)=>info.points.map(k=>({
