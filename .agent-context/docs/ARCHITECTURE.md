@@ -11,7 +11,7 @@
 | 选择风格与合成 | 正式选项来自双 v8 目录。风格读取器校验规格与素材，JSX 动效经本机 WebKit 渲染，音视频在本机组合。 | 改风格同时检查选项、指纹、原版组件、基准片与原配乐。动效须看真实画面及落点。[风格目录](../../apps/studio/src/style-catalog.mjs) · [风格读取](../../apps/studio/src/style.mjs) · [媒体实现与验证](../../apps/studio/MEDIA.md) |
 | 预览、导出、复核 | 播放器按修订取得对应的冻结文件、帧或播放窗口。导出任务绑定快照并记录视频、字幕与工程。独立验收依据冻结版本回看。 | 比对同一修订和帧号，核对 MP4、SRT、可编辑工程。听感与风格是否适用需要看片人确认。[播放](../../apps/studio/src/timeline-playback.mjs) · [渲染](../../apps/studio/src/media.mjs) · [验收](../../apps/studio/src/review.mjs) · [独立复核](../../apps/studio/src/independent-review.mjs) |
 
-GitHub 素材库的目录、LFS 媒体与发行下载仅对列出的公开主机启用代理。每跳先校验 HTTPS、端口与 DNS 公网地址，再依次处理环境例外、显式 HTTPS 代理和 macOS 系统路由。系统指定直连时，Node 固定已校验的地址；系统代理请求由随包 URLSession 工具执行，重定向交回同一入口复查。所有成功下载仍需通过流大小、清单指纹和本地媒体探测才能写入工程。[下载入口](../../apps/studio/src/sources.mjs) · [系统代理选择](../../apps/studio/src/github-media.mjs)
+[素材服务](../../apps/studio/src/sources.mjs)区分来源页、原片、文字依据与媒体文件。GitHub 发布与 LFS 沿用目录校验。本任务分支扩展到公开页面和多种媒体检索，详见下文。
 
 素材导入和受控文件流仍复用同一仓库的 [workbench 媒体模块](../../plugins/video-studio/workbench/media.mjs)。单独复制 apps/studio 会遗漏该相对依赖。个人工程库、账号凭据、原始参考录音和本地输出存放在仓库外，任务里只保留必要的脱敏证据。
 
@@ -25,14 +25,26 @@ GitHub 素材库的目录、LFS 媒体与发行下载仅对列出的公开主机
 
 工程预览的屏幕和正常模式外框依据 `profile.width / profile.height` 排布。放大、拖帧、还原及后台修订都使用同一台时间线播放器。任务轮询单独更新进度列表，保留服务端当前提供的事件历史。列表停在底部时跟随新消息，阅读历史时按首个可见事件及行内偏移恢复位置。仅当所读事件已经超出服务端保留范围，才定位至最早仍可阅读的事件。[编辑器](../../apps/studio/www/app.js) · [原生界面回归](../../apps/studio/test/control-states-webkit.js)
 
-## T-006 剪辑工作区与可编辑效果（开发分支）
+## T-006 多轨剪辑和后台调用（PR #11 开发分支）
 
-原先的网页把项目导航、素材表单和属性视图同时挂在主页面，片段参数不能在保存前走一次真实合成。现在 `apps/studio/www/desk.js` 处理素材托盘、面板布局、原片取段和剪辑指令展开，`timeline.js` 保存当前选区、缩放、循环入出点、会话标记与鼠标手势。`glass.css` 仅负责系统 WebView 中的视觉层。服务端仍是工程版本、素材和时间线的唯一持久来源。
+### 从选区到可回退的版本
 
-- **编辑。** `placeMedia` 和 `editRange` 产生既有的 split、trim、move、add、remove 命令。选区显示包含出点，提交前将其转换为左闭右开的帧区间。同轨或全轨变更、分离声音、SRT 和属性粘贴均一次提交给 `/edits`。跨轨剪点不能切开完整的动效组件或破坏绑定声音。冲突整组失败，撤销由工程日志负责。预览入出点本身不修改导出区间。
-- **片段。** 既有 `video`、`narration`、`music`、`caption`、`graphic` 类型保持不变。可选 `pictureAdjust` 记录源裁边、翻转、旋转、调色、色度键与透明度，`audioAdjust` 记录淡入淡出、平衡、低切及音色，`layer` 记录画面相对顺序。`www/adjustments.js` 做前后端共用的属性和轨道校验，`src/adjustments.mjs` 生成本机媒体滤镜。声音切段保留原时钟，透明度、蒙版与抠色遮罩相乘。字幕使用原有 style。Codex 编辑的新增字段经同一白名单、锁和修订检查。
-- **本地试调。** `POST /api/projects/:id/adjust-frame` 仅接受当前版本、片段 ID、有效帧、画面参数与层级。在工程副本中替换参数，走真实合成与工程草稿缓存，返回 JPEG，不写编辑历史。响应发出前复查修订。合成参数变化会改变缓存身份。零透明度不提供画面证据。
-- **本地衍生素材。** `POST /api/projects/:id/derive` 接受 `baseRevision`、`clipId`、`kind`（freeze 或 reverse）和定格帧。`src/derived-media.mjs` 从已导入原片按项目时钟取帧或分段倒放。长异帧率或变速段先生成临时等帧率中间片。导入前核对版本，保留原文件指纹和来源区间。撤销剪辑后衍生素材仍可复用。该操作由用户触发。两个接口复用本地会话校验，不接受任意路径、命令或表达式。
-- **导出。** 新建工程用 `profile` 固定尺寸与帧率。工程设置的 `videoMbps` 是正式 H.264 编码的可选目标值，零为自动。时间线预览及导出共用同一片段合成链，不因导出码率改变预览规格。无新增网络服务、帧分享或上传权限。
+`www/workspace.js` 和 `/api/workspace` 保存本机外观、布局、预览精度及侧栏尺寸。应用每次打开的端口不同，外观跟随资料库，工程副本不携带个人布局。`www/desk.js` 与 `www/timeline.js` 负责取段、选择和时间线手势。界面中的区间末帧包含在选择内，提交前转换成左闭右开区间。`src/edit-target.mjs` 把用户选中的片段、区间或全片限制带入后续创作，不能借由移动别的轨道绕开选区。
 
-参见 [T-006 验证和回退](tasks/T-006-glass-editing.md) 与 [非 AI 剪辑能力核查](../../apps/studio/EDITING-AUDIT.md)。
+- `timeline.lanes` 和 `clip.laneId` 允许同用途多轨，仍保留 `track` 用途。未指定轨道的片段沿用用途默认轨。轨道、编组、主输出和标记随修订保存。`www/tracks.js` 计算显隐、独听与有效参数。`src/track-edit.mjs` 和工程存储检查来源轨、目标轨、组合、关联音效和被遮挡的锁定画面。只有本机用户能调整保护锁。
+- 编辑器向 `/api/projects/:id/edits` 发送带 `baseRevision` 的命令组，后台在本机进程内调用同一工程事务。操作覆盖分割、插入、覆盖、精剪、同步区间、多机位、字幕、图文和调色等。跨轨剪点不能破坏绑定声音或完整组件。新版本使旧试调结果失效。`src/edit-history.mjs` 保留用户撤销链，后台只可回退本回合最近的有效提交。发生外部修订先重读。
+- 新的工程内路由包含 `versions`、`version-frame`、`fork`、`media-shelf`、`reuse`、`media-status`、`luts`、`proxies`、`sequence` 等。首次跨工程选择经本机界面，引用生成带源修订和原片区间的固定中间片。工作台重用已选范围时保留素材指纹和出处，不能据此任意浏览其他工程。路由和参数检查见 [server.mjs](../../apps/studio/src/server.mjs)。
+
+### 预览、录音与导出
+
+- `pictureAdjust`、`audioAdjust`、图层、曲线、蒙版和样式进入项目校验。透明度、抠像和蒙版共同限制可见范围。`adjust-frame`、`graphic-frame`、`canvas-frame` 与后台 `preview` 在副本上合成，不修改工程修订、正式回看证据或原文件。取原片、跟踪、取色和示波器使用帧号与原片时钟。`timeline-player.js` 在 WebKit 定位中断时有限次重试，切换工程或版本使旧请求失效。代理和低分辨率预览沿用相同帧时钟，交付从原件渲染。
+- `derive` 处理定格、倒放、防抖和补帧。`sync-angles`、`audio-levels` 与 `rhythm` 处理同步、实测电平和节奏。后台把衍生媒体和编辑作为一次操作提交，失败清理暂存文件，撤销后可重用已成功入库的媒体。`www/voice-input.js` 处理本机录音。Tauri 失焦或关闭窗口发送停止事件。质量包通过 [macOS 音频输入权限](https://developer.apple.com/documentation/bundleresources/entitlements/com.apple.security.device.audio-input)和麦克风用途说明声明录音能力，不在启动时主动录制。
+- `exports` 与 `src/manual-export.mjs` 使用冻结快照和 `manual_exports` 队列，独立于自动制作和终审。支持范围、标记和分轨，按队列记录进度、失败和重试。OTIO 交换可能包含完整原片，便携工程剔除私有参考录音、登记与授权，保留合成后的旁白。导入工程副本重置分享和云端授权。旧版不理解新字段，不应用旧版回写升级后的工程。
+
+### 允许的后台操作与联网边界
+
+`src/production.mjs` 通过 App Server 注册[会话工具](../../apps/studio/CODEX-TOOLS.md)。`studio_capabilities` 从 `src/action-help.mjs` 提供参数。`studio_action` 解析对象参数，`src/action-plans.mjs` 编译可编辑命令，`src/studio-actions.mjs` 区分查询、规划、试剪和提交。服务端按当前工程和修订重新检查。JSX 只允许随包组件和声明参数，`studio_panel` 只能提示固定本机面板，不运行脚本、读取任意路径或自动打开设备。
+
+1. 三种入口默认 `sourceScope=search`。创作会话可使用 [Codex 网页搜索](https://developers.openai.com/codex/config-basic/)和 `studio_find` 检索多种目录、指定公开 HTTPS 页面或原片。`src/web-media.mjs` 解析页面内的媒体链接、相对地址、开放图谱与 JSON-LD。`studio_import` 按候选 ID 自动下载、探测和入库。无逐条同意步骤。`project` 禁用外部搜索，并在切换范围时暂停有联网能力的回合、阻止在途结果登记。独立终审不开放剪辑和联网。
+2. `src/github-media.mjs` 复用 Mac 路由、环境代理和直连例外。通用网页及媒体检查外部 HTTPS 目标和重定向。固定服务地址与任意网页分开处理。直连使用校验过的公网地址。原生工具交回跳转重新检查。`src/source-privacy.mjs` 缩减可分享的出处参数。本机临时下载签名不随交付。事实来源通过 `sourceId` 绑定，防止两篇去除查询参数后路径相同的文章互相替换。
+3. 公开素材检索不意味着同意上传本地媒体。帧分享限制原片、试剪、合成帧及其取样，转录、私有声音和付费服务另受项目设置限制。无转载说明的素材记录「使用范围待核」。验证与限制见[运行手册](RUNBOOK.md)和[任务交接](tasks/T-006-glass-editing.md)。

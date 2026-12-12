@@ -43,7 +43,14 @@ node scripts/field-trials.mjs "$HOME/Movies/Video Studio/盲评工作台/researc
 
 ## 公开实拍素材
 
-`searchSources(query,{kind})` 接受 `video`、`image` 或 `any`。混合检索先给独立录像，同时保留可用于特写的照片。NASA 视频从官方媒体清单读取，Commons 视频调用 videoinfo，Openverse 提供静态图候选。文件导入后按实际媒体流复核类型，项目保存出处页、许可、署名和实际下载版本。目录描述仍需通过原片观察确认。[NASA API](https://api.nasa.gov/) · [Commons 视频清单](https://www.mediawiki.org/wiki/Extension:TimedMediaHandler/API) · [Openverse](https://openverse.org/about)
+新工程的三种制作入口默认使用 `sourceScope=search`。Codex 可以主动检索公开网页，给 `studio_find` 提交关键词、公开原片页或媒体直链。可一次指定最多四个网址，再以候选编号调用 `studio_import`，不依赖用户逐条确认、Chrome、浏览器账号或完全访问会话。素材页也可手工搜索、试听和选择。切换到 `project` 会限制检索、阻止在途结果写入，并让有联网能力的创作回合暂停。恢复后以当前范围工作。独立终审不启用公开搜索。
+
+`searchSources(query,{kind,urls})` 接受 `video`、`image`、`audio` 或 `any`。混合检索先给独立录像，同时保留可用于特写的照片。NASA 视频从官方媒体清单读取，Commons 视频调用 videoinfo，Openverse 提供图片和声音，视频可联查 Internet Archive，有可用的本地提取器时还可检索公开视频。机器人 GitHub 目录仍是补充来源之一。文件导入后按实际媒体流复核类型，项目保存出处页、许可、署名和实际下载版本。目录描述仍需通过原片观察确认。[NASA API](https://api.nasa.gov/) · [Commons 视频清单](https://www.mediawiki.org/wiki/Extension:TimedMediaHandler/API) · [Openverse](https://openverse.org/about)
+
+- 网页读取器识别 HTML 媒体和相对路径、[Open Graph](https://ogp.me/)、[VideoObject](https://schema.org/VideoObject) 与常见公开嵌入。不能直接读取登录墙、加密播放、纯前端脚本生成的所有媒体。可访问不等于取得转载许可，未能确认时随素材注明「使用范围待核」。绝不把一次自动采集登记为用户已授权。
+- 对直接下载的公开 HTTPS 来源按主机匹配 `NO_PROXY`，其次使用用户自己的 `HTTPS_PROXY` 或 macOS 系统代理。工作台内没有固定地址、节点或账号。逐跳校验外部地址与跳转。站点限制、解析、签名过期、代理线路或限速仍可能使某个候选失效。继续寻找同事件的其他原片。
+- 来源字段保留公开定位编号和署名。临时签名只用于本机获取。事实与镜头分别记录，`sourceId` 区分同一路径下的不同文章。交付文件丢弃私有查询参数，已失去定位信息的页面保留核实摘录，重开不会用站点首页覆盖原文。
+- 在 Mac 上通过实际 App Server 与本机响应模拟器验证默认范围。空脚本工程从[宇树 G1](https://www.unitree.com/g1)和 [Figure](https://www.figure.ai/) 分别取得 5 和 6 个候选，下载、复核两条 1920×1080 H.264，时长 27.840 秒和 12.971 秒。需要切片的长录像不计入整段直取数，两站各有 5 个整段候选。候选和网页随时会变化。[复现命令](../../.agent-context/docs/RUNBOOK.md#t-006-工具素材与导出复现)此检查不证明自动选镜质量或素材商用许可。
 
 若已有出版社或档案馆页面和媒体直链，可在工程的 `settings.sourceUrls` 提供 `{url,downloadUrl,kind,title,credit,license,licenseUrl,statement}`。其中 `url` 为出处页。视频可读取 MP4、MOV、WebM、OGV 和 MPEG，单个可下载版本上限 256 MiB。服务报告限流时应用保留 HTTP 状态及重试时间。
 
@@ -86,17 +93,19 @@ Noto Sans SC 使用 Google Fonts 固定发行的原始可变 TTF，文件 17,772
 
 两个 v8 竖版风格只在片尾实际变暗的帧上计算全幅平滑淡出。跨过淡出起点或黑场的窗口沿用整片的绝对帧。运行 `node --test apps/studio/test/portrait-fade-window.test.mjs` 可逐帧对比现行输出与原版滤镜，覆盖完整竖片、边界两侧和仅有一两帧的工程。1080×1920、30 fps 的 68.33 秒机器人实片在空缓存下合成第 1080–1259 帧，优化前后两份有声 MP4 的整文件 SHA-256 相同。
 
+监看可设自动、原始、半分辨率、四分之一分辨率或本地代理。代理用于预览，正式导出仍核对原件。播放时 WebKit 合并定位事件或丢弃首次定位，播放器会检查当前缓冲的实际就绪状态和时间，有限重试。拖到另一个位置、换版本或关闭预览会作废旧请求。
+
 服务入口 `GET /api/projects/:id/playback?revision=N&frame=F&mode=still|play` 返回 `source, fromFrame, toFrame, frame, fps, length, url, revision`。客户端按半开区间解释端点。 `createTimelinePlayer({project,jobs,video,onFrame,onState,frame})` 返回 `seek(frame,{scrub})`、`step(delta)`、`play()`、`pause()`、`toggle()`、`setProject()`、`destroy()`。页面退出、换工程或替换视频节点时调用 `destroy()`，取消当前请求并停止两个媒体元素。
 
 在 `apps/studio` 下运行 `node --test test/timeline-playback.test.mjs` 验证版本、指纹、跳帧、取消及跨段时钟。Mac 上可运行 `node scripts/verify-timeline-player.mjs /本机/工程/project.vstudio.json /本机/已有成片.mp4`，在独立临时资料库复核真实 WKWebView 的本机点击、连续播放及按帧回查。提供同一工程的 12 秒以上素材与成片。稀疏开发检出若使用外置风格参考，可通过 `VIDEO_STUDIO_BUILTIN_PACKS` 指向安装包中的 `Resources/user-packs`。命令只读取原件，并在临时目录生成播放代理。
 
 ## 蒙版、镜头关键帧与时间曲线
 
-在片段检查器打开「高级剪辑」。矩形或椭圆蒙版以本片段取景后的画面为坐标，可拖动中心、拉伸大小、反选或羽化。放在另一段画面上可透出下层，分屏时各窗口独立。蒙版形状在同一片段期间固定。
+在片段检查器打开「高级剪辑」。矩形、椭圆、钢笔蒙版以本片段取景后的画面为坐标，可拖动中心、拉伸大小、反选或羽化。放在另一段画面上可透出下层，分屏时各窗口独立。可组合至多八层蒙版，用包络设置偏移，按源片上的目标跟踪局部。跟踪丢失时会保留诊断，需检查实际画面。
 
 「镜头取景关键帧」可在播放头处增加焦点，拖动原图中的中心，再设 1–4 倍放大。「图层关键帧」可编辑原生字幕和图形的位置、缩放、透明度及顺时针旋转。首尾和中间关键帧间线性插值，点帧号可以跳到相应位置。主动调整 v8 竖版字幕时可把字幕移到实拍上，清除动画会恢复风格的字幕位置。侧车字幕只导出 SRT。原版 JSX 的出场点仍由组件参数控制。
 
-录像的「时间曲线」横轴是片段经过的整数帧，纵轴是从入点起经过的原片帧。拖锚点、输入数值或选「先慢后快」「先快后慢」可改变各段速度，同时保留入点、出点与总时长。每段为 0.125–8 倍恒速，原声使用同一分段时钟保音高。落在原直线上的锚点可继续编辑，播放时沿用原始采样相位。重新调整已裁切的曲线保留窗口外可恢复的锚点。曲线可用 2–64 个锚点，支持向前播放。单独音轨保留既有恒速工具。
+录像的「时间曲线」横轴是片段经过的整数帧，纵轴是从入点起经过的原片帧。拖锚点、输入数值或选「先慢后快」「先快后慢」可改变各段速度，同时保留入点、出点与总时长。每段为 0.125–8 倍恒速，原声使用同一分段时钟保音高。落在原直线上的锚点可继续编辑，播放时沿用原始采样相位。重新调整已裁切的曲线保留窗口外可恢复的锚点。曲线可用 2–64 个锚点，支持向前播放。单独音轨也可用曲线。片段可以使用有速度边界的贝塞尔手柄。原声与画面使用同一时间映射，分离后的关联音轨保留同步。
 
 面板以「应用到时间线」一次提交，可撤销。重新选择片段时保留未应用修改，片段内容同时发生变化时会显示冲突。Codex 可用 `studio_edit` 修改 `mask`、`framing.keys` 和原生 `keyframes`，或提交 `{op:"time-map",id,points:[{frame,sourceFrame},...]}`。曲线从 (0,0) 延伸至 (片段时长,原片帧数)，空的 `points:null` 恢复恒速。
 
