@@ -1,3 +1,4 @@
+import {lensPlan} from '../www/lens-effects.js';
 import {componentClip} from './motion-components.mjs';
 import {contentStage} from '../www/motion-clock.js';
 import {randomUUID} from 'node:crypto';
@@ -228,6 +229,7 @@ function speed(p,a){
 }
 function effect(p,a){
   requireValue(effectIndex.some(x=>x.family===a.family&&x.key===a.key),'请从本机效果库选择 family 和 key。');
+  if(a.family==='lens')return lensPlan(clip(p,a),a);
   if(a.family==='graphic'){
     const target=a.clipId?clip(p,a):null;
     if(target?.track==='graphic'&&!target.motion)return graphic(p,{...a,look:a.key});
@@ -353,6 +355,7 @@ export const planners={
   'picture.layer':localLayer,
   'motion.graphic':graphic,
   'motion.effect':effect,
+  'picture.fx':(p,a)=>lensPlan(clip(p,a),a),
   'motion.animate':(p,a)=>[update(clip(p,a).id,{keyframes:graphicAnimation(clip(p,a),a.name,p.profile.fps)})],
   'motion.envelope':envelope,
   'audio.mix':sound,

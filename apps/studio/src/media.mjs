@@ -1,3 +1,4 @@
+import {extraFrames,lensChain,particleFiles} from './lens-effects.mjs';
 import {clockRate,baseText,rateText,frameSample} from '../www/frame-clock.js';
 import {metalPreview} from './metal-preview.mjs';
 import {soundRange} from './playback-identity.mjs';
@@ -172,8 +173,9 @@ export function buildVisualInput(clip, span, asset, profile, index, interpolatio
   const rate = sampled.speed ?? 1;
   // Retimed and variable-rate footage must keep the same fps sampling phase as the full span.
   const clock = sampleClock(sampled);
-  const anchor = asset.kind === 'image' || (rate === 1 && asset.frameRate === fps) ? span.start : clock.start;
-  const skip = span.start - anchor;
+  const lead=Math.min(extraFrames(clip),Math.max(0,span.start-clock.start)),first=span.start-lead;
+  const anchor = asset.kind === 'image' || (rate === 1 && asset.frameRate === fps) ? first : clock.start;
+  const skip = first - anchor;
   const source = (clock.sourceIn + (anchor - clock.start) * rate) / fps;
   const args = asset.kind === 'image' ? ['-loop', '1', '-framerate', rateText(fps), ...inputArgs(asset.path)] : ['-ss', rounded(source+(asset.videoStart||0)), ...inputArgs(asset.path)];
   const transformed=transformSource(asset,clip.pictureAdjust);
@@ -182,15 +184,15 @@ export function buildVisualInput(clip, span, asset, profile, index, interpolatio
   const size = cover ? `scale=${width}:${height}:force_original_aspect_ratio=increase:force_divisible_by=2,crop=${width}:${height}` : `scale=${width}:${height}:force_original_aspect_ratio=decrease:force_divisible_by=2,pad=${width}:${height}:(ow-iw)/2:(oh-ih)/2:black`;
   const square = clip.viewport && asset.pixelAspect && asset.pixelAspect !== 1 ?
     `scale=${Math.max(2, 2 * Math.round(asset.width * asset.pixelAspect / 2))}:${asset.height},setsar=1,` : '';
-  const view = [...transformed.filters,clip.framing ? framingFilter(clip, asset, profile, span.start) : square + size,
+  const view = [...transformed.filters,clip.framing ? framingFilter(clip, asset, profile, first) : square + size,
     ...(clip.pictureAdjust?.keyColor?[]:grade(clip.pictureAdjust,profile.master10))].join(',');
-  const fx=shakeFilter(clip,span.start,profile);
+  const fx=shakeFilter(clip,first,profile);
   const interpolate=interpolation&&['blend','flow'].includes(interpolation);
   // Padding the original end lets the motion estimator see its look-ahead frames.
   // A fine time base is needed here so a fractional speed retains subframe phase.
   const pre=interpolate?'tpad=stop_mode=clone:stop=4,settb=AVTB,':'';
   const rateFilter=interpolate?'minterpolate=fps='+rateText(fps)+':mi_mode='+(interpolation==='blend'?'blend':'mci:mc_mode=aobmc:me_mode=bidir:vsbmc=1'):'fps='+rateText(fps);
-  const chain = `[${index}:v:0]${pre}setpts=(PTS-STARTPTS)/${rounded(rate)},${rateFilter},tpad=stop_mode=clone:stop=-1,trim=start_frame=${skip}:end_frame=${skip + span.duration},settb=${baseText(fps)},setpts=N,${view}${fx?','+fx:''},setsar=1,format=${yuv(profile)}[v${index}]`;
+  const chain = `[${index}:v:0]${pre}setpts=(PTS-STARTPTS)/${rounded(rate)},${rateFilter},tpad=stop_mode=clone:stop=-1,trim=start_frame=${skip}:end_frame=${skip + span.duration + lead},settb=${baseText(fps)},setpts=N,${view}${fx?','+fx:''},setsar=1,format=${yuv(profile)}${lensChain(clip,first,profile,index)}${lead?',trim=start_frame='+lead+',setpts=N':''}[v${index}]`;
   return { args, chain };
 }
 
@@ -324,6 +326,7 @@ async function spanInputs(span,media,profile,work,signal) {
 
 async function renderSpan(span, media, profile, ffmpeg, target, signal, still=false, finish=null) {
   const {fps}=profile,work=path.dirname(target);
+  await particleFiles(span,profile,work,signal);
   const inputs=await spanInputs(span,media,profile,work,signal);
   if(finish?.layers?.length){
     // Share one decode and filter graph for the common picture + ASS case.

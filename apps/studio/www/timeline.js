@@ -8,6 +8,7 @@ import {captionRoom} from './caption-room.js';
 import {effectTarget,effectMime} from './effect-gallery.js';
 import {layerPlan,layerRange} from './effect-plans.js';
 import {colorRoom} from './color-room.js';
+import {lensEditor} from './lens-editor.js';
 import {maskEditor} from './mask-editor.js';
 import {envelopeEditor} from './envelope-editor.js';
 import {pairedAt} from './paired-cut.js';
@@ -477,6 +478,7 @@ export function timelineView({record,root,p,view,title,seek,select,commit,action
       player()?.pause();
       if(family==='graphic')return graphicRoom({...context,view:{...view,frame}},null,format,select,key);
       if(clip&&clip.id!==selected){choose(clip.id,true);select(clip.id,false);}
+      if(family==='lens')return lensEditor(context,clip,key);
       if(family==='color')return colorRoom(context,clip,key);
       if(family==='speed')return speedRoom(context,clip,format,key);
       if(family==='transition')return precisionEditor(context,clip.id,'transition',format,{edge,type:key});
@@ -485,6 +487,11 @@ export function timelineView({record,root,p,view,title,seek,select,commit,action
         const ops=layerPlan(p,spec);
         return maskEditor(context,ops[1].clip,format,spec);
       }
+    }
+    if(id==='lens'){
+      const c=byId.get(selected);
+      if(!c||c.track!=='video'||locked(c))throw Error('请选择未锁定的画面。');
+      player()?.pause();return lensEditor(context,c);
     }
     if(id==='speed-graph'){
       const c=byId.get(selected);
@@ -715,7 +722,7 @@ export function timelineView({record,root,p,view,title,seek,select,commit,action
     const groupItems=group&&group.members.every(k=>ids.has(k))||group&&view.isolated===group.id?
       [['isolate',view.isolated===group.id?'完成组内编辑':'展开编辑成员'],['group-settings','组属性…'],['unlink','解除关联']]:
       ids.size>1?[['link','关联片段'],['compound','创建复合片段']]:[];
-    for(const [key,label] of [...groupItems,...(group?.kind==='compound'?[['instance','在播放头复用复合片段']]:[]),...(movableLayer(byId.get(id))?[['parent',byId.get(id).parentId?'修改父图层…':'跟随父图层…']]:[]),...(byId.get(id).track==='video'?[['canvas','构图与分屏…']]:[]),['split','在播放头分割'],['copy','复制'],['paste','粘贴到播放头'],['keyframes','编辑关键帧…'],['styleCopy','复制片段属性'],['stylePaste','粘贴属性到所选'],['detach','分离音频'],['ripple','同轨波纹删除'],['remove','删除']]){
+    for(const [key,label] of [...groupItems,...(group?.kind==='compound'?[['instance','在播放头复用复合片段']]:[]),...(movableLayer(byId.get(id))?[['parent',byId.get(id).parentId?'修改父图层…':'跟随父图层…']]:[]),...(byId.get(id).track==='video'?[['canvas','构图与分屏…'],['lens','镜头特效…']]:[]),['split','在播放头分割'],['copy','复制'],['paste','粘贴到播放头'],['keyframes','编辑关键帧…'],['styleCopy','复制片段属性'],['stylePaste','粘贴属性到所选'],['detach','分离音频'],['ripple','同轨波纹删除'],['remove','删除']]){
       const b=document.createElement('button');b.type='button';b.textContent=label;b.disabled=key==='styleCopy'?!!(byId.get(id).motion||byId.get(id).shape):key==='stylePaste'?!selectedClips().every(canPasteStyle):buttons[key]?.disabled??(key!=='isolate'&&selectedClips().some(locked));
       b.onclick=guard(()=>{closeMenu();return command(key);});menu.append(b);
     }

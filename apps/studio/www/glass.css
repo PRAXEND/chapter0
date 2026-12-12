@@ -1934,3 +1934,16 @@ html .control-highlight {outline:2px solid var(--glow)!important;outline-offset:
 .env-graph svg .env-arm{stroke:var(--glow);stroke-width:1;stroke-dasharray:4 2;opacity:.75;pointer-events:none}
 .env-graph svg .env-knob{fill:var(--glow);stroke:#163830;stroke-width:1.5;cursor:grab}
 .env-graph svg .env-knob:hover{stroke-width:3}
+
+dialog.fx-sheet {width:min(880px,94vw)}
+.fx-grid {display:grid;grid-template-columns:minmax(0,1.5fr) minmax(224px,1fr);gap:24px;align-items:start}
+.fx-screen,.fx-stack {display:grid;gap:12px;min-width:0}
+.fx-screen img {width:100%;height:clamp(140px,40vh,470px);object-fit:contain;background:#080909;border-radius:14px}
+.fx-screen small {color:var(--muted);font-variant-numeric:tabular-nums}
+.fx-screen button[aria-pressed=true] {color:var(--glow)}
+.fx-bounds {display:grid;grid-template-columns:1fr 1fr;gap:9px}
+.fx-grid .fx-knob:not([hidden]) {display:grid;grid-template-columns:1fr auto;align-items:center;gap:3px}
+.fx-grid .fx-knob[hidden] {display:none}
+.fx-grid output {font-variant-numeric:tabular-nums;color:var(--glow)}
+.fx-grid input[type=range] {width:100%;grid-column:1/-1;padding:0;min-height:18px;accent-color:var(--glow)}
+@media(max-width:630px){.fx-grid {grid-template-columns:1fr}.fx-screen img {height:18vh}}

@@ -1,3 +1,4 @@
+import {lensEffects} from '../www/lens-effects.js';
 import {actionNames,actionGroups,actionHelp,capabilities} from './action-help.mjs';
 import {studioAction} from './studio-actions.mjs';
 import {componentCommand,projectClip,allowedCommands} from './action-plans.mjs';
@@ -88,7 +89,7 @@ const beat = object(
     template: str,
     framing: object({ from: focal, to: focal }, ['from']),
     viewport:region,soundDesign,
-    pictureEffects:{type:'array',items:object({type:{type:'string',enum:['camera-shake']},offsetFrames:int,duration:int,strength:num,speed:num,zoom:num,rotation:num,breathe:num},['type','duration'])},
+    pictureEffects:{type:'array',items:object({type:{type:'string',enum:['camera-shake',...Object.keys(lensEffects)]},radius:num,x:num,y:num,seed:int,offsetFrames:int,duration:int,strength:num,speed:num,zoom:num,rotation:num,breathe:num},['type','duration'])},
     transition:object({type:str,duration:int},['type','duration']),
     motionComponent:sceneComponent,
     motionComponents:{type:'array',minItems:1,maxItems:8,items:sceneComponent,

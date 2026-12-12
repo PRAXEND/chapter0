@@ -1,3 +1,4 @@
+import {lensEffects} from './lens-effects.js';
 import {looks,grading} from './color-grade.js';
 import {titleLooks,shapeLooks} from './graphic-layer.js';
 import {pairedAt} from './paired-cut.js';
@@ -8,15 +9,16 @@ import {sourceAt,canRemap} from './clip-automation.js';
 import {laneOf,isLocked,activeClips} from './tracks.js';
 
 export const effectMime='application/x-studio-effect';
-const names={color:'滤镜',local:'局部',graphic:'图文',transition:'转场',speed:'变速'};
+const names={lens:'光效',color:'滤镜',local:'局部',graphic:'图文',transition:'转场',speed:'变速'};
 const labels=map=>Object.fromEntries(Object.entries(map).map(([k,[v]])=>[k,v]));
 const items={
-  color:labels(looks),local:localEffects,graphic:labels({...titleLooks,...shapeLooks}),
+  lens:lensEffects,color:labels(looks),local:localEffects,graphic:labels({...titleLooks,...shapeLooks}),
   transition:transitions,speed:eases,
 };
 export const effectIndex=Object.entries(items).flatMap(([family,list])=>
   Object.entries(list).map(([key,label])=>({family,key,label,section:names[family]})));
 const hints={
+  lens:'叠加镜头特效，拖动滑块查看合成帧。右键片段可继续编辑。',
   color:'预览所选原片的色彩风格，可在调色台细调。',
   local:'有入出点时处理选区，否则按镜头时长添加调节层。',
   graphic:'点击在播放头添加，或拖到时间线指定位置。',
@@ -117,6 +119,32 @@ function graphic(g,src,key){
   if(points){g.beginPath();for(const [x,y] of points)g.lineTo(x*a,y*b);g.closePath();g.fill();}
   else if(key==='outline')g.strokeRect(0,0,a,b);else g.fillRect(0,0,a,b);
 }
+function lens(g,src,key){
+  g.save();g.drawImage(src,0,0);
+  if(key==='scan'){
+    g.fillStyle='#06081c77';
+    for(let y=0;y<h;y+=4)g.fillRect(0,y,w,2);
+  }else if(key==='dust'){
+    for(let i=0;i<34;i++){
+      g.beginPath();g.shadowColor=g.fillStyle='#ffe4acde';g.shadowBlur=5;
+      g.arc((i*79)%w,(i*i*19)%h,.8+(i%3)*.6,0,Math.PI*2);g.fill();
+    }
+  }else if(key==='light-sweep'){
+    const gradient=g.createLinearGradient(62,40,118,60);
+    gradient.addColorStop(0,'#fffc0000');gradient.addColorStop(.5,'#ffffeec2');gradient.addColorStop(1,'#ffffef00');
+    g.fillStyle=gradient;g.fillRect(0,0,w,h);
+  }else if(key==='color-fringe'){
+    const data=g.getImageData(0,0,w,h),buf=new Uint8ClampedArray(data.data);
+    for(let i=0;i<buf.length-12;i+=4)data.data[i]=buf[i+12];
+    g.putImageData(data,0,0);
+  }else{
+    if(key==='lens-blur'){g.beginPath();g.rect(0,0,w,h);g.arc(w*.5,h*.5,31,0,2*Math.PI);g.clip('evenodd');}
+    if(key==='bloom')g.globalCompositeOperation='screen';
+    g.globalAlpha=.2;
+    for(let i=0;i<12;i++)g.drawImage(src,key==='motion-blur'?i*2:Math.cos(i)*4,key==='motion-blur'?0:Math.sin(i)*4);
+  }
+  g.restore();
+}
 function local(g,src,key){
   g.drawImage(src,0,0);g.beginPath();g.ellipse(w/2,h/2,37,30,0,0,2*Math.PI);g.clip();
   const tiny=tile(),n=key==='blur'?44:19;
@@ -194,6 +222,7 @@ async function previews(p,view,root,selected,family,signal){
     const key=btn.dataset.effect,canvas=btn.querySelector('canvas'),g=canvas.getContext('2d');
     if(family==='transition')animate(btn,g,src,second,key);
     else if(family==='graphic')graphic(g,src,key);
+    else if(family==='lens')lens(g,src,key);
     else if(family==='local')local(g,src,key);
     else if(family==='color')tint(g,src,key);
     else speed(g,key);

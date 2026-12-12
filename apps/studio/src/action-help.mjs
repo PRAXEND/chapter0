@@ -1,3 +1,4 @@
+import {lensEffects} from '../www/lens-effects.js';
 import {effectIndex} from '../www/effect-gallery.js';
 import {channels,easing} from '../www/envelopes.js';
 import {audioRanges,pictureRanges,blendModes} from '../www/adjustments.js';
@@ -71,8 +72,11 @@ export const actionHelp={
   'motion.graphic':edit('图文、形状、指示图、路径和关键帧','id clipId laneId look start duration text style x y width height points animation angle scale opacity waypoints',
     {look:'tag',text:'实拍验证',start:0,duration:52,x:.5,y:.22,animation:'lift'},
     '编辑时只给 clipId 和要变动的属性。animation 还可用 none 或 hand，后者给 waypoints:[{frame,x,y,scale,opacity,rotation}]。',titles),
-  'motion.effect':edit('应用效果库卡片','family key clipId edge id laneId start duration withAudio masks pictureAdjust text style x y width height animation angle scale opacity waypoints',
-    {family:'transition',key:'iris',clipId,duration:10,edge:'end'},'family 选择 color、local、graphic、speed 或 transition。graphic 传视频 clipId 可沿用其位置与时长新建，传普通图形 clipId 则修改图形。',effectIndex),
+  'motion.effect':edit('应用效果库卡片','family key params index clipId edge id laneId start duration withAudio masks pictureAdjust text style x y width height animation angle scale opacity waypoints',
+    {family:'transition',key:'iris',clipId,duration:10,edge:'end'},'family 选择 color、local、graphic、speed、lens 或 transition。lens 见 picture.fx。graphic 传视频 clipId 可沿用其位置与时长新建，传普通图形 clipId 则修改图形。',effectIndex),
+  'picture.fx':edit('叠加、精调或移除镜头特效','clipId key params index start duration',
+    {clipId,key:'lens-blur',params:{strength:.4,radius:.3,x:.4,y:.6}},
+    'key 取效果名。start 为工程帧。省略 index 追加，指定 pictureEffects 序号可更新，key:null 移除。params 可传 strength、radius、x、y 0–1，speed .05–8，seed 0–65535 整数。',lensEffects),
   'timeline.instance':edit('复用独立可编辑的复合片段','groupId start',{groupId:'group-id',start:240},'指定已存在的 compound 组，复制全部可编辑层，重连组内父子、转场和同期声。'),
   'motion.parent':edit('连接或释放父图层','clipId parentId',{clipId,parentId:'source-id'},
     '跟随父图层相对位置、旋转、缩放和透明度，各自保留锚点和时长。parentId:null 解除。最多八层，不可循环。'),

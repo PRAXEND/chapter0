@@ -20,14 +20,16 @@ export function metalScene(span,media,profile){
        !['h264','hevc'].includes(a.videoCodec)||!['yuv420p','nv12'].includes(a.pixelFormat)||
        a.colorRange==='pc'||a.pixelAspect&&a.pixelAspect!==1||!/\.(mov|mp4|m4v)$/i.test(a.path)||
        !Number.isInteger(a.frames)||first+span.duration>a.frames||
-       c.speed!=null&&c.speed!==1||c.mask||c.framing||c.timeMap||c.transition||c.pictureEffects?.length||
+       c.speed!=null&&c.speed!==1||c.mask||c.framing||c.timeMap||c.transition||c.pictureEffects?.some(e=>e.type!=='scan')||c.pictureEffects?.length>1||
        c.envelope?.rotation||c.envelope?.scale||c.visualFx||c.parentMotion||
        Object.keys(adj).some(k=>!controls.has(k)))return;
     const rect=viewportRect(c.viewport,profile);
     const x=localKeys(c,'offsetX'),y=localKeys(c,'offsetY'),alpha=localKeys(c,'opacity');
     const poses=Array.from({length:span.duration},(_,i)=>{
       const t=span.start+i-c.start;
-      return {x:2*Math.floor((rect.x+profile.width*sample(x,t)/100)/2),
+      const fx=c.pictureEffects?.[0],at=t-(fx?.offsetFrames??0);
+      const scan=fx&&at>=0&&at<fx.duration;
+      return {scanGain:scan ? .35*(fx.strength??.52):0,scanPhase:scan?8*(at+(fx.phaseFrames??0))*(fx.speed??1)/profile.fps:0,x:2*Math.floor((rect.x+profile.width*sample(x,t)/100)/2),
         y:2*Math.floor((rect.y+profile.height*sample(y,t)/100)/2),
         opacity:(adj.opacity??100)*sample(alpha,t,100)/10000};
     });

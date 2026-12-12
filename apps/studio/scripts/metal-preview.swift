@@ -13,7 +13,7 @@ struct Request: Decodable {
     let still: Bool
 }
 struct Pose: Decodable {
-    let x, y, opacity: Float
+    let x, y, opacity, scanGain, scanPhase: Float
 }
 struct Layer: Decodable {
     let file: String
@@ -48,6 +48,7 @@ kernel void composite(texture2d<float, access::sample> src [[texture(0)]],
       next=src.sample(s,uv);
     }
     next=saturate((next-.5f)*(luma?a[7]:a[8])+.5f+(luma?a[6]:0.f));
+    if(luma && a[12]>0)next*=1.f-a[12]*(1.f+cos((view.y-.5f)*1.570796f-a[13]));
     color=mix(color,next,a[9]);
   }
   dst.write(color,p);
@@ -131,7 +132,7 @@ final class GPU {
                 guard let out=CVMetalTextureGetTexture(planes[i]),let input=CVMetalTextureGetTexture(child),
                       let enc=cmd.makeComputeCommandEncoder() else{throw Unsupported.command}
                 var data:[Float]=[pose.x,pose.y,w,h,scaledWidth,scaledHeight,l.brightness,l.contrast,l.saturation,
-                                  pose.opacity,Float(i),Float(index)]
+                                  pose.opacity,Float(i),Float(index),pose.scanGain,pose.scanPhase]
                 enc.setComputePipelineState(pipeline)
                 enc.setTexture(input,index:0)
                 enc.setTexture(out,index:1)

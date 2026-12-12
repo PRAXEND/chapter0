@@ -16,6 +16,9 @@ test('fast path accepts only verified SDR cuts and translates animation into loc
   const request=(c,p=profile)=>metalScene({start:8,duration:20,top:c},media,p);
   const scene=request({...clip,envelope:{offsetX:[{frame:0,value:0},{frame:10,value:25}]}});
   assert.equal(scene.layers[0].first,7);
+  const scan=request({...clip,pictureEffects:[{type:'scan',duration:10,strength:1}]});
+  assert.equal(scan.layers[0].poses[0].scanGain,.35);
+  assert.equal(scan.layers[0].poses[5].scanGain,0);
   assert.equal(scene.layers[0].poses[0].x,40);
   assert.equal(scene.layers[0].poses.at(-1).x,80);
   for(const unsupported of [{timeMap:{}},{pictureEffects:[{}]},{pictureAdjust:{blur:7}},{mask:{}},{speed:2},{sourceIn:.5}])
@@ -34,7 +37,7 @@ test('Apple hardware compositor writes 30 timed frames, moves an inset and leave
       files.set(key,{...await probeMedia(file),path:file});
     }
     const out=path.join(dir,'result.mp4');
-    const span={start:3,duration:30,layers:[{...clip,assetId:'a'},{...clip,assetId:'b',
+    const span={start:3,duration:30,layers:[{...clip,assetId:'a',pictureEffects:[{type:'scan',offsetFrames:6,duration:10}]},{...clip,assetId:'b',
       viewport:{x:0,y:0,width:.5,height:.5},envelope:{offsetX:[{frame:0,value:0},{frame:29,value:50}]}}]};
     assert.equal(await metalPreview(span,files,profile,out,new AbortController().signal),true);
     const info=await probeMedia(out);

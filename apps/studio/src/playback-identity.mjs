@@ -17,7 +17,7 @@ const forScreen=({locked,laneId,...clip})=>{
   return clip;
 };
 const hash=value=>createHash('sha256').update(JSON.stringify(canonical(value))).digest('hex');
-function forSound({locked,laneId,framing,fit,pictureAdjust,viewport,transition,mask,effects,visualFx,parentMotion,interpolation,...clip}){
+function forSound({locked,laneId,framing,fit,pictureAdjust,viewport,transition,mask,effects,pictureEffects,visualFx,parentMotion,interpolation,...clip}){
   if(clip.envelope?.volume)clip.envelope={offset:clip.envelope.offset,volume:clip.envelope.volume};
   else delete clip.envelope;
   return clip;
