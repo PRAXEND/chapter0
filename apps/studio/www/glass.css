@@ -1924,6 +1924,9 @@ html .control-highlight {outline:2px solid var(--glow)!important;outline-offset:
 
 .editor-sheet:has(.trim-frames){width:min(730px,94vw)}
 .trim-frames figure video{display:block;width:100%;aspect-ratio:16/10;max-height:31vh;object-fit:contain;background:#08090b;border-radius:10px}
+.mask-tools[data-pen-tools][hidden]{display:none}
+.mask-tools[data-pen-tools] label{display:flex;align-items:center;gap:5px}
+.mask-tools[data-pen-tools] input[type=range]{width:90px}
 .trim-keys{display:flex;justify-content:center;gap:4px;padding:4px;border-radius:14px;background:var(--well,rgba(122,135,141,.09))}
 .trim-keys button{min-width:42px;font-size:12px;box-shadow:none}
 .trim-keys button[aria-pressed=true]{background:var(--glow);color:#152523}

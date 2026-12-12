@@ -8,6 +8,7 @@ import {recordedNarration,transcriptFor} from './storyboard.mjs';
 import {captionCues,narrationAlignment,alignmentNote} from './speech-alignment.mjs';
 import {deriveClip} from './derived-media.mjs';
 import {planeImage,followPoint} from './source-plane.mjs';
+import {trackedMask} from '../www/plane-track.js';
 import {followMask} from './mask-follow.mjs';
 import {editorScene,editorSceneFactory,compileSceneWithSound} from './scene-sound.mjs';
 import {alignAngles} from './angle-sync.mjs';
@@ -76,13 +77,18 @@ async function rhythmPlan(ctx){
   return {ops,info:{selected:items.length}};
 }
 async function track(ctx){
-  const {p,a,signal,mode}=ctx,c=selectedClip(p,a.clipId),mask=a.target==='mask';
-  check(['focus','mask'].includes(a.target)&&(!mask||c.mask),'请指定主体跟随或已添加的蒙版。');
+  const {p,a,signal,mode}=ctx,c=selectedClip(p,a.clipId),plane=a.target==='plane',mask=plane||a.target==='mask';
+  check(!plane||Array.isArray(a.anchors)&&!c.envelope?.maskX&&!c.envelope?.maskY,'请提供平面纹理坐标，先移除已有的蒙版组位移。');
+  check(plane||!a.anchors,'只有平面跟踪使用 anchors。');
+  check(['focus','mask','plane'].includes(a.target)&&(!mask||c.mask),'请指定主体跟随或已添加的蒙版。');
   check(!isLocked(p,c),'请先选择可编辑的片段。');
   const info=await (mask?followMask:followPoint)(p,c,{...a,size:a.size??.12},cache(ctx),signal);
   if(info.stops.length&&a.acceptPartial!==true&&mode==='apply')throw Error('匹配中断，请先用 plan 查看跟踪范围或改选起点。');
   const changes={};
-  if(mask){
+  if(plane){
+    check(Number.isSafeInteger(a.layer??0),'请选择正确的蒙版层号。');
+    changes.mask=trackedMask(c.mask,a.layer??0,info,a.frame-c.start);
+  }else if(mask){
     const local=a.frame-c.start,anchor=info.points.find(k=>k.frame===local);
     check(anchor,'未能定位蒙版起点。');
     let envelope=c.envelope;

@@ -151,6 +151,7 @@ export function curveRuns(clip){
   }
   return runs;
 }
+import {checkPath} from './mask-path.js';
 export const defaultMask={shape:'ellipse',x:.5,y:.5,width:.6,height:.65,feather:0,invert:false};
 export const maskOperations={add:'相加',subtract:'相减',intersect:'交集',exclude:'排除'};
 export function maskLayers(mask){
@@ -168,7 +169,7 @@ export function validateMask(mask){
   check(typeof mask==='object'&&(!Object.hasOwn(mask,'layers')||Array.isArray(mask.layers)&&mask.layers.length<=7),'最多可使用八层蒙版。');
   const fraction=v=>Number.isFinite(v)&&v>=0&&v<=1;
   for(const [i,m] of maskLayers(mask).entries()){
-    check(m&&typeof m==='object'&&Object.keys(m).every(k=>['shape','x','y','width','height','feather','invert','angle','points','op'].includes(k))&&
+    check(m&&typeof m==='object'&&Object.keys(m).every(k=>['shape','x','y','width','height','feather','invert','angle','points','op','path','pathOffset','smooth'].includes(k))&&
       ['ellipse','rectangle','polygon'].includes(m.shape)&&[m.x,m.y].every(fraction)&&
       [m.width,m.height].every(n=>Number.isFinite(n)&&n>0&&n<=2)&&Number.isFinite(m.feather??0)&&(m.feather??0)>=0&&(m.feather??0)<=.5&&
       (m.invert==null||typeof m.invert==='boolean')&&Number.isFinite(m.angle??0)&&Math.abs(m.angle??0)<=360&&
@@ -181,6 +182,7 @@ export function validateMask(mask){
       },0);
       check(Math.abs(area)>1e-6,'蒙版顶点不能都在同一直线上。');
     }else check(m.points===undefined,'矩形及椭圆蒙版不能包含钢笔顶点。');
+    checkPath(m);
   }
 }
 

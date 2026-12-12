@@ -1,3 +1,5 @@
+import {atPath,pathPoint,hasPath,polygonAt} from './mask-path.js';
+import {trackedMask} from './plane-track.js';
 import {defaultMask,maskLayers,maskOperations,validateMask,combineMasks} from './clip-automation.js';
 import {sample,localKeys,editEnvelope} from './envelopes.js';
 import {contentStage} from './motion-clock.js';
@@ -30,12 +32,12 @@ export function maskEditor({p,view,commit,signal,select},clip,format=String,newL
   const local=()=>frame-clip.start;
   const value=key=>sample(localKeys(clip,key),local());
   const axes=['maskX','maskY'],paths=axes.map(key=>localKeys(clip,key));
-  let request,tracking=false,proposal,original,recording=paths.some(a=>a.length),pictureAdjust=structuredClone(clip.pictureAdjust||{});
+  let anchors=[],request,tracking=false,proposal,original,recording=paths.some(a=>a.length),pictureAdjust=structuredClone(clip.pictureAdjust||{});
   const offset=()=>paths.map(a=>sample(a,local()));
   const envelope=()=>axes.reduce((env,key,i)=>editEnvelope({envelope:env},key,layers.length?paths[i]:[]),clip.envelope);
   const hasPoint=()=>paths.some(a=>a.some(pt=>pt.frame===local()));
   const full=()=>paths.some(a=>a.length>=48&&!a.some(pt=>pt.frame===local()));
-  const keyPositions=()=>Array.from(new Set(paths.flatMap(a=>a.map(k=>k.frame)))).filter(v=>v>=0&&v<clip.duration).sort((a,b)=>a-b);
+  const keyPositions=()=>Array.from(new Set([...paths.flatMap(a=>a.map(k=>k.frame)),...(current()?.path||[]).map(k=>k.frame-(current().pathOffset||0))])).filter(v=>v>=0&&v<clip.duration).sort((a,b)=>a-b);
   function record(values){
     if(full())return;
     for(const [i,path] of paths.entries()){
@@ -63,6 +65,8 @@ export function maskEditor({p,view,commit,signal,select},clip,format=String,newL
     </div>
     <section hidden class="track-mask">
       <div class="mask-tools">
+        <label>跟踪<select name="model"><option value="point">中心位移</option><option value="plane">多点平面</option></select></label>
+        <button type="button" data-mask="clearPoints" hidden>清空纹理点</button>
         <label>取样范围<select name="patch">${[.08,.12,.16,.22,.3].map(n=>`<option value="${n}" ${n===.16?'selected':''}>${Math.round(n*100)} %</option>`).join('')}</select></label>
         <button type="button" data-mask="analyze">从此帧跟随</button><button type="button" data-mask="accept" hidden>采用新轨迹</button>
         <button type="button" data-mask="discard" hidden>还原位移</button>
@@ -76,6 +80,12 @@ export function maskEditor({p,view,commit,signal,select},clip,format=String,newL
     <label class="desk-toggle"><input type="checkbox" name="inverse">反选</label>
     <button type="button" data-mask="point">删除所选顶点</button>
     <button type="button" data-mask="up">上一层</button><button type="button" data-mask="down">下一层</button></div>
+    <div class="mask-tools" data-pen-tools hidden>
+      <button type="button" data-mask="shapeKey">◇ 添加形状帧</button>
+      <label>曲线<input name="smoothing" aria-label="钢笔轮廓平滑度" type="range" min="0" max="1" step=".05"></label>
+      <select name="shapeEase" aria-label="形状帧缓动"><option value="linear">线性</option><option value="smooth">平滑</option><option value="hold">保持</option></select>
+      <output data-pen-count></output>
+    </div>
     <div class="mask-inputs">${number('x','水平 %',0,100,'any')}${number('y','垂直 %',0,100,'any')}${number('width','宽度 %',.1,200,'any')}
     ${number('height','高度 %',.1,200,'any')}${number('angle','旋转 °',-360,360,'any')}${number('feather','羽化 %',0,50,'any')}</div></fieldset>
     <p class="help" data-mask-note></p>`;
@@ -92,30 +102,44 @@ export function maskEditor({p,view,commit,signal,select},clip,format=String,newL
         button('discard').hidden=!original;
         button('accept').hidden=!proposal;
         f.querySelector('.primary').disabled=!!(request||proposal);
-        fields.patch.disabled=!!request;
+        fields.patch.disabled=fields.model.disabled=!!request||!!proposal;
+        button('clearPoints').disabled=!!request||!!proposal;
+        button('clearPoints').hidden=fields.model.value!=='plane';
         button('discard').disabled=button('accept').disabled=!!request;
       };
       const restore=()=>{
         if(original){
           paths.splice(0,2,...original.paths);recording=original.recording;
+          if(original.layers){layers=original.layers;active=original.active;}
           original=proposal=null;
         }
-        trace.textContent='将选中蒙版中心对准纹理明显的位置。单次最多 20 秒，只替换蒙版组的位移。';
+        trace.textContent=fields.model.value==='plane'?'在同一平面选择 2–4 处纹理。两点跟随旋转和缩放，三点仿射，四点透视。':'将选中蒙版中心对准纹理明显的位置。单次最多 20 秒，只替换蒙版组的位移。';
         pending();
       };
       async function analyze(){
         if(request){request.abort();return;}
         const c=current();if(!c)return;
         const [dx,dy]=offset(),x=c.x+dx/100,y=c.y+dy/100,size=Number(fields.patch.value);
+        const plane=fields.model.value==='plane';
+        if(plane&&paths.some(path=>path.length)){trace.textContent='已有整组位移，请先移除位移或另加一个局部处理层。';return;}
+        if(plane&&anchors.length<2){trace.textContent='请在画面上选择至少两个纹理点。';return;}
         const req=request=new AbortController();
         trace.textContent='本机正在从这一帧向前、向后匹配纹理…';pending();
         try{
           const result=await fetch('/api/projects/'+encodeURIComponent(p.id)+'/track-mask',{method:'POST',
             headers:{'Content-Type':'application/json'},signal:req.signal,
-            body:JSON.stringify({newLayer,clipId:clip.id,baseRevision:p.revision,x,y,size,frame})});
+            body:JSON.stringify({newLayer,clipId:clip.id,baseRevision:p.revision,x,y,size,frame,...plane&&{anchors}})});
           const info=await result.json();
           if(!result.ok)throw Error(info.error||'跟踪失败');
           if(!f.isConnected||req.signal.aborted||req!==request)return;
+          if(plane){
+            const next=trackedMask(mask(),active,info,local());
+            original??={paths:structuredClone(paths),recording,layers:structuredClone(layers),active};
+            layers=maskLayers(next);proposal=info;
+            trace.textContent=info.plane.length+' 个形状帧 · '+info.uncertain.length+' 处估算 · '+info.recoveries.length+
+              ' 次找回。'+(info.stops.length?'跟踪有中断，检查未覆盖区间。':'拖动滑块核对后采用。');
+            draw();return;
+          }
           const anchor=info.points.find(k=>k.frame===local());
           if(!anchor)throw Error('无法确认起始帧。请重新选择。');
           const positions=['x','y'].map((key,i)=>info.points.map(k=>({
@@ -125,7 +149,7 @@ export function maskEditor({p,view,commit,signal,select},clip,format=String,newL
           original??={paths:structuredClone(paths),recording};
           paths.splice(0,2,...positions);recording=true;proposal=info;
           const interval=format(clip.start+info.points[0].frame)+' 至 '+format(clip.start+info.points.at(-1).frame);
-          trace.textContent=interval+' · '+info.points.length+' 个位置。'+(info.stops.length?
+          trace.textContent=interval+' · '+info.points.length+' 个位置。'+(info.recoveries?.length?'遮挡后找回 '+info.recoveries.length+' 次，期间为推算。':'')+(info.stops.length?
             '部分区间丢失目标，端点以外保持原位。请回看并补点。':'请拖动滑块核对后采用。');
           draw();
         }catch(e){trace.textContent=req.signal.aborted?'已停止本次跟随。':e.message;}
@@ -144,7 +168,8 @@ export function maskEditor({p,view,commit,signal,select},clip,format=String,newL
         follow.hidden=!tracking;
         if(tracking&&current()){
           const side=Number(fields.patch.value)*Math.min(w,h),x=current().x*w,y=current().y*h;
-          g.insertAdjacentHTML('beforeend',`<rect class="track-reticle" x="${x-side/2}" y="${y-side/2}" width="${side}" height="${side}"/>`);
+          const spots=fields.model.value==='plane'?anchors.map(([x,y])=>[x*w,y*h]):[[x,y]];
+          for(const [u,v] of spots)g.insertAdjacentHTML('beforeend',`<rect class="track-reticle" x="${u-side/2}" y="${v-side/2}" width="${side}" height="${side}"/>`);
         }
         f.querySelector('[data-at]').textContent=format(frame);
         keys.innerHTML=available.map(k=>`<i style="left:${100*k/Math.max(1,clip.duration-1)}%"></i>`).join('');
@@ -173,12 +198,20 @@ export function maskEditor({p,view,commit,signal,select},clip,format=String,newL
       surface=draftSurface({p,clip,frame,image:board.querySelector('img'),status:board.querySelector('small'),signal});
       const update=()=>{
         g.innerHTML=layers.map((m,i)=>{
-          const {poly}=shapePoints(m,w,h),selected=i===active,custom=selected&&m.shape==='polygon';
-          return `<g data-layer="${i}" class="${selected?'chosen':''}"><polygon points="${poly.map(coordinates).join(' ')}"/>
+          const {poly,xy}=shapePoints(m.shape==='polygon'?{...m,points:atPath(m,local())}:m,w,h),selected=i===active,custom=selected&&m.shape==='polygon';
+          return `<g data-layer="${i}" class="${selected?'chosen':''}"><polygon points="${(m.smooth?polygonAt(m,local()).map(xy):poly).map(coordinates).join(' ')}"/>
             ${custom?poly.map(([x,y],j)=>`<line data-edge="${j}" x1="${x}" y1="${y}" x2="${poly[(j+1)%poly.length][0]}" y2="${poly[(j+1)%poly.length][1]}"/>`).join('')+
                 poly.map(([x,y],j)=>`<circle data-vertex="${j}" class="${vertex===j?'chosen':''}" cx="${x}" cy="${y}" r="${fullW/95}"/>`).join(''):''}</g>`;
         }).join('');
-        button('point').disabled=vertex<0||!(current()?.points?.length>3);
+        const pen=current()?.shape==='polygon'?current():null;
+        const cut=pen?.path?.find(k=>k.frame===local()+(pen.pathOffset||0));
+        f.querySelector('[data-pen-tools]').hidden=!pen;
+        fields.smoothing.value=pen?.smooth??0;
+        fields.shapeEase.disabled=!cut;fields.shapeEase.value=cut?.ease||'linear';
+        f.querySelector('[data-pen-count]').textContent=(pen?.path?.length||0)+' 个形状帧';
+        button('shapeKey').textContent=cut?'◆ 移除此帧':'◇ 添加形状帧';
+        button('shapeKey').disabled=!cut&&pen?.path?.length>=120;
+        button('point').disabled=hasPath(pen)||vertex<0||!(current()?.points?.length>3);
         for(const name of numbers)fields[name].value=unit((current()?.[name]||0)*(name==='angle'?1:100));
         motion();surface.show({newLayer,frame,mask:mask(),envelope:envelope(),pictureAdjust});
       };
@@ -197,13 +230,23 @@ export function maskEditor({p,view,commit,signal,select},clip,format=String,newL
         layers.splice(index,0,...layers.splice(active,1));active=index;
         layers.forEach((m,i)=>{if(i)m.op=operations[i];else delete m.op;});
       };
+      fields.smoothing.oninput=()=>{current().smooth=Number(fields.smoothing.value);update();};
+      fields.model.onchange=()=>{anchors=[];restore();update();};
+      fields.shapeEase.onchange=()=>{
+        const m=current(),k=m.path?.find(k=>k.frame===local()+(m.pathOffset||0));
+        if(k)k.ease=fields.shapeEase.value;update();
+      };
       fields.patch.onchange=()=>update();
       fields.when.oninput=()=>{frame=clip.start+Number(fields.when.value);update();};
       if(fields.power)fields.power.oninput=()=>{if(effect())pictureAdjust[effect()]=Number(fields.power.value);update();};
       f.onclick=e=>{
         const {shape,mask:command,pick}=e.target.dataset;
         if(command==='analyze'){void analyze();return;}
-        if(command==='follow'){
+        if(command==='shapeKey'){
+          const m=current();
+          pathPoint(m,local(),m.path?.some(k=>k.frame===local()+(m.pathOffset||0)));
+        }else if(command==='clearPoints'){anchors=[];restore();}
+        else if(command==='follow'){
           tracking=!tracking;restore();
         }else if(command==='discard')restore();
         else if(command==='accept'){
@@ -245,29 +288,40 @@ export function maskEditor({p,view,commit,signal,select},clip,format=String,newL
       };
       let drag;
       svg.onpointerdown=e=>{
+        if(tracking&&fields.model.value==='plane'&&!proposal&&e.button===0){
+          e.preventDefault();const [u,v]=pt(e);
+          if(anchors.length<4)anchors.push([unit(clamp(u/w)),unit(clamp(v/h))]);
+          trace.textContent='已选 '+anchors.length+' / 4 点。'+(anchors.length>=2?'可开始跟随。':'请继续选择。');update();return;
+        }
         const layer=e.target.closest('[data-layer]');if(e.button!==0||!layer)return;
         e.preventDefault();active=Number(layer.dataset.layer);
         const m=current(),xy=pt(e),{local}=shapePoints(m,w,h);
         const {vertex:index,edge}=e.target.dataset;
         vertex=index==null?-1:Number(index);
+        const before=structuredClone(m);
+        if(edge!=null&&hasPath(m))return;
         if(edge!=null&&m.points.length<32){
           vertex=Number(edge)+1;m.points.splice(vertex,0,local(xy).map(n=>unit(clamp(n))));
         }
-        drag={id:e.pointerId,x:m.x,y:m.y,at:xy,local,xy:offset(),inverse:g.getScreenCTM().inverse(),
+        drag={before,id:e.pointerId,x:m.x,y:m.y,at:xy,local,xy:offset(),inverse:g.getScreenCTM().inverse(),
           snapshot:structuredClone(paths)};draw();
         try{svg.setPointerCapture(e.pointerId);}catch{}
       };
       svg.onpointermove=e=>{
         if(drag?.id!==e.pointerId)return;
         const m=current(),xy=pt(e,drag.inverse);
-        if(vertex>=0)m.points[vertex]=drag.local(xy).map(n=>unit(clamp(n)));
+        if(vertex>=0){
+          if(hasPath(m)&&button('shapeKey').disabled)return;
+          const points=hasPath(m)?pathPoint(m,local()):m.points;
+          points[vertex]=drag.local(xy).map(n=>unit(clamp(n)));
+        }
         else if(recording)record([drag.xy[0]+100*(xy[0]-drag.at[0])/w,drag.xy[1]+100*(xy[1]-drag.at[1])/h]);
         else{m.x=unit(clamp(drag.x+(xy[0]-drag.at[0])/w));m.y=unit(clamp(drag.y+(xy[1]-drag.at[1])/h));}
         update();
       };
       svg.onlostpointercapture=svg.onpointerup=svg.onpointercancel=e=>{
         if(e.type==='pointercancel'&&drag){
-          paths.splice(0,2,...drag.snapshot);current().x=drag.x;current().y=drag.y;update();
+          paths.splice(0,2,...drag.snapshot);layers[active]=drag.before;update();
         }
         drag=null;
       };

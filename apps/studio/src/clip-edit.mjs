@@ -4,6 +4,7 @@ import {canRemap,timeSection,setTimeMap,curveEdit,sourceAt,remapFocus,focusKeys,
 import {splitGraphicKeys} from './graphic-keys.mjs';
 import {transitionEnvelope,validFraming} from './framing.mjs';
 
+import {pathClock} from '../www/mask-path.js';
 import {sectionEnvelope,rateEnvelope} from '../www/envelopes.js';
 const fail=(message,status=422)=>{throw Object.assign(new Error(message),{status});};
 const end=c=>c.start+c.duration;
@@ -51,6 +52,8 @@ function croppedEffects(effects,from,to) {
 // Local bounds may extend outside the previous trim, but only within the underlying source.
 export function section(clip,from,to,project) {
   const changes={duration:to-from};
+  const mask=pathClock(clip.mask,from);
+  if(mask)changes.mask=mask;
   if(clip.envelope)changes.envelope=sectionEnvelope(clip,from);
   if(clip.audioAdjust)changes.audioAdjust=sectionAudio(clip,from,to-from);
   if(from!==0)changes.start=clip.start+from;
@@ -109,6 +112,8 @@ function changeSpeed(clip,requested,project) {
   const speed=span/duration;
   const flat=clip.timeMap&&duration===clip.duration?setTimeMap(clip,null):{sampleWindow:null,...(clip.timeMap&&{timeMap:null})};
   const changes={duration,speed,...flat};
+  const mask=pathClock(clip.mask,0,(duration-1)/Math.max(1,clip.duration-1));
+  if(mask)changes.mask=mask;
   if(clip.envelope)changes.envelope=rateEnvelope(clip,duration);
   const local=n=>Math.round(n*duration/clip.duration);
   if(clip.audioAdjust?.totalFrames){

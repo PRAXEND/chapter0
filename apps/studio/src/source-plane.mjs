@@ -62,6 +62,6 @@ export function followPoint(p,c,options,directory,signal){
       await unlink(file);
       for(const [i,at] of indices.entries())frames.push({frame:from+at,data:pixels.subarray(i*size,(i+1)*size)});
     }
-    return trackedPath(frames,{width,height,frame:options.frame-c.start,x:options.x,y:options.y,size:options.size},signal);
+    return trackedPath(frames,{width,height,frame:options.frame-c.start,x:options.x,y:options.y,size:options.size,recover:options.recover!==false},signal);
   }),signal);
 }

@@ -74,3 +74,38 @@ test('rectification rejects invalid corners and source tracking follows output f
   await renderProjectFrame(corrected,{directory:dir,output,frame:25});
   assert.throws(()=>store.apply(id,corrected.revision,[{op:'update',id:clip.id,changes:{pictureAdjust:{perspective:'x0=movie'}}}]));
 });
+
+import {trackPlane} from '../src/point-tracking.mjs';
+import {planeFit,transformPoint,trackedMask} from '../www/plane-track.js';
+import {atPath} from '../www/mask-path.js';
+
+test('a missing texture can return, while the missing interval remains marked as estimated',async()=>{
+  const sequence=Array.from({length:42},(_,i)=>pattern(i,i===4||i===5||i>=30));
+  const path=await trackedPath(sequence,{...sample,recover:true});
+  assert.equal(path.points[0].frame,0);assert.equal(path.points.at(-1).frame,29);
+  assert.deepEqual(path.recoveries,[{fromFrame:4,toFrame:6,resumed:3}]);
+  assert.deepEqual(path.stops,[30]);
+});
+
+test('four-point perspective and degraded affine estimates produce editable pen keys without hiding occlusion',async()=>{
+  const anchors=[[.2,.25],[.65,.25],[.65,.75],[.2,.75]];
+  const corners=[[.13,.12],[.65,.29],[.92,.85],[.1,.77]];
+  const matrix=planeFit(anchors.map((from,i)=>({from,to:corners[i]})));
+  for(const [i,p] of anchors.entries())assert.deepEqual(transformPoint(matrix,p),corners[i]);
+  assert.throws(()=>planeFit([{from:[.2,.4],to:[0,0]},{from:[.2,.4],to:[1,1]}]),/共线/);
+  const frames=Array.from({length:13},(_,n)=>{
+    const data=Buffer.alloc(width*height,30);
+    for(const [k,[u,v]] of anchors.entries()){
+      if(k===0&&n===5)continue;
+      for(let j=-6;j<=6;j++)for(let i=-6;i<=6;i++)
+        data[(v*height+j)*width+u*width+n*2+i]=Math.round(126+45*Math.sin((i+2*k)*.6)+47*Math.cos((j-3*k)*.4));
+    }
+    return {data,frame:n};
+  });
+  const info=await trackPlane(frames,{width,height,frame:0,size:.12,anchors,recover:true});
+  assert.deepEqual(info.uncertain,[5]);assert.equal(info.recoveries[0].anchor,0);
+  assert.equal(info.samples,13);
+  const mask=trackedMask({shape:'rectangle',x:.45,y:.47,width:.2,height:.14},0,info,0);
+  assert.ok(mask.path.length>=2);assert.deepEqual(atPath(mask,0)[0],[.425,.45]);
+  assert.ok(Math.abs(atPath(mask,12)[0][0]-.5)<.007);
+});

@@ -59,3 +59,36 @@ test('traveling masks reveal the same pixels in split shots, adjustment layers, 
     assert.ok(neg[row+6]>185,'outside moving hole');
   }
 });
+
+test('keyed pen contours interpolate and survive a split, subtraction, preview and a 10-bit master',async t=>{
+  const root=await mkdtemp(path.join(os.tmpdir(),'pen-mask-')),store=createStore(root,{probeMedia});
+  t.after(async()=>{store.close();await rm(root,{recursive:true,force:true});});
+  const tool=await requiredTool('ffmpeg'),ff=(...args)=>execFileSync(tool,[...ffBase,...args],{maxBuffer:8*1024*1024});
+  const {id}=store.create({mode:'script',profile:{width:320,height:180,fps:24}});
+  const op=(...ops)=>store.apply(id,store.get(id).revision,ops);
+  const src=path.join(root,'white.png');
+  ff('-f','lavfi','-i','color=white:s=320x180:d=1','-frames:v','1',src);
+  const a=await store.addAsset(id,src);
+  const box=x=>[[x,.1],[x+.25,.1],[x+.25,.9],[x,.9]];
+  const mask={shape:'polygon',x:.5,y:.5,width:1,height:1,points:box(.05),smooth:.2,
+    path:[{frame:0,points:box(.05)},{frame:24,points:box(.65)}],
+    layers:[{shape:'rectangle',x:.5,y:.5,width:.99,height:.1,op:'subtract'}]};
+  const add=m=>({op:'add',clip:{assetId:a.id,id:'pen',start:0,duration:25,track:'video',mask:m}});
+  assert.throws(()=>op(add({...mask,path:[{frame:3,points:box(.1).slice(0,3)}]})),/钢笔/);
+  op(add(mask));
+  const p=op({op:'split',id:'pen',atFrame:11,newId:'tail'});
+  assert.equal(p.timeline.clips.find(c=>c.id==='tail').mask.pathOffset,11);
+  const file=path.join(root,'pen.mov');
+  await renderProject(p,{directory:root,output:file,format:'prores'});
+  const get=(file,f)=>ff('-i',file,'-vf','select=eq(n\\,'+f+')','-frames:v','1','-pix_fmt','gray','-f','rawvideo','-');
+  for(const f of [0,12,24]){
+    const x=56+f*8;
+    const still=path.join(root,'pen-'+f+'.jpg');
+    await renderProjectFrame(p,{directory:root,output:still,frame:f});
+    for(const frame of [get(file,f),get(still,0)]){
+      assert.ok(frame[51*320+x]>195,'moving shape '+f+' at '+x+' was '+frame[51*320+x]);
+      assert.ok(frame[90*320+x]<40,'subtracted center');
+      assert.ok(frame[51*320+(x+160)%320]<40,'outside');
+    }
+  }
+});

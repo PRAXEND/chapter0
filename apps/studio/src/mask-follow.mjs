@@ -3,14 +3,14 @@ import {readFile} from 'node:fs/promises';
 import {activeClips} from '../www/tracks.js';
 import {gradeDiagnostic} from './grade-diagnostic.mjs';
 import {renderProject} from './media.mjs';
-import {trackedPath} from './point-tracking.mjs';
+import {trackedPath,trackPlane} from './point-tracking.mjs';
 import {requiredTool,scratch,ffBase,run,inputArgs} from './media-runtime.mjs';
 import {fault} from './project.mjs';
 
 // Track what enters the effect. For a clip this is the already reframed
 // picture in pane coordinates. For a grade it is the composite below it.
 // No text, upper overlays or mosaic feedback can become the template.
-export async function followMask(p,c,{frame,x,y,size},directory,signal){
+export async function followMask(p,c,{frame,x=.5,y=.5,size,anchors,recover=true},directory,signal){
   const {fps}=p.profile;
   if(!Number.isSafeInteger(frame)||frame<c.start||frame>=c.start+c.duration||c.duration<3||c.duration>20*fps)
     throw fault('一次跟随 3 帧到 20 秒。请将蒙版或调节层裁至连续镜头内。',422);
@@ -45,6 +45,7 @@ export async function followMask(p,c,{frame,x,y,size},directory,signal){
     const data=await readFile(raw,{signal});
     if(data.length!==indices.length*bytes)throw fault('跟踪帧与合成时钟不符，未修改蒙版。',422);
     const frames=indices.map((n,i)=>({frame:n,data:data.subarray(i*bytes,(i+1)*bytes)}));
-    return trackedPath(frames,{width,height,frame:at,x,y,size},signal);
+    if(anchors)return trackPlane(frames,{width,height,frame:at,anchors,size,recover},signal);
+    return trackedPath(frames,{width,height,frame:at,x,y,size,recover},signal);
   });
 }

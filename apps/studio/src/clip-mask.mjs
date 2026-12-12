@@ -2,17 +2,19 @@ import {baseText,rateText} from '../www/frame-clock.js';
 import {createHash} from 'node:crypto';
 import {stat,writeFile} from 'node:fs/promises';
 import path from 'node:path';
+import {pathInput} from './path-matte.mjs';
+import {hasPath,polygonAt} from '../www/mask-path.js';
 import {expression} from './envelopes.mjs';
 import {inputArgs} from './media-runtime.mjs';
 import {sample as interpolate,localKeys} from '../www/envelopes.js';
 import {validateMask,maskLayers} from '../www/clip-automation.js';
 
 // Express the feather in pixels relative to the shorter dimension of the current pane.
-function singleMask(mask,width,height){
+function singleMask(mask,width,height,frame){
   const cx=mask.x*width,cy=mask.y*height,rx=mask.width*width/2,ry=mask.height*height/2;
   const feather=Math.max(1,(mask.feather??0)*Math.min(width,height));
   const rad=(mask.angle||0)*Math.PI/180,cos=Math.cos(rad),sin=Math.sin(rad);
-  const points=mask.points?.map(([x,y])=>[(x*2-1)*rx,(y*2-1)*ry]);
+  const points=polygonAt(mask,frame)?.map(([x,y])=>[(x*2-1)*rx,(y*2-1)*ry]);
   const segments=points?.map(([ax,ay],i)=>{
     const [bx,by]=points[(i+1)%points.length],dx=bx-ax,dy=by-ay;
     return {ax,ay,dx,dy,by,den:Math.max(1e-12,dx*dx+dy*dy)};
@@ -34,8 +36,8 @@ function singleMask(mask,width,height){
     return mask.invert?1-alpha:alpha;
   };
 }
-export function maskSampler(mask,width,height){
-  const [first,...rest]=maskLayers(mask).map(m=>({op:m.op,at:singleMask(m,width,height)}));
+export function maskSampler(mask,width,height,frame=0){
+  const [first,...rest]=maskLayers(mask).map(m=>({op:m.op,at:singleMask(m,width,height,frame)}));
   if(!rest.length)return first.at;
   return (x,y)=>{
     let a=first.at(x,y);
@@ -76,7 +78,7 @@ export function exposedMaskRegions(shots,profile,normalized,at){
     const gain=((shot.clip.pictureAdjust?.opacity??100)/100)*(value('opacity',100)/100);
     const tx=value('offsetX')/100,ty=value('offsetY')/100,rad=-value('rotation')*Math.PI/180;
     const cos=Math.cos(rad),sin=Math.sin(rad);
-    const sample=shot.clip.mask&&maskSampler(shot.clip.mask,w,h);
+    const sample=shot.clip.mask&&maskSampler(shot.clip.mask,w,h,(at??shot.clip.start)-shot.clip.start);
     const mx=value('maskX')*w/100,my=value('maskY')*h/100;
     return {shot,regions:[],at(x,y){
       const dx=(x-r.x-tx)/r.width,dy=(y-r.y-ty)/r.height;
@@ -117,6 +119,10 @@ export function exposedMaskRegions(shots,profile,normalized,at){
 export async function matteInput(chains,inputs,c,i,index,rect,span,fps,work,signal,master10=false){
   if(!c.mask)return;
   const {width,height}=rect;
+  if(maskLayers(c.mask).some(hasPath)){
+    await pathInput(inputs,c,rect,span,fps,work,signal);
+    return;
+  }
   if(!c.envelope?.maskX&&!c.envelope?.maskY){
     if(master10)inputs.push('-loop','1','-framerate',rateText(fps));
     inputs.push(...inputArgs(await writeMask(c.mask,width,height,work,signal)));
