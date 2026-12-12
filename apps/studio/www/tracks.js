@@ -88,7 +88,7 @@ export function activePair(a,b,kind=b?.cutPair?.kind){
   if(kind==='transition')return b.track==='video'&&b.transition?.duration===n&&!b.transition.offsetFrames;
   return ['music','narration'].includes(b.track)&&['tri','qsin'].includes(link.shape);
 }
-function withCutFades(clips){
+function withCutFades(p,clips){
   if(!clips.some(c=>c.cutPair))return clips;
   const index=new Map(clips.map(c=>[c.id,c])),fades=new Map();
   for(const b of clips){
@@ -99,12 +99,20 @@ function withCutFades(clips){
     const fade={frames:link.pre+link.post,shape:link.shape};
     fades.set(a.id,{...fades.get(a.id),out:fade});fades.set(b.id,{...fades.get(b.id),in:fade});
   }
+  // A picture can retain the transition while its original lives on a
+  // separate audio lane. Apply the same incoming/outgoing edge to that take.
+  if(fades.size&&groupsOf(p).length){
+    const raw=new Map(p.timeline.clips.map(c=>[c.id,c]));
+    for(const group of groupsOf(p))for(const [v,a] of syncPairs(p,group,raw)){
+      if(fades.has(v))fades.set(a,{...fades.get(v),...fades.get(a)});
+    }
+  }
   return clips.map(c=>fades.has(c.id)?{...c,pairFades:fades.get(c.id)}:c);
 }
 const resolved=Symbol('output timeline');
 export function activeClips(p){
   if(p[resolved])return p.timeline.clips;
-  const clips=withCutFades(resolveLanes(p));
+  const clips=withCutFades(p,resolveLanes(p));
   if(!clips.some(c=>c.adjustment))return clips;
   const video=clips.filter(c=>c.track==='video'&&!c.hidden&&c.enabled!==false);
   const end=video.reduce((n,c)=>Math.max(n,c.start+c.duration),0);

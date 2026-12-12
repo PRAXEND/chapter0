@@ -375,9 +375,14 @@ test('paired audio removes only its own fades and never undoes a later user mix'
 test('matched split transition does not double the original signal at the cut',async t=>{
   const f=await fixture(t,true),tool=await requiredTool('ffmpeg');
   const p=f.apply([add(f.asset.id,'a',{audioAdjust:{fadeIn:.07}}),{op:'split',id:'a',atFrame:12,newId:'b'}]);
-  const take=async(audio,tag)=>{
+  const take=async(audio,tag,detach=false)=>{
     const out=path.join(f.dir,tag+'.mp4');
-    const next=f.apply(precisionPlan(p,'a','transition').build(8,'fade',audio).ops);
+    let next=f.apply(precisionPlan(p,'a','transition').build(8,'fade',audio).ops);
+    if(detach)for(const side of ['a','b']){
+      const plan=detachPlan(next,clip(next,side));
+      next=f.apply(plan.plan);
+      assert.equal(fades(next,plan.selected)?.[side==='a'?'out':'in']?.frames,8);
+    }
     next.timeline.clips=next.timeline.clips.filter(c=>!c.soundBinding);
     await renderProject(next,{directory:f.dir,output:out});
     const bytes=execFileSync(tool,[...ffBase,'-i',out,'-vn','-ac','1','-ar','48000','-f','f32le','-']);
@@ -387,11 +392,14 @@ test('matched split transition does not double the original signal at the cut',a
       return Math.sqrt(sum/(high-low));
     }
     const ratio=rms(20500,27500)/rms(5300,12300);
+    if(detach){f.undo();f.undo();}
     f.undo();return 20*Math.log10(ratio);
   };
   const linked=await take(true,'linked'),bare=await take(false,'bare');
   t.diagnostic('Center / shoulder level at the cut, linked '+linked.toFixed(2)+' dB; bare '+bare.toFixed(2)+' dB');
-  assert.ok(Math.abs(linked)<.45&&bare>5.5);
+  const separated=await take(true,'detached',true);
+  t.diagnostic('Same overlap after detaching both sides '+separated.toFixed(2)+' dB');
+  assert.ok(Math.abs(linked)<.45&&bare>5.5&&Math.abs(separated)<.45);
 });
 
 test('a separated take survives inspector trims, compound conversion and a Codex split+edit transaction',async t=>{
@@ -467,4 +475,21 @@ test('a live transition cannot lose its cut handle through a one-sided property 
   f.apply([{op:'lock',id:'b',locked:true}]);
   assert.throws(()=>f.apply([{op:'split',id:'inside',atFrame:12,newId:'fail'}]),/锁/);
   assert.throws(()=>precisionPlan(f.get(),'inside','transition'),/锁/);
+});
+
+test('removing sync cuts also removes derived audio and isolated survivors keep the group mix',async t=>{
+  const f=await fixture(t);
+  let p=f.apply([add(f.asset.id,'v')]);
+  const {plan,selected}=detachPlan(p,clip(p,'v'));
+  p=f.apply(plan);
+  const id=p.timeline.groups[0].id;
+  p=f.apply([{op:'group-update',id,changes:{muted:true,gainDb:-6}}]);
+  const single=f.apply([{op:'remove',id:'v',individual:true}]);
+  assert.equal(clip(single,selected).muted,true);
+  assert.ok(Math.abs(clip(single,selected).gain-.5012)<.001);
+  f.undo();
+  p=f.apply([{op:'split',id:'v',newId:'right',atFrame:12},{op:'remove',id:'right'}],'codex');
+  assert.equal(p.timeline.clips.length,2);
+  assert.ok(p.timeline.clips.every(c=>c.start===0&&c.duration===12));
+  assert.equal(f.apply([{op:'remove',id:selected}]).timeline.clips.length,0);
 });

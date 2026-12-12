@@ -2,7 +2,7 @@ import {copyAttributes} from '../www/library-tools.js';
 import {validateAdjustments} from '../www/adjustments.js';
 import {randomUUID} from 'node:crypto';
 import {isDeepStrictEqual as same} from 'node:util';
-import {activePair,isLocked,syncPairs,lanesOf,roles,laneOf,laneFor,groupsOf,audioRole,stockLanes,activeClips} from '../www/tracks.js';
+import {activePair,isLocked,decibels,syncPairs,lanesOf,roles,laneOf,laneFor,groupsOf,audioRole,stockLanes,activeClips} from '../www/tracks.js';
 
 const fail=(s,status=422)=>{throw Object.assign(Error(s),{status});};
 const check=(ok,s)=>{if(!ok)fail(s);};
@@ -199,6 +199,7 @@ function pairOperation(cmd,live,actor){
   if(['time-map','speed','trim','split'].includes(cmd.op))return cmd;
   const clip=live.get(cmd.id);
   const independent=cmd.individual===true&&actor==='user';
+  if(cmd.op==='remove'&&!independent)return {op:'remove',id:cmd.id};
   if(cmd.op==='move'&&!independent)return {op:'move',id:cmd.id,start:cmd.start};
   if(cmd.op!=='update'||!cmd.changes)return;
   if(cmd.changes.assetId!==undefined&&clip?.assetId!==cmd.changes.assetId)
@@ -278,7 +279,22 @@ export function reconcileGroups(p,commands){
       if(right)cuts.add(right.start);
     }
     const remain=[...members].filter(id=>clips.has(id));
-    if(remain.length<2)return [];
+    if(remain.length<2){
+      // Removing a member during isolated editing dissolves a two-clip
+      // group. A surviving clip must not suddenly become visible or audible.
+      const survivor=clips.get(remain[0]);
+      if(survivor&&(g.hidden||g.muted||g.gainDb)){
+        if(isLocked(p,survivor))fail('移除成员会影响已锁定的片段组。',409);
+        if(g.hidden)survivor.hidden=true;
+        if(g.muted&&audioRole(survivor.track))survivor.muted=true;
+        if(g.gainDb&&audioRole(survivor.track)){
+          const gain=(survivor.gain??1)*decibels(g.gainDb);
+          if(gain>16)fail('解散后单段音量超过上限，请先调低组音量。');
+          survivor.gain=gain;
+        }
+      }
+      return [];
+    }
     // Cutting a linked picture and its sync sound together creates two independent
     // pairs. A one-sided cut or an insert that closes a gap keeps the group intact.
     const points=[...cuts].filter(at=>remain.every(id=>{

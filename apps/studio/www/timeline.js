@@ -616,7 +616,7 @@ export function timelineView({record,root,p,view,title,seek,select,commit,action
     if(id==='fit'||id==='out'||id==='in')return zoom(id==='fit'?1:view.zoom*(id==='in'?2:.5));
     if(id==='play')return player()?.toggle();
     if(id==='step-back'||id==='step-next')return seek(clamp(view.frame+(id==='step-back'?-1:1),0,Math.max(0,end-1)),false);
-    if(id==='remove'&&ids.size>1)return commit(selectedClips().filter(k=>!ids.has(k.soundBinding?.ownerId)).map(k=>({op:'remove',id:k.id})),p.revision);
+    if(id==='remove'&&ids.size>1)return commit(selectedClips().filter(k=>!ids.has(k.soundBinding?.ownerId)).map(k=>({op:'remove',id:k.id,...view.isolated&&linked.get(k.id)?.id===view.isolated&&{individual:true}})),p.revision);
     if(id==='copy'){
       view.clipboardGroups=structuredClone(groupsOf(p).filter(g=>g.members.every(k=>ids.has(k))));
       view.clipboard=structuredClone(selectedClips().filter(k=>!ids.has(k.soundBinding?.ownerId)));controls();return;}

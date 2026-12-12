@@ -722,7 +722,7 @@ function inspector(c){
   ${choices.length>1&&!c.soundBinding?field(canSwitchAudioTrack?'音频轨道':'所在轨道',select('clip-audio-track',choices.map(l=>[l.id,l.name+(l.locked?' · 已锁定':'')]),laneOf(c))):''}
   ${['music','narration'].includes(c.track)&&!c.soundBinding&&asset?.hasAudio?`<div class="actions clip-special"><button type="button" class="clip-speed-graph">变速曲线与试听</button></div>`:''}
   ${c.track==='video'&&asset?.kind==='video'?`<div class="actions clip-special"><button type="button" class="clip-speed-graph">变速曲线</button>${btn('freeze','定格…','',c.id)}${btn('reverse','片段倒放','',c.id)}${asset.hasAudio?btn('detach','分离音频','',c.id):''}</div>`:''}
-  <div class="actions">${!c.motion?btn('split-clip','在播放头处分割','',c.id):''}${c.assetId?btn('clip-source','查看原片区间','',c.id):''}${btn('remove','移除片段','',c.id)}${c.motion?btn('save-preview-cue','保存并预览落点','',c.id):''}</div>`)}
+  <div class="actions">${!c.motion?btn('split-clip','在播放头处分割','',c.id):''}${c.assetId?btn('clip-source','查看原片区间','',c.id):''}${btn('remove',groupOf(s.p,c.id)&&groupOf(s.p,c.id).id!==editorView?.isolated?'移除整组':'移除片段','',c.id)}${c.motion?btn('save-preview-cue','保存并预览落点','',c.id):''}</div>`)}
   ${section('picture',video?`<div class="plane-entry">
     <button type="button" class="clip-canvas">${icon('picture')}构图与分屏</button>
     <button type="button" data-plane="perspective">透视校正</button>
@@ -1131,7 +1131,13 @@ async function runAction(act,id){
  case 'insert-here':return insertAt(p,id,playhead());
  case 'clip-mute':{const c=p.timeline.clips.find(c=>c.id===id);return edit([{op:'update',id,changes:{muted:!c.muted}}]);}
  case 'lock':{const c=p.timeline.clips.find(c=>c.id===id);return edit([{op:'lock',id,locked:!c.locked}]);}
- case 'remove':s.clip=null;return edit([{op:'remove',id}]);
+ case 'remove':{
+   const g=groupOf(p,id),individual=!!g&&g.id===editorView?.isolated;
+   const ids=new Set(g&&!individual?g.members:[id]);
+   const ops=p.timeline.clips.filter(c=>ids.has(c.id)&&!ids.has(c.soundBinding?.ownerId))
+     .map(c=>({op:'remove',id:c.id,...individual&&{individual}}));
+   return edit(ops,p.revision,()=>{s.clip=null;});
+ }
  case 'split-clip':{
   const c=p.timeline.clips.find(c=>c.id===id), at=playhead();
   if(!c||at<=c.start||at>=c.start+c.duration)throw Error('将播放头放在所选片段的两个端点之间。');
