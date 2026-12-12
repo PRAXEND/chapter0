@@ -68,22 +68,48 @@ export function rhythmMarkers(p,c,items){
   return out;
 }
 
+export function pauseMarkers(p,c,items,merge=false){
+  const spans=items.toSorted((x,y)=>x.a-y.a);
+  const bins=new Map(),commands=[];
+  let index=0,cut=0;
+  for(const m of (p.timeline.markers||[]).toSorted((a,b)=>a.frame-b.frame)){
+    while(index<spans.length&&m.frame>=c.start+spans[index].b){
+      const {a,b}=spans[index++];cut+=b-a;
+    }
+    const frame=(index===spans.length?m.frame:Math.min(m.frame,c.start+spans[index].a))-cut;
+    const bin=bins.get(frame)||[];
+    bin.push(m);bins.set(frame,bin);
+  }
+  let collisions=0,long=false;
+  for(const [frame,[m,...more]] of bins){
+    collisions+=more.length;
+    const marker={...m,frame};
+    if(more.length){
+      marker.label=[m,...more].map(k=>k.label||'标记').join(' · ');
+      if(marker.label.length>90)long=true;
+      for(const k of more)commands.push({op:'marker-remove',id:k.id});
+    }
+    if(m.frame!==frame||more.length)commands.push({op:'marker',marker});
+  }
+  const problem=!collisions?'':long?'合并后的标签过长，请取消前移标记或调整选区。':
+    !merge?'有 '+collisions+' 个标记会重叠，请选择合并或取消前移标记。':'';
+  return {commands,problem,collisions,long};
+}
+
 // Simulate only geometry between descending cuts. Each right piece created by
 // a split must take part in every earlier ripple. All real trims and splits
 // still go through timelineCommands with the original source clocks and locks.
-export function ripplePauses(p,c,items,moveMarkers=true){
+export function ripplePauses(p,c,items,moveMarkers=true,merge=false){
   if(laneFor(p,c)?.sync===false)throw Error('这条轨未开启联动，请先在轨道设置开启。');
   if(!items.length||items.length>150)throw Error('每次可以收拢 1–150 处停顿。');
   const work={timeline:{...p.timeline,clips:p.timeline.clips.map(x=>({...x}))}};
   const clips=new Map(work.timeline.clips.map(x=>[x.id,x]));
-  const markers=(p.timeline.markers||[]).map(m=>({...m}));
   const out=[],moves=new Map();
   let limit=c.duration;
   for(const {a,b} of items.toSorted((x,y)=>y.a-x.a)){
     if(![a,b].every(Number.isSafeInteger)||a<1||b<=a||b>=limit)throw Error('停顿区间无效、重叠或触及片段边缘。');
     limit=a;
     const start=c.start+a,stop=c.start+b;
-    if(moveMarkers)for(const m of markers)if(m.frame>start)m.frame=Math.max(start,m.frame-(b-a));
     for(const cmd of editRange(work,start,stop,true)){
       const {id,atFrame}=cmd,x=clips.get(id);
       if(cmd.op==='move'){
@@ -108,9 +134,11 @@ export function ripplePauses(p,c,items,moveMarkers=true){
     work.timeline.clips=[...clips.values()];
   }
   out.push(...moves.values());
-  if(moveMarkers)markers.forEach((marker,i)=>{
-    if(marker.frame!==p.timeline.markers[i].frame)out.push({op:'marker',marker});
-  });
+  if(moveMarkers){
+    const {commands,problem}=pauseMarkers(p,c,items,merge);
+    if(problem)throw Error(problem);
+    out.push(...commands);
+  }
   if(out.length>10000)throw Error('改动过多，请减少选区。');
   return out;
 }

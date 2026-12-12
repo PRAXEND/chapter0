@@ -49,6 +49,11 @@ test('anti-phase stereo attacks, interior pauses, audition, synchronised cuts an
   assert.deepEqual(cut.timeline.groups.map(g=>g.members.length),[2,2,2]);
   assert.equal(cut.revision,p.revision+1);
   assert.deepEqual(store.undo(id,cut.revision).timeline,p.timeline);
+  const marks=apply([28,35,47,78,97].map((offset,i)=>({op:'marker',marker:{id:'m'+i,frame:c.start+offset,label:'节拍'+i}})));
+  assert.throws(()=>ripplePauses(marks,c,spans),/标记会重叠/);
+  const merged=apply(ripplePauses(marks,c,spans,true,true));
+  assert.deepEqual(merged.timeline.markers.map(m=>[m.frame,m.label]),[[38,'节拍0 · 节拍1 · 节拍2'],[69,'节拍3 · 节拍4'],[77,'章节']]);
+  assert.deepEqual(store.undo(id,merged.revision).timeline,marks.timeline);
 });
 
 test('silence shrinking guards disabled sync, edge pauses and locked neighbours',()=>{

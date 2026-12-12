@@ -1,6 +1,6 @@
 import {sheet,escapeText as esc} from './track-panel.js';
 import {laneOf,laneFor,lanesOf} from './tracks.js';
-import {pauses,attacks,conflicts,ripplePauses,rhythmMarkers} from './clip-rhythm.js';
+import {pauses,attacks,conflicts,pauseMarkers,ripplePauses,rhythmMarkers} from './clip-rhythm.js';
 
 function graph(canvas,levels,items,frames){
   const {width:w,height:h}=canvas,x=canvas.getContext('2d');
@@ -41,7 +41,8 @@ export function rhythmRoom({p,signal,commit,view},c,format){
     <div data-info="cut"><p class="help">${enabled?
       '同时收拢联动轨（含隐藏片段） · '+esc(lanes.map(l=>l.name).join('、'))+'。与其他画面、台词或字幕重叠的区间默认不选。':
       '当前轨已关闭联动，请在轨道设置开启后再收拢。'}</p>
-      ${p.timeline.markers?.length?toggle('markers','还要前移标记，删去区间内的标记移到接缝'):''}</div>
+      ${p.timeline.markers?.length?toggle('markers','还要前移标记，删去区间内的标记移到接缝')+toggle('merge','同帧合并标签并沿用第一个标记的颜色'):''}
+      <small data-rh-warning aria-live="polite" hidden></small></div>
     <p class="help" data-info="beat">按声音突然增强的位置打点，不改片段。已标记的位置自动跳过。</p>`;
   let submit,stop;
   const controller=new AbortController();
@@ -102,7 +103,11 @@ export function rhythmRoom({p,signal,commit,view},c,format){
       const prefix=`已选 ${count} / ${items.length} 处`;
       q('.rh-summary strong').textContent=prefix+(count>0&&!valid&&(!current()||enabled)?' · 请减少选择':current()&&count?
         ' · 收紧 '+(total/fps).toFixed(2)+' 秒，片段剩 '+((c.duration-total)/fps).toFixed(2)+' 秒':'');
-      save.textContent=current()?'确认并收拢联动轨':'添加到时间尺';save.disabled=!valid;
+      const {problem,collisions,long}=current()&&f.elements.markers?.checked&&count<=150?
+        pauseMarkers(p,c,list,!!f.elements.merge?.checked):{};
+      if(f.elements.merge)f.elements.merge.closest('label').hidden=!collisions||long;
+      const warning=q('[data-rh-warning]');warning.hidden=!problem;warning.textContent=problem||'';
+      save.textContent=current()?'确认并收拢联动轨':'添加到时间尺';save.disabled=!valid||!!problem;
       if(analysis)graph(q('canvas'),analysis.levels,items,c.duration);
     }
     function list(){
@@ -145,6 +150,8 @@ export function rhythmRoom({p,signal,commit,view},c,format){
       page=0;list();
     }
     f.addEventListener('input',e=>{
+      if(['merge','markers'].includes(e.target.name)){summary();return;}
+      if(f.elements.merge)f.elements.merge.checked=false;
       const item=e.target.closest('[data-index]');
       if(item){remember(items[item.dataset.index],e.target.checked);summary();}
       if(e.target.type==='range')refresh();
@@ -154,6 +161,7 @@ export function rhythmRoom({p,signal,commit,view},c,format){
       if(!b)return;
       if(b.rh&&mode!==b.rh){mode=b.rh;refresh();}
       if(b.rhBulk){
+        if(f.elements.merge)f.elements.merge.checked=false;
         cleared[mode]=b.rhBulk==='none';custom[mode].clear();
         for(const item of items){
           item.on=!cleared[mode];
@@ -166,7 +174,7 @@ export function rhythmRoom({p,signal,commit,view},c,format){
     });
     submit=async()=>{
       clear();
-      const changes=current()?ripplePauses(p,c,selected(),!!f.elements.markers?.checked):rhythmMarkers(p,c,selected());
+      const changes=current()?ripplePauses(p,c,selected(),!!f.elements.markers?.checked,!!f.elements.merge?.checked):rhythmMarkers(p,c,selected());
       await commit(changes,p.revision,()=>{
         if(current()){view.inFrame=null;view.outFrame=null;view.loop=false;}
       });
