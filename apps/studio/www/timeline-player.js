@@ -1,3 +1,4 @@
+import {openStream,streamSupport} from './media-stream.js';
 import {activeClips} from './tracks.js';
 // All public positions are integer frames on the project clock, including when a video
 // element happens to be playing a six-second local window.
@@ -24,7 +25,7 @@ function waitFor(element,events,ready,signal,recover){
   });
 }
 const timeFrame=(seconds,fps)=>Math.floor(seconds*fps+0.00005);
-export function createTimelinePlayer({project:initial,jobs=[],video,onFrame=()=>{},onState=()=>{},frame:initialFrame=0,request=fetch,quality='auto',range=()=>null}){
+export function createTimelinePlayer({project:initial,jobs=[],video,onFrame=()=>{},onState=()=>{},frame:initialFrame=0,request=fetch,quality='auto',range=()=>null,preload=true}){
   const doc=video.ownerDocument,host=video.parentElement,buffer=doc.createElement('video'),images=[doc.createElement('img'),doc.createElement('img')];
   const videos=[video,buffer],saved=videos.map(v=>({controls:v.controls,display:v.style.display,visibility:v.style.visibility}));
   buffer.className=video.className;
@@ -34,6 +35,7 @@ export function createTimelinePlayer({project:initial,jobs=[],video,onFrame=()=>
   let p=null,length=0,position=0,playing=false,status='empty',source=null,error=null,dead=false;
   let epoch=0,task=new AbortController(),front=0,timer=0,tick=null,readyNext=null,ended=false,full=null,jobStamp='';
   let slots=[null,null],known=new Map(),lastSeekAt=0,scrubbing=null,displayedFrame=null,visible=null,imageFront=0;
+  let streamError=null,idle=null,prefetch=null;
   let output=null,rate=1,baseline=null,counts=null,statsAt=0;
   const qualityOf=v=>{
     const q=v.getVideoPlaybackQuality?.();
@@ -52,7 +54,29 @@ export function createTimelinePlayer({project:initial,jobs=[],video,onFrame=()=>
   function present(index){visible='video';for(const img of images)img.style.display='none';videos.forEach((v,i)=>{v.style.display=i===index?'':'none';v.style.visibility=i===index?'visible':'hidden';});}
   function blank(){visible=null;displayedFrame=null;for(const img of images)img.style.display='none';for(const v of videos)v.style.visibility='hidden';}
   function stopTick(){if(tick!==null){videos[front].cancelVideoFrameCallback?.(tick);tick=null;}}
-  function invalidate(){
+  function warm(){
+    if(!preload||!doc.defaultView||!length||dead||playing||scrubbing||full||doc.hidden)return;
+    const f=position;
+    if(idle)clearTimeout(idle);
+    // Render the next two local intervals only while idle. An ordinary seek,
+    // revision or playback request cancels the speculative work.
+    idle=setTimeout(async()=>{
+      idle=null;
+      const warmup=prefetch=new AbortController(),{signal}=warmup;
+      try{
+        for(let next=f,i=0;i<2&&next<length;i++){
+          if(signal.aborted||playing||doc.hidden||dead||!host.isConnected)return;
+          const d=await describe(next,i?'append':'play',signal);
+          if(d.source!=='window')return;
+          next=d.toFrame;
+        }
+      }catch{ /* An offline item surfaces on actual playback, not on prefetch. */ }
+      finally{if(warmup===prefetch)prefetch=null;}
+    },650);
+  }
+  function invalidate(keepWarm=false){
+    clearTimeout(idle);idle=null;
+    if(!keepWarm){prefetch?.abort(aborted());prefetch=null;}
     scrubbing=null;epoch++;task.abort(aborted());task=new AbortController();clearTimeout(timer);timer=0;
     stopTick();readyNext=null;for(const v of videos)v.pause();
     return epoch;
@@ -61,13 +85,16 @@ export function createTimelinePlayer({project:initial,jobs=[],video,onFrame=()=>
   function handle(e,n){if(!alive(n)||task.signal.aborted)return;playing=false;known.clear();full=null;notify('error',source,e?.message||'预览读取失败。');}
   async function describe(f,mode,signal){
     if(matches(full,f))return full;
-    const cached=[...known.values()].find(d=>matches(d,f)&&(mode==='still'||(mode==='reverse'?f-d.fromFrame>=Math.min(2*d.fps,f):d.toFrame-f>=Math.min(2*d.fps,length-f))));if(cached)return cached;
-    const q=new URLSearchParams({revision:String(p.revision),frame:String(f),mode,quality});
+    const cached=mode==='append'?known.get(f):[...known.values()].find(d=>matches(d,f)&&(mode==='still'||(mode==='reverse'?f-d.fromFrame>=Math.min(2*d.fps,f):d.toFrame-f>=Math.min(2*d.fps,length-f))));if(cached)return cached;
+    const fast=mode==='still'&&scrubbing&&['source','auto'].includes(quality);
+    const level=fast?(p.profile.width*p.profile.height>=1920*1080?'quarter':'half'):quality;
+    const q=new URLSearchParams({revision:String(p.revision),frame:String(f),mode,quality:level});
     const result=await request('/api/projects/'+encodeURIComponent(p.id)+'/playback?'+q,{signal,cache:'no-store'});
     const d=await result.json();signal.throwIfAborted();
     if(!result.ok)throw Error(d.error||'读取时间线预览失败。');
     if(d.revision!==p.revision||d.fps!==p.profile.fps||d.length!==length||d.fromFrame>f||f>=d.toFrame)
       throw Error('预览版本或时间码已改变。');
+    if(fast)return {...d,interactive:true};
     if(d.source==='cut')full=d;
     else if(d.source==='window'){known.set(d.fromFrame,d);if(known.size>8)known.delete(known.keys().next().value);}
     return d;
@@ -118,7 +145,7 @@ export function createTimelinePlayer({project:initial,jobs=[],video,onFrame=()=>
         await loadVideo(index,d,f,true,signal);if(!mayPresent(f,n))return;
         front=index;present(front);
       }
-      displayedFrame=f;notify(scrubbing?'scrubbing':'paused',d.source);
+      displayedFrame=f;notify(scrubbing?'scrubbing':'paused',d.source);warm();
     }catch(e){if(!scrubbing||position===f)handle(e,n);}
   }
   function pump(gesture){
@@ -139,7 +166,7 @@ export function createTimelinePlayer({project:initial,jobs=[],video,onFrame=()=>
       mark(f);scrubbing.latest=f;pump(scrubbing);return;
     }
     const n=invalidate();playing=false;mark(f);
-    if(f===displayedFrame&&visible){notify('paused',source);return;}
+    if(f===displayedFrame&&visible&&!output?.interactive){notify('paused',source);warm();return;}
     notify('loading',source);return showFrame(f,n);
   }
   function loopRange(){
@@ -165,7 +192,7 @@ export function createTimelinePlayer({project:initial,jobs=[],video,onFrame=()=>
     });
   }
   async function prepareNext(d,n){
-    if(d.toFrame>=length||!alive(n))return null;
+    if(d.stream||d.toFrame>=length||!alive(n))return null;
     const f=d.toFrame,index=1-front,signal=task.signal;
     const next=await describe(f,'play',signal);
     if(!alive(n))return null;
@@ -182,6 +209,7 @@ export function createTimelinePlayer({project:initial,jobs=[],video,onFrame=()=>
     catch(error){
       if(!alive(n)||!playing)return;
       if(error.name!=='AbortError'||!videos[index].paused)throw error;
+      if(d.stream)throw error;
       await loadVideo(index,d,f,false,task.signal);
       if(!alive(n)||!playing)return;
       await videos[index].play();
@@ -237,13 +265,30 @@ export function createTimelinePlayer({project:initial,jobs=[],video,onFrame=()=>
     const loop=loopRange();
     if(loop&&(ended||position<loop[0]||position>loop[1])){mark(loop[0]);ended=false;}
     else if(ended){mark(0);ended=false;}
-    const n=invalidate(),f=position,signal=task.signal;
+    const n=invalidate(true),f=position,signal=task.signal;
     playing=true;notify('loading',source);
     try{
       const d=await describe(f,'play',signal);if(!alive(n))return;
       const index=slots[front]?.url===d.url?front:slots[1-front]?.url===d.url?1-front:visible==='video'?1-front:front;
+      if(!streamError&&d.source==='window'&&d.toFrame<length&&streamSupport(videos[index])){
+        const failed=e=>{
+          if(!alive(n)||!playing)return;
+          streamError=e?.message||'连续解码不可用';
+          playing=false;play(rate);
+        };
+        slots[index]=null;
+        try{
+          const streamed=await openStream({video:videos[index],first:d,at:f,request,describe,signal,failed});
+          if(!alive(n)||!playing)return;
+          slots[index]=streamed;
+          return await run(index,streamed,f,n);
+        }catch(e){
+          if(!alive(n)||!playing)return;
+          streamError=e.message;slots[index]=null;
+        }
+      }
       await loadVideo(index,d,f,false,signal);
-      await run(index,d,f,n);
+      await run(index,{...d,streamError},f,n);
     }catch(e){handle(e,n);}
   }
   function pause(){
@@ -287,6 +332,7 @@ export function createTimelinePlayer({project:initial,jobs=[],video,onFrame=()=>
       p=next;if(stamp!==jobStamp){known.clear();full=null;jobStamp=stamp;}
       return;
     }
+    streamError=null;
     const same=next?.id===p?.id,old=position;invalidate();playing=false;ended=false;clearSources();blank();output=null;p=next;jobStamp=stamp;length=lengthOf(p);
     position=Math.min(Math.max(0,Math.round(frame??(same?old:0))),Math.max(0,length-1));onFrame(position);
     if(length){notify('loading',null);showFrame(position,epoch);}else notify('empty',null);

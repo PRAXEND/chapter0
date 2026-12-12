@@ -1,5 +1,5 @@
 import path from 'node:path';
-import {mkdir,lstat,readFile,writeFile,rename,unlink,realpath} from 'node:fs/promises';
+import {mkdir,statfs,lstat,readFile,writeFile,rename,unlink,realpath} from 'node:fs/promises';
 import {createHash} from 'node:crypto';
 import {ffBase,run,requiredTool,inputArgs,scratch} from './media-runtime.mjs';
 import {activeClips} from '../www/tracks.js';
@@ -68,7 +68,37 @@ async function verifyClock(a,signal){
   if(count!==a.frames)throw fault('原片帧数无法核实，请保留原片播放。',422);
 }
 export function createProxyStore(store,media){
-  const active=new Map(),verified=new Map();
+  const active=new Map(),verified=new Map(),suppressed=new Set(),pending=new Map();
+  let idleTimer,closed=false;
+  function queueAuto(p,a){
+    if(closed||!eligible(a)||Math.max(a.width,a.height)<2560||a.duration>3600)return;
+    const {file}=paths(p,a);
+    if(suppressed.has(file)||active.has(file)||pending.has(file)||pending.size>=12)return;
+    pending.set(file,{p,a});
+    schedule();
+  }
+  function schedule(){
+    if(closed||!pending.size||idleTimer||active.size)return;
+    idleTimer=setTimeout(async()=>{
+      idleTimer=null;
+      if(closed||active.size||!pending.size)return;
+      const [file,{p,a}]=pending.entries().next().value;
+      pending.delete(file);
+      const controller=new AbortController();
+      const task=(async()=>{
+        const {bavail,bsize}=await statfs(path.dirname(a.path));
+        if(bavail*bsize<2*1024**3+Math.ceil(a.duration*1800000))return;
+        const project=store.get(p.id);
+        if(!project?.assets.some(x=>x.id===a.id&&x.sha256===a.sha256)||
+          !activeClips(project).some(c=>c.track==='video'&&!c.hidden&&c.enabled!==false&&c.assetId===a.id))return;
+        await prepare(p,a,controller.signal);
+      })();
+      active.set(file,{controller,task,auto:true});
+      try{await task;}catch{if(!controller.signal.aborted)suppressed.add(file);}
+      finally{active.delete(file);schedule();}
+    },650);
+    idleTimer.unref?.();
+  }
   const paths=(p,a)=>{
     const dir=path.join(store.paths(p.id).cache,'proxies'),base=path.join(dir,fingerprint(a));
     return {dir,file:base+'.mp4',label:base+'.json'};
@@ -126,6 +156,14 @@ export function createProxyStore(store,media){
     const a=p.assets.find(a=>a.id===id);
     if(!a||!eligible(a))throw fault('请选用长边超过 960 像素的恒定帧率、方形像素原片。',422);
     const {file,label}=paths(p,a);
+    pending.delete(file);
+    if(op==='clear')suppressed.add(file);
+    else if(op==='prepare')suppressed.delete(file);
+    const background=[...active.values()].find(e=>e.auto);
+    if(background){
+      background.controller.abort();
+      await background.task.catch(()=>{});
+    }
     if(active.size)throw fault('另一个代理正在处理，请稍后重试。',409);
     if(op==='clear'){
       verified.delete(file);
@@ -134,13 +172,13 @@ export function createProxyStore(store,media){
       const controller=new AbortController();
       const task=prepare(p,a,AbortSignal.any([controller.signal,signal]));
       active.set(file,{controller,task});
-      try{await task;}finally{active.delete(file);}
+      try{await task;}finally{active.delete(file);schedule();}
     }else throw fault('请选择生成或清理代理。',422);
-    return {id,ready:!!await lookup(p,a,signal)};
+    schedule();return {id,ready:!!await lookup(p,a,signal)};
   }
   async function sources(p,quality,signal){
     const proxies=new Map();
-    if(quality!=='proxy')return proxies;
+    if(!['auto','proxy'].includes(quality))return proxies;
     const usable=new Set(),skip=new Set();
     for(const c of activeClips(p)){
       if(c.track!=='video'||c.enabled===false||c.hidden)continue;
@@ -149,7 +187,9 @@ export function createProxyStore(store,media){
     }
     for(const a of p.assets){
       if(!usable.has(a.id)||skip.has(a.id)||a.frameRate!==p.profile.fps)continue;
+      if(quality==='auto'&&Math.max(a.width,a.height)<2560)continue;
       const cached=await lookup(p,a,signal);
+      if(!cached&&quality==='auto')queueAuto(p,a);
       if(cached)try{
         await media.verifyOriginal(a,signal);
         proxies.set(a.id,cached);
@@ -158,6 +198,7 @@ export function createProxyStore(store,media){
     return proxies;
   }
   async function close(){
+    closed=true;clearTimeout(idleTimer);pending.clear();
     const tasks=[...active.values()];for(const e of tasks)e.controller.abort();
     await Promise.allSettled(tasks.map(e=>e.task));
   }

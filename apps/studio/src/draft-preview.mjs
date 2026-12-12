@@ -1,3 +1,5 @@
+import {ffBase,run,requiredTool,inputArgs,scratch} from './media-runtime.mjs';
+import {rename,lstat} from 'node:fs/promises';
 import path from 'node:path';
 import {stat,readFile,readdir,unlink} from 'node:fs/promises';
 import {createHash} from 'node:crypto';
@@ -81,7 +83,9 @@ export function draftPreviews(store,media){
       if(active.has(f.file))continue;
       await unlink(f.file).catch(()=>{});bytes-=f.size;
       if(partFile.test(path.basename(f.file)))await unlink(f.file+'.sha256').catch(()=>{});
-      else if(f.file.endsWith('.mp4'))await unlink(f.file.slice(0,-4)+'.srt').catch(()=>{});
+      else if(f.file.endsWith('.mp4')){
+        for(const addon of [f.file.slice(0,-4)+'.srt',f.file+'.m4s'])await unlink(addon).catch(()=>{});
+      }
     }
   }
   async function cachedSegment(project,frame,minAhead=1,fromFrozenPicture=false,options={}){
@@ -104,14 +108,14 @@ export function draftPreviews(store,media){
     if(!length)throw fault('时间线上出现片段后即可预览。',409);
     if(frame>=length&&mode!=='draft')throw fault('播放头已超出时间线。',422);
     const span=Math.round(6*project.profile.fps),still=mode==='still';
-    if(mode==='window'&&!options.reverse){
+    if(mode==='window'&&!options.reverse&&!options.align){
       const present=await cachedSegment(project,frame,2*project.profile.fps,frozenPicture,options);
       if(present)return present;
     }
     const grid=Math.floor(frame/span)*span;
     // Starting at the end of a cold grid bucket must not decode six seconds just to
     // play a few frames and stall. Give the next segment a full prefetch interval.
-    const fromFrame=still?frame:options.reverse?Math.max(0,frame+1-span):mode==='draft'?Math.max(0,Math.min(frame,length-span)):frame-grid>span/2?frame:grid;
+    const fromFrame=still||options.align?frame:options.reverse?Math.max(0,frame+1-span):mode==='draft'?Math.max(0,Math.min(frame,length-span)):frame-grid>span/2?frame:grid;
     const toFrame=Math.min(length,still?frame+1:fromFrame+span);
     const stamp=await signature(project,fromFrame,toFrame,options,frozenPicture,mode);
     const name=stamp.prefix+fromFrame+'-'+toFrame+(still?'.jpg':'.mp4');
@@ -135,9 +139,26 @@ export function draftPreviews(store,media){
     signal?.throwIfAborted();await trim(folder);
     return {name,revision:project.revision,fromFrame,toFrame};
   }
+  async function fragment(file,signal){
+    if(!safeFile.test(path.basename(file))||!file.endsWith('.mp4'))throw fault('只支持播放预览。',422);
+    const target=file+'.m4s';
+    const [ready,original]=await Promise.all([lstat(target).catch(()=>null),stat(file)]);
+    if(ready?.isFile()&&ready.size>0&&ready.mtimeMs>=original.mtimeMs)return target;
+    // No re-encode. delay_moov retains the AAC priming edit list. Use the
+    // same time base on each segment, even if its AVC encoder has changed.
+    await scratch(path.dirname(file),async tmp=>{
+      const dest=path.join(tmp,'fragment.mp4');
+      await run(await requiredTool('ffmpeg'),[...ffBase,...inputArgs(file),'-map','0:v:0','-map','0:a:0',
+        '-c','copy','-movflags','+frag_keyframe+delay_moov+default_base_moof+omit_tfhd_offset+skip_trailer',
+        '-avoid_negative_ts','disabled','-video_track_timescale','120000','-map_metadata','-1',dest],{signal});
+      signal?.throwIfAborted();
+      await rename(dest,target);
+    });
+    return target;
+  }
   async function close(){
     closed=true;const pending=[...active.values()];for(const e of pending)e.controller.abort();
     await Promise.allSettled([...pending.map(e=>e.work),stillQueue,windowQueue]);
   }
-  return {cachedSegment,open:(p,f=0,s)=>request(p,f,'draft',s),still:(p,f,s,picture,options)=>request(p,f,'still',s,picture,options),segment:(p,f,s,picture,options)=>request(p,f,'window',s,picture,options),close};
+  return {fragment,cachedSegment,open:(p,f=0,s)=>request(p,f,'draft',s),still:(p,f,s,picture,options)=>request(p,f,'still',s,picture,options),segment:(p,f,s,picture,options)=>request(p,f,'window',s,picture,options),close};
 }

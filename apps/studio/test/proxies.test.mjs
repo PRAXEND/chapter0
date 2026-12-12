@@ -84,3 +84,24 @@ test('proxies are preview-only, preserve original sound, have verified clocks, f
   const rebuilt=await player.describe(p,options);
   assert.equal(rebuilt.proxyCount,0);assert.notEqual(rebuilt.name,proxy.name);
 });
+
+test('automatic UHD proxy stays out of the edit and can be removed without immediate recreation',async t=>{
+  const dir=await mkdtemp(path.join(os.tmpdir(),'studio-auto-proxy-'));
+  const store=createStore(dir,{probeMedia:media.probeMedia});
+  const proxies=createProxyStore(store,media);
+  t.after(async()=>{await proxies.close();store.close();await rm(dir,{recursive:true,force:true});});
+  const file=path.join(dir,'source.mp4'),profile={width:3840,height:2160,fps:30};
+  const ff=await requiredTool('ffmpeg'),{signal}=new AbortController();
+  execFileSync(ff,[...ffBase,'-f','lavfi','-i','color=c=blue:s=3840x2160:r=30:d=0.3','-c:v','libx264','-preset','ultrafast','-pix_fmt','yuv420p',file]);
+  const {id}=store.create({mode:'script',profile}),a=await store.addAsset(id,file);
+  const p=store.apply(id,store.get(id).revision,[{op:'add',clip:{id:'subject',assetId:a.id,track:'video',start:0,duration:9}}]);
+  assert.equal((await proxies.sources(p,'auto',signal)).size,0);
+  for(let i=0;i<60&&!(await proxies.list(p,signal))[0].ready;i++)await new Promise(r=>setTimeout(r,120));
+  assert.equal((await proxies.sources(p,'auto',signal)).get(a.id)?.width,960);
+  assert.equal((await proxies.sources(p,'source',signal)).size,0);
+  await proxies.apply(p,{op:'clear',id:a.id},signal);
+  assert.equal((await proxies.sources(p,'auto',signal)).size,0);
+  await new Promise(r=>setTimeout(r,850));
+  assert.equal((await proxies.list(p,signal))[0].ready,false);
+  assert.deepEqual(p,store.get(id));
+});

@@ -1,0 +1,118 @@
+// macOS. Usage: node scripts/verify-continuous-playback.mjs 1080 10 auto
+// Generated sources only. Measures presented frame callbacks, not physical display or speaker latency.
+import {execFileSync} from 'node:child_process';
+import path from 'node:path';
+import {mkdtemp,rm,writeFile} from 'node:fs/promises';
+import os from 'node:os';
+import * as media from '../src/media.mjs';
+import {ffBase,requiredTool} from '../src/media-runtime.mjs';
+import {fileURLToPath} from 'node:url';
+import {createProxyStore} from '../src/proxies.mjs';
+import {draftPreviews} from '../src/draft-preview.mjs';
+import {timelinePlayback} from '../src/timeline-playback.mjs';
+import {startStudio} from "../src/server.mjs";
+import {execFile} from "node:child_process";
+import {promisify} from "node:util";
+const dir=await mkdtemp(path.join(os.tmpdir(),'studio-web-perf-'));
+const server=await startStudio({root:dir,dependencies:{director:{account:async()=>({available:true,connected:false}),close(){}}},owner:false});
+const store=server.store;
+const proxies=createProxyStore(store,media),drafts=draftPreviews(store,media),player=timelinePlayback(store,media,drafts,proxies);
+const {signal}=new AbortController();
+
+
+
+import assert from 'node:assert/strict';
+const spec=process.argv[2]||'1080',uhd=spec==='uhd',n=spec==='single'?1:2;
+const width=uhd?3840:1920,height=uhd?2160:1080;
+process.env.VIDEO_STUDIO_MOTION_CACHE=path.join(dir,'motion-cache');
+const ff=await requiredTool('ffmpeg');
+const log=(type,details)=>{console.log(JSON.stringify({type,...details}));};
+const run=async(type,f)=>{let start=performance.now();let v=await f();log(type,{ms:Math.round(performance.now()-start)});return v;};
+try{
+ const {id}=store.create({mode:'script',profile:{width,height,fps:30}});
+ const assets=[];
+ for(let k=0;k<n;k++){
+  const file=path.join(dir,'input'+k+'.mp4');
+  await run('source-'+k,async()=>execFileSync(ff,[...ffBase,'-f','lavfi','-i','testsrc2=s='+width+'x'+height+':r=30:d=10'+(k?',hflip,hue=h=90':''),'-f','lavfi','-i','sine=f='+(k?440:330)+':r=48000:d=10','-c:v','libx264','-threads','3','-g','60','-crf','20','-preset','veryfast','-c:a','aac',file]));
+  assets.push(await store.addAsset(id,file));
+ }
+ const commands=n===2?[{op:'lane-add',lane:{id:'b',name:'额外画面',role:'video'},index:0}]:[];
+ for(let i=0;i<10;i++){
+  const clips=[{id:'v'+i,track:'video',assetId:assets[0].id,sourceIn:i*10,muted:true,pictureAdjust:{brightness:8,contrast:11}},
+   {id:'text'+i,track:'caption',text:'画面 '+(i+1),style:{fontSize:uhd?110:55}},
+   {id:'a'+i,track:'narration',assetId:assets[0].id,sourceIn:i*10,gain:.8}];
+  if(n===2)clips.push({id:'b'+i,track:'video',laneId:'b',assetId:assets[1].id,sourceIn:i*12,muted:true,viewport:{x:.5,y:.5,width:.5,height:.5},pictureAdjust:{saturation:-40}},
+    {id:'m'+i,track:'music',assetId:assets[1].id,gain:.13});
+  for(const c of clips)commands.push({op:'add',clip:{...c,start:i*180,duration:180}});
+ }
+ let p=store.apply(id,store.get(id).revision,commands);
+ const rounds=Number(process.argv[3]||1);
+ if(!Number.isInteger(rounds)||rounds<1||rounds>30)throw Error('测试轮数须为 1 到 30。');
+ const quality=process.argv[4]||'auto';
+ if(quality==='proxy')for(const a of assets)assert.ok((await proxies.apply(p,{id:a.id,op:'prepare'},signal)).ready);
+ for(let frame=0;frame<1800;frame+=180){
+   const d=await run('prepare-'+frame,()=>player.describe(p,{revision:p.revision,frame,mode:'append',quality,signal}));
+   assert.deepEqual([d.fromFrame,d.toFrame],[frame,frame+180]);
+ }
+ const json=JSON.stringify({id:p.id,timeline:p.timeline,profile:p.profile,revision:p.revision,assets:p.assets.map(({path,...a})=>a)});
+ const scriptFile=path.join(dir,'check.js'),helper=path.join(dir,'probe');
+ await promisify(execFile)('/usr/bin/xcrun',['swiftc',fileURLToPath(new URL('../test/timeline-player-webkit.swift',import.meta.url)),'-o',helper]);
+ await writeFile(scriptFile,`
+   const send=x=>window.webkit.messageHandlers.transport.postMessage(x);
+   try{
+     const {createTimelinePlayer}=await import('/timeline-player.js');
+     const p=${json},quality=${JSON.stringify(quality)};
+     const panel=document.createElement('div'),video=document.createElement('video');
+     panel.style.cssText='position:fixed;inset:0;z-index:99999;background:black;display:grid;place-items:center';
+     video.muted=true;video.playsInline=true;
+     panel.append(video);document.body.append(panel);
+     let st;
+     const transport=createTimelinePlayer({project:p,video,quality,onState:s=>st=s});
+     for(const v of panel.querySelectorAll('video'))v.muted=true;
+     const tick=()=>new Promise(r=>requestAnimationFrame(r));
+     const now=()=>performance.now();
+     const wait=async read=>{
+       const start=now();
+       while(!read()){
+         if(st?.error||now()-start>12000)throw Error(st?.error||'定位超时');
+         await tick();
+       }
+     };
+     await wait(()=>transport.displayedFrame===0);
+     const seeks=[];
+     for(const f of [126,40,94,8,93,165,182,240,220,184,232,198,360,451,12,5,146,35,162,0]){
+       const start=now();await transport.seek(f);await wait(()=>transport.displayedFrame===f);await tick();
+       seeks.push(now()-start);
+     }
+     const start=now();
+     await transport.play();
+     await wait(()=>transport.displayedFrame>0);
+     let last=now(),frame=transport.displayedFrame,max=0,over=[],seams=[];
+     const first=last-start,stream=!!st.output?.stream;
+     while(transport.playing){
+       await tick();
+       if(st?.error||now()-start>86000)throw Error(st?.error||'播放超时 '+transport.displayedFrame);
+       const f=transport.displayedFrame;
+       if(frame===f)continue;
+       const current=now(),gap=current-last;
+       if(gap>100)over.push([frame,f,gap]);
+       if(Math.floor(f/180)!==Math.floor(frame/180))seams.push(gap);
+       max=Math.max(gap,max);
+       last=current;frame=f;
+     }
+     const result={quality,stream,first,frame,elapsed:now()-start-first,max,over,seams,seekP95:seeks.sort((a,b)=>a-b)[18],counts:st.counts};
+     transport.destroy();send(result);
+   }catch(error){send({error:String(error),stack:error.stack});}
+ `);
+ let ok=true;
+ for(let i=0;i<rounds;i++){
+   const result=JSON.parse((await promisify(execFile)(helper,[server.url,scriptFile],{timeout:105000})).stdout);
+   log('playback-'+(i+1),result);
+   assert.equal(result.stream,true);
+   assert.equal(result.frame,1799);
+   assert.equal(result.seams.length,9);
+   if(result.first>=500||result.seekP95>=100||result.over.length)ok=false;
+ }
+ if(!ok)process.exitCode=2;
+} catch(e){console.error(e.stdout||e,e.stderr||'');process.exitCode=1;}
+finally{await Promise.all([drafts.close(),proxies.close()]);await server.close();await rm(dir,{recursive:true,force:true});}
