@@ -86,7 +86,7 @@ export function createProxyStore(store,media){
       if(proof.source!==a.sha256||proof.codec!==codec||proof.hash!==await media.fileHash(file,{signal}))return null;
       const info=await media.probeMedia(file,{signal});
       if(info.frames!==a.frames||info.frameRate!==a.frameRate||info.hasAudio||Math.abs(info.duration-a.duration)>.5/a.frameRate)return null;
-      const result={path:file,width:info.width,height:info.height,size:stat.size};
+      const result={path:file,hash:proof.hash,width:info.width,height:info.height,size:stat.size};
       verified.set(file,{tag,result});return result;
     }catch{signal?.throwIfAborted();return null;}
   }

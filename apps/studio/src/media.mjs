@@ -1,3 +1,4 @@
+import {soundRange} from './playback-identity.mjs';
 import {changingTempo,retimeAudio} from './retime-audio.mjs';
 import {addToBus,reserveMix} from './mix-bus.mjs';
 import {prepareGrades} from './color-grade.mjs';
@@ -427,6 +428,7 @@ async function renderMix(clips, media, work, fps, mixStart, mixEnd, ffmpeg, sign
   return mix;
 }
 
+const probedGenerations=new Map();
 async function readSources(project,relevant,directory,fps,signal){
   const media = new Map();
   for (const c of relevant) {
@@ -434,8 +436,14 @@ async function readSources(project,relevant,directory,fps,signal){
     if (!asset?.path) throw new Error(`片段 ${c.id} 缺少素材`);
     if (!media.has(asset.id)) {
       const file = path.resolve(directory, asset.path);
-      await verifyOriginal({...asset,path:file},signal);
-      media.set(asset.id, { ...asset, ...await probeMedia(file, { signal }), path: file });
+      const stamp=await verifyOriginal({...asset,path:file},signal);
+      let info=stamp&&probedGenerations.get(stamp);
+      if(!info){
+        info=await probeMedia(file,{signal});
+        if(stamp&&stamp===await verifyOriginal({...asset,path:file},signal))probedGenerations.set(stamp,info);
+        if(probedGenerations.size>1024)probedGenerations.delete(probedGenerations.keys().next().value);
+      }
+      media.set(asset.id,{...asset,...info,path:file});
     }
     const info = media.get(asset.id);
     if (c.track === 'video' ? info.kind === 'audio' : !info.hasAudio) throw new Error(`素材与 ${c.track} 轨道不匹配`);
@@ -508,11 +516,11 @@ export function renderProject(project, options) {
 
 // The playback service serializes these short intervals separately from full exports.
 export function renderPreviewWindow(project,options){
-  if(!options.window||options.window.toFrame-options.window.fromFrame>6*project.profile.fps)throw Error('播放预览须为六秒内的工程区间');
-  return render(project,{...options,preview:true},options.frozenPicture,options.proxies);
+  if(!options.window||options.window.toFrame-options.window.fromFrame>Math.round(6*project.profile.fps))throw Error('播放预览须为六秒内的工程区间');
+  return render(project,{...options,preview:true},options.frozenPicture,options.proxies,options.parts);
 }
 
-async function render(project, { directory, output, preview = false, format='h264', window, signal, onProgress = () => {} }, frozenPicture, proxies) {
+async function render(project, { directory, output, preview = false, format='h264', window, signal, onProgress = () => {} }, frozenPicture, proxies, parts) {
   project=outputView(project);
   const prores=format==='prores',hevc=format==='hevc';
   if(!['h264','prores','hevc'].includes(format)||preview&&format!=='h264')throw Error('不支持的编码格式。');
@@ -523,9 +531,10 @@ async function render(project, { directory, output, preview = false, format='h26
   const length = toFrame - fromFrame;
   const layout=portraitLayout(project);
   const profile = {width,height:layout?.contentHeight||height,fps,master10:prores};
-  const spans = frozenPicture?[]:pictureSpans(clips, projectLength, fromFrame, toFrame, profile);
+  const [cachedPicture,cachedMix]=parts?await Promise.all([parts.picture.get(),parts.mix.get()]):[];
+  const spans = frozenPicture||cachedPicture?[]:pictureSpans(clips, projectLength, fromFrame, toFrame, profile);
   // Start the 320 ms ducking release before the sample and keep limiter lookahead at its end.
-  const mixStart = Math.max(0, fromFrame - 3 * fps), mixEnd = Math.min(projectLength, toFrame + fps);
+  const {mixStart,mixEnd}=soundRange(fromFrame,toFrame,projectLength,fps);
   const audible = clips.filter(c => ['video', 'narration', 'music'].includes(c.track) && c.start < mixEnd && c.start + c.duration > mixStart && (c.gain ?? 1) > 0 && !c.muted);
   const relevant = window ? new Set([...audible, ...spans.flatMap(s => s.layers || [s.top, s.under]).filter(Boolean)]) : clips.filter(c => ['video', 'narration', 'music'].includes(c.track));
   const ffmpeg = await requiredTool('ffmpeg');
@@ -540,12 +549,12 @@ async function render(project, { directory, output, preview = false, format='h26
       await renderSpan(span, pictures, profile, ffmpeg, path.join(work, `span-${i}.mp4`), signal);
     }
     onProgress(0.45);
-    const picture = frozenPicture || await assemblePicture(spans, work, profile, ffmpeg, melt, signal);
+    const picture = cachedPicture || frozenPicture || await assemblePicture(spans, work, profile, ffmpeg, melt, signal);
     onProgress(0.6);
-    const mix = await renderMix(audible, media, work, fps, mixStart, mixEnd, ffmpeg, signal, layout && portraitEnding(projectLength,fps),project.timeline.master);
+    const mix = cachedMix || await renderMix(audible, media, work, fps, mixStart, mixEnd, ffmpeg, signal, layout && portraitEnding(projectLength,fps),project.timeline.master);
     // A verified frozen picture may supply only video. Always rebuild the mix and its ducking
     // from this revision. The playback route has matched every visible layer and the end clock.
-    const {layers,motion,filters,map}=frozenPicture
+    const {layers,motion,filters,map}=frozenPicture||cachedPicture
       ? {layers:clips.filter(c=>c.track==='caption'),filters:[],map:'0:v:0'}
       : await pictureLayers(project,{work,directory,profile,layout,fromFrame,toFrame,projectLength,clips,signal});
     await writeFile(path.join(work,'captions.srt'),createSrt(layers,fps,{fromFrame,toFrame}));
@@ -553,7 +562,7 @@ async function render(project, { directory, output, preview = false, format='h26
     const mbps=preview?0:(project.settings?.videoMbps??0);
     if(![0,4,8,12,16,24,35,50,80].includes(mbps))throw Error('无效的 H.264 目标码率。');
     const quality=mbps?['-b:v',mbps+'M']:['-crf',preview?'22':'18'];
-    const encoding = prores?['-c:v','prores_ks','-profile:v','2','-pix_fmt','yuv422p10le','-threads','2']
+    const encoding = cachedPicture?['-c:v','copy']:prores?['-c:v','prores_ks','-profile:v','2','-pix_fmt','yuv422p10le','-threads','2']
       :hevc?['-c:v','libx265','-pix_fmt','yuv420p','-tag:v','hvc1','-preset','veryfast','-threads','2','-x265-params','pools=2:log-level=error',...quality]
       :mbps || frozenPicture || layout || layers.length ? ['-c:v', 'libx264', '-pix_fmt', 'yuv420p', '-preset', preview ? 'ultrafast' : 'veryfast', ...quality, '-threads', '2'] : ['-c:v', 'copy'];
     const colorSources=[...new Set(clips.filter(c=>c.track==='video'&&c.start<toFrame&&c.start+c.duration>fromFrame).map(c=>c.assetId))].map(id=>media.get(id)).filter(a=>a?.kind==='video');
@@ -582,6 +591,7 @@ async function render(project, { directory, output, preview = false, format='h26
       if (previous) await rename(backup, srtPath); else await unlink(srtPath);
       throw error;
     }
+    if(parts)await Promise.all([!cachedPicture&&parts.picture.publish(output,sha256),!cachedMix&&parts.mix.publish(mix)]);
     onProgress(1);
     return { videoPath: output, srtPath, sha256, duration: info.duration, frames: length, engine: melt ? 'mlt' : 'ffmpeg', revision: project.revision, ...(motion && {motion: motion.info}), ...(window && { window: { fromFrame, toFrame } }) };
   });

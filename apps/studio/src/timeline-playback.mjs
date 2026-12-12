@@ -1,11 +1,9 @@
 import path from 'node:path';
 import {realpath,stat} from 'node:fs/promises';
-import {activeClips} from '../www/tracks.js';
 import {fault} from './project.mjs';
 import {hasResizedText} from './motion-components.mjs';
 import {previewQuality,previewProject} from './proxies.mjs';
-import {draftPrefix} from './draft-preview.mjs';
-import {playbackIdentity,pictureIdentity,timelineFrames} from './playback-identity.mjs';
+import {playbackIdentity,pictureIdentity,timelineFrames,windowIdentity} from './playback-identity.mjs';
 
 const jobFile=/^cut-([a-zA-Z0-9_-]{1,128})\.mp4$/;
 const draftFile=/^([a-f0-9]{16})-(\d+)-(\d+)-(\d+)\.(jpg|mp4)$/;
@@ -21,7 +19,7 @@ export function timelinePlayback(store,media,drafts,proxyStore){
   async function context(p,quality,signal){
     quality=previewQuality(quality);
     const proxies=await proxyStore?.sources(p,quality,signal);
-    const key=quality==='proxy'?quality+':'+[...(proxies?.keys()||[])].sort().join(','):quality;
+    const key=quality;
     return {proxies,key,quality};
   }
   const verified=new Map(),issued=new Map();
@@ -76,7 +74,7 @@ export function timelinePlayback(store,media,drafts,proxyStore){
     }
     if(!descriptor){
       const build=async ()=>{
-        const still=mode==='still',existing=still&&await drafts.cachedSegment(p,frame,1,Boolean(frozenPicture),options);
+        const still=mode==='still',existing=still&&await drafts.cachedSegment(p,frame,1,frozenPicture,options);
         const file=existing||await (still?drafts.still:drafts.segment)(p,frame,signal,frozenPicture,options);
         return {source:still&&!existing?'frame':'window',...file};
       };
@@ -84,17 +82,15 @@ export function timelinePlayback(store,media,drafts,proxyStore){
       catch(error){
         signal?.throwIfAborted();
         if(!options.proxies?.size)throw error;
-        options.proxies=new Map();options.key='proxy:';
+        options.proxies=new Map();
         descriptor=await build();
       }
       // Prepared segments are independent files. A proxy being deleted or
       // created between metadata and a WebKit range request must not revoke one.
-      if(options.quality==='proxy'){
-        const keys=new Set(activeClips(p).filter(c=>c.track==='video'&&!c.hidden&&c.enabled!==false&&
-          c.start<descriptor.toFrame&&c.start+c.duration>descriptor.fromFrame).map(c=>c.assetId));
-        issued.set(receipt(p,identity,descriptor.name,options.quality),[...keys]);
-        if(issued.size>512)issued.delete(issued.keys().next().value);
-      }
+      const {keys}=windowIdentity(p,descriptor.fromFrame,descriptor.toFrame,{still:descriptor.source==='frame'});
+      if(media.verifyOriginal)for(const a of p.assets)if(keys.includes(a.id))await media.verifyOriginal(a,signal);
+      issued.set(receipt(p,identity,descriptor.name,options.quality),keys);
+      if(issued.size>1024)issued.delete(issued.keys().next().value);
     }
     current(store,p,revision);signal?.throwIfAborted();
     const url='/api/projects/'+encodeURIComponent(p.id)+'/playback/'+descriptor.name+'?revision='+revision+'&identity='+identity+'&quality='+options.quality;
@@ -106,14 +102,13 @@ export function timelinePlayback(store,media,drafts,proxyStore){
     if(!identity||identity!==playbackIdentity(p))throw fault('该预览已经过期。',409);
     const cut=jobFile.exec(name),draft=draftFile.exec(name);
     const sources=issued.get(receipt(p,identity,name,previewQuality(quality)));
-    const options=sources?null:await context(p,quality,signal);
     if(sources&&media.verifyOriginal){
       for(const a of p.assets)if(sources.includes(a.id))await media.verifyOriginal(a,signal);
     }
     let file;
     if(cut){
       file=await matchingCut(p,store.getJob(cut[1]),identity,signal);
-    }else if(draft&&Number(draft[2])===revision&&(sources||name.startsWith(await draftPrefix(p,false,options))||name.startsWith(await draftPrefix(p,true,options)))){
+    }else if(draft&&sources){
       const folder=path.join(store.paths(p.id).cache,'drafts');
       file=await inside(path.join(folder,name),folder).catch(()=>null);
     }
