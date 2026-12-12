@@ -1,3 +1,4 @@
+import {baseText,rateText} from '../www/frame-clock.js';
 import {createHash} from 'node:crypto';
 import {stat,writeFile} from 'node:fs/promises';
 import path from 'node:path';
@@ -117,7 +118,7 @@ export async function matteInput(chains,inputs,c,i,index,rect,span,fps,work,sign
   if(!c.mask)return;
   const {width,height}=rect;
   if(!c.envelope?.maskX&&!c.envelope?.maskY){
-    if(master10)inputs.push('-loop','1','-framerate',String(fps));
+    if(master10)inputs.push('-loop','1','-framerate',rateText(fps));
     inputs.push(...inputArgs(await writeMask(c.mask,width,height,work,signal)));
     return;
   }
@@ -140,10 +141,10 @@ export async function matteInput(chains,inputs,c,i,index,rect,span,fps,work,sign
   };
   const x=axis('maskX',width),y=axis('maskY',height);
   const file=await writeMask(c.mask,width,height,work,signal,{w:x.size,h:y.size,left:x.start,top:y.start});
-  inputs.push(...(master10&&x.size===width&&y.size===height?['-loop','1']:[]),'-framerate',String(fps),...inputArgs(file));
+  inputs.push(...(master10&&x.size===width&&y.size===height?['-loop','1']:[]),'-framerate',rateText(fps),...inputArgs(file));
   if(x.size===width&&y.size===height)return;
   const label='movingMatte'+i;
-  chains.push(`[${index}:v]format=gray,loop=loop=-1:size=1:start=0,settb=1/${fps},setpts=N,`+
+  chains.push(`[${index}:v]format=gray,loop=loop=-1:size=1:start=0,settb=${baseText(fps)},setpts=N,`+
     `crop=w=${width}:h=${height}:x='${x.origin}':y='${y.origin}':exact=1[${label}]`);
   return label;
 }

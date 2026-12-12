@@ -1,3 +1,4 @@
+import {clockRate} from '../www/frame-clock.js';
 import {sequenceEditor} from './sequence-source.mjs';
 import {projectCard,forkData,describeRevision,portableData} from './project-versions.mjs';
 import {readRecording} from './recorded-wave.mjs';
@@ -46,8 +47,8 @@ function checkId(id) {
 }
 function profileOf(p = {}) {
   const {width=1920,height=1080,fps=30}=p;
-  if (![width,height].every(n=>Number.isInteger(n)&&n>=16&&n<=8192&&n%2===0) || !Number.isInteger(fps)||fps<1||fps>60) throw fault('画幅或帧率无效。');
-  return {width,height,fps};
+  if (![width,height].every(n=>Number.isInteger(n)&&n>=16&&n<=8192&&n%2===0) ) throw fault('画幅或帧率无效。');
+  try{return {width,height,fps:clockRate(fps).fps};}catch{throw fault('画幅或帧率无效。');}
 }
 export function validateClip(clip,p) {
   if(clip?.cameraAngles!=null){

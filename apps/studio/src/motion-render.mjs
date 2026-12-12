@@ -1,3 +1,4 @@
+import {baseText,rateText} from '../www/frame-clock.js';
 import {createHash} from 'node:crypto';
 import {constants} from 'node:fs';
 import {access, copyFile, link, mkdir, open, readFile, rename, writeFile} from 'node:fs/promises';
@@ -110,7 +111,7 @@ function segmentsFor(clip,profile,from,to,version,states){
 
 async function sequenceFile(work,name,runs,fps){
   const lines=['ffconcat version 1.0'];
-  const pushFile=key=>lines.push('file motion-png/'+key+'.png','option framerate '+fps);
+  const pushFile=key=>lines.push('file motion-png/'+key+'.png','option framerate '+rateText(fps));
   let count=0;
   for(const run of runs){
     pushFile(run.key);
@@ -137,7 +138,7 @@ export async function prepareMotionOverlay(layers,profile,{work,directory,projec
   const inputs=[],filters=[];
   let current='0:v',serial=0,inputIndex=firstInput;
   const next=()=> 'motionlayer'+(++serial);
-  const narrowClock='settb=1/'+fps+',setpts=N';
+  const narrowClock='settb='+baseText(fps)+',setpts=N';
   async function paintAss(ordinary){
     if(!ordinary.length)return;
     const out=next(),name=out+'.ass';
@@ -156,7 +157,7 @@ export async function prepareMotionOverlay(layers,profile,{work,directory,projec
     const w=Math.max(1,Math.round(width*geometry.width)),h=Math.max(1,Math.round(height*geometry.height));
     const x=Math.round(width*geometry.x-w/2),y=Math.round(height*geometry.y-h/2);
     // fps expands the duration-bearing PNG entries; trim discards the concat demuxer's terminal sentinel.
-    filters.push('['+(inputIndex++)+':v]fps='+fps+',trim=end_frame='+frames+','+narrowClock+'+'+start+
+    filters.push('['+(inputIndex++)+':v]fps='+rateText(fps)+',trim=end_frame='+frames+','+narrowClock+'+'+start+
       ',format=rgba,scale='+w+':'+h+':flags=lanczos,setsar=1['+ink+']');
     filters.push('['+current+']['+ink+']overlay=x='+x+':y='+y+':eof_action=pass:repeatlast=0:alpha=straight:format='+(profile.master10?'yuv422p10':'yuv444')+
       ":enable='between(n,"+start+','+(start+frames-1)+")'["+out+']');current=out;

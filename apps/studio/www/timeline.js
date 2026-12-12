@@ -24,16 +24,11 @@ import {sourceAt,localAtSource} from './clip-automation.js';
 const clamp=(value,min,max)=>Math.max(min,Math.min(max,value));
 const escape=s=>String(s??'').replace(/[&<>"']/g,k=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[k]));
 const rail=151;
-export function timecode(frame,fps) {
-  const seconds=Math.floor(frame/fps),pad=v=>String(v).padStart(2,'0');
-  return [Math.floor(seconds/3600),Math.floor(seconds/60)%60,seconds%60,frame%fps].map(pad).join(':');
-}
+import {timecodeAt,parseTimecode as readClock} from './frame-clock.js';
+export const timecode=(frame,fps)=>timecodeAt(Math.round(frame),fps);
 export function parseTimecode(text,fps) {
   const value=text.trim();
-  if(/^\d+$/.test(value))return Number(value);
-  const m=/^(\d+):(\d{2}):(\d{2}):(\d{2})$/.exec(value);
-  if(!m||Number(m[2])>=60||Number(m[3])>=60||Number(m[4])>=fps)return null;
-  return ((Number(m[1])*60+Number(m[2]))*60+Number(m[3]))*fps+Number(m[4]);
+  return /^\d+$/.test(value)?Number(value):readClock(value,fps);
 }
 export function snapPosition(position, offsets, targets, threshold, min, max, held=null) {
   if(held?.guide!=null&&targets.includes(held.guide)&&held.value>=min&&held.value<=max&&Math.abs(position-held.value)<=threshold*1.4)return held;
@@ -64,8 +59,8 @@ export function timelineView({record,root,p,view,title,seek,select,commit,action
   root.style.setProperty('--tl-rail',rail+'px');
   const end=[...outputs.values()].filter(c=>!c.hidden&&c.enabled!==false).reduce((n,c)=>Math.max(n,c.start+c.duration),0);
   // Keep hidden clips selectable even when the playable picture ends earlier.
-  const extent=clips.reduce((n,c)=>Math.max(n,c.start+c.duration),Math.max(end,fps*4));
-  const total=Math.min(86400*fps,extent+Math.max(fps,Math.ceil(extent*.04)));
+  const extent=clips.reduce((n,c)=>Math.max(n,c.start+c.duration),Math.max(end,Math.round(fps*4)));
+  const total=Math.min(Math.floor(86400*fps),extent+Math.max(Math.round(fps),Math.ceil(extent*.04)));
   let canvasEnd=total,scale=1,gesture=null,raf=0,selected=view.selected,dead=false,playing=false;
   const playable=clips.filter(c=>!outputs.get(c.id).hidden&&c.enabled!==false);
   const cuts=[...new Set(playable.flatMap(c=>[c.start,c.start+c.duration]).filter(n=>n<end))].sort((a,b)=>a-b);
@@ -367,7 +362,7 @@ export function timelineView({record,root,p,view,title,seek,select,commit,action
     const bounds=scroll.getBoundingClientRect();
     const over=g.lastX<bounds.left+rail?g.lastX-bounds.left-rail:g.lastX>bounds.right-18?g.lastX-bounds.right+18:0;
     if(over>0&&g.c&&!g.locked&&!g.toggle&&g.edge!=='start'&&scroll.scrollLeft+scroll.clientWidth>=scroll.scrollWidth-2){
-      canvasEnd=Math.min(86400*fps,canvasEnd+Math.max(1,Math.ceil(90/scale)));
+      canvasEnd=Math.min(Math.floor(86400*fps),canvasEnd+Math.max(1,Math.ceil(90/scale)));
       sheet.style.width=(rail+canvasEnd*scale)+'px';ticks();
     }
     if(over)scroll.scrollLeft+=clamp(over,-24,24);
@@ -382,12 +377,12 @@ export function timelineView({record,root,p,view,title,seek,select,commit,action
     else if(!g.locked&&!g.toggle){
       const c=g.c,stop=c.start+c.duration,asset=assets.get(c.assetId);
       const delta=(g.lastX-g.x+scroll.scrollLeft-g.initialScroll)/scale;
-      let origin=c.start,min=c.start-Math.min(...g.group.map(k=>k.start)),max=86400*fps-Math.max(...g.group.map(k=>k.start+k.duration-c.start));
+      let origin=c.start,min=c.start-Math.min(...g.group.map(k=>k.start)),max=Math.floor(86400*fps)-Math.max(...g.group.map(k=>k.start+k.duration-c.start));
       let offsets=g.group.flatMap(k=>[k.start-c.start,k.start+k.duration-c.start]);
       if(g.edge){
         offsets=[0];const media=asset&&asset.kind!=='image';
         if(g.edge==='start'){min=media?Math.max(0,c.start+Math.ceil(localAtSource(c,0)-1e-8)):0;max=stop-1;}
-        else{origin=stop;min=c.start+1;max=media?c.start+Math.floor(localAtSource(c,Math.ceil(asset.duration*fps))+1e-8):86400*fps;}
+        else{origin=stop;min=c.start+1;max=media?c.start+Math.floor(localAtSource(c,Math.ceil(asset.duration*fps))+1e-8):Math.floor(86400*fps);}
       }
       const result=snapPosition(origin+delta,offsets,view.snap&&!g.alt?g.targets:[],8/scale,min,max,g.snap);g.snap=result;g.result=result.value;
       if(g.edge){
@@ -648,14 +643,14 @@ export function timelineView({record,root,p,view,title,seek,select,commit,action
       if(clip&&(locked(clip)||display.get(clip.id)?.folded))return;
       e.preventDefault();e.dataTransfer.dropEffect='copy';
       if(hovered!==(node||lane)){clearDrop();hovered=node||lane;hovered.classList.add('drop-hover');}
-      const frame=clamp(coordinate(e.clientX),0,86400*fps-1);
+      const frame=clamp(coordinate(e.clientX),0,Math.floor(86400*fps)-1);
       guide.hidden=false;guide.style.transform='translateX('+frame*scale+'px)';
       return {fx:true,id:clip?.id,edge:clip&&frame<clip.start+clip.duration/2?'start':'end',frame};
     }
     if(lanes.find(l=>l.id===lane.dataset.lane)?.locked||!types.includes(assetMime))return;
-    const position=clamp(coordinate(e.clientX),0,86400*fps-1);
+    const position=clamp(coordinate(e.clientX),0,Math.floor(86400*fps)-1);
     const targets=view.snap&&!e.altKey?[0,view.frame,...marks(),...cuts,end]:[];
-    const {value}=snapPosition(position,[0],targets,8/scale,0,86400*fps-1);
+    const {value}=snapPosition(position,[0],targets,8/scale,0,Math.floor(86400*fps)-1);
     e.preventDefault();e.dataTransfer.dropEffect='copy';
     if(hovered!==lane){clearDrop();hovered=lane;lane.classList.add('drop-hover');}
     guide.hidden=false;guide.style.transform='translateX('+value*scale+'px)';
@@ -778,7 +773,7 @@ export function timelineView({record,root,p,view,title,seek,select,commit,action
       e.preventDefault();guard(command)(cmd?e.shiftKey?'unlink':'link':'compound');return;
     }
     if(e.altKey&&!cmd&&['arrowleft','arrowright'].includes(key)&&selected){
-      e.preventDefault();const group=selectedClips(),delta=(key==='arrowleft'?-1:1)*(e.shiftKey?fps:1);
+      e.preventDefault();const group=selectedClips(),delta=(key==='arrowleft'?-1:1)*(e.shiftKey?Math.round(fps):1);
       if(group.some(c=>locked(c)||c.start+delta<0))return;
       guard(commit)(group.filter(c=>!ids.has(c.soundBinding?.ownerId)).map(c=>({op:'move',id:c.id,start:c.start+delta,individual:!!view.isolated&&linked.get(c.id)?.id===view.isolated})),p.revision);return;
     }

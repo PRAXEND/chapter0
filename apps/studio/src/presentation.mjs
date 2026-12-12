@@ -1,3 +1,4 @@
+import {baseText,rateText} from '../www/frame-clock.js';
 import {contentStage} from '../www/motion-clock.js';
 import {assText,assClock,createAss} from './text-tracks.mjs';
 
@@ -108,8 +109,8 @@ export function portraitEnding(total,fps) {
 }
 export function portraitGraph(project,layout,base,from,total,to=total,freeCaptions=false,master10=false) {
   const {width,height,fps}=project.profile,{black,fade}=portraitEnding(total,fps);
-  const clock='settb=1/'+fps+',setpts=N+'+from;
-  let stage='color=c=0x030405:s='+width+'x'+height+':r='+fps+','+clock+
+  const clock='settb='+baseText(fps)+',setpts=N+'+from;
+  let stage='color=c=0x030405:s='+width+'x'+height+':r='+rateText(fps)+','+clock+
     ',ass=portrait.ass:fontsdir=fonts,setpts=N[paper];[paper]'+base+'overlay=x=0:y='+layout.top+':shortest=1'+(master10?':format=yuv422p10':'');
   if(freeCaptions)stage+=','+clock+',ass=placed-captions.ass:fontsdir=fonts,setpts=N';
   const duration=Math.max(1,black-fade), firstTint=fade+1, fullBlack=fade+duration;

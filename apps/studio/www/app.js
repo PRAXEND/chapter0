@@ -21,6 +21,7 @@ import {endFrame} from './export-model.js';
 import {exportRoom,watchExports} from './export-room.js';
 import {assetPage,bindAssetPage,reuseMedia} from './media-page.js';
 import {styleDesk,mountStyles,readScene,sceneProblem} from './style-desk.js';
+import {frameRates,rateLabel} from './frame-clock.js';
 import {timecode,timelineView} from './timeline.js';
 import {createTimelinePlayer} from './timeline-player.js';
 let timeline,transport,advanced,editorView,editorProject,openingProject=0,viewEpoch=0,styleEpoch=0,dialogEpoch=0;
@@ -243,7 +244,7 @@ function newPage(fresh=true){
   <div class="form-grid basic-specs">${field('画幅',select('ratio',[['16:9','16:9 横屏'],['9:16','9:16 竖屏'],['1:1','1:1 方形']],f.ratio||'16:9'))}${field('风格',select('new-style',styleOptions(),f.style||styleOptions().find(row=>!row[2])?.[0]))}${field('目标片长（秒）',input('new-duration',f.targetDuration||'','number','placeholder="自动" min="1"'))}</div>
   <details class="fold"><summary>分辨率、帧率与导出</summary>
   <div class="form-grid">${field('画幅短边',select('new-resolution',[[720,'720 px'],[1080,'1080 px'],[2160,'2160 px · 横竖屏 4K']],f.resolution||1080))}
-  ${field('工程帧率',select('new-fps',[24,25,30,50,60].map(n=>[n,n+' fps']),f.fps||30))}</div>
+  ${field('工程帧率',select('new-fps',frameRates.map(n=>[n,rateLabel(n)+' fps']),f.fps||30))}</div>
   ${videoRate('new-bitrate',f.videoMbps)}
   <small>时间线和导出共用画幅和帧率。建好工程后可在工程设置里改导出码率。</small></details>
   <details class="fold"><summary>片长范围、旁白与字幕</summary><div class="form-grid">${field('最短片长（秒）',input('new-min',f.minimum||'','number','min=".01" step="any"'))}${field('最大片长（秒）',input('new-max',f.maximum||'','number','min=".01" step="any"'))}</div>
@@ -520,7 +521,7 @@ function setMonitorProfile(profile){
   const monitor=el('project-monitor');
   monitor.style.setProperty('--project-ratio',String(profile.width/profile.height));
   monitor.classList.toggle('portrait',profile.height>profile.width);
-  el('monitor-format').textContent=profile.width+' × '+profile.height+' · '+profile.fps+' fps';
+  el('monitor-format').textContent=profile.width+' × '+profile.height+' · '+rateLabel(profile.fps)+' fps';
 }
 let monitorBackground=[];
 function expandMonitor(expanded){
@@ -941,7 +942,7 @@ function previewOriginal(asset,{fromFrame=0,toFrame}={}){
   const markup=`<${type} id="source-preview" class="wide-video" controls playsinline src="${source}"></${type}>`;
   const mark=asset.kind==='video'?field('当前帧发生了什么',input('event-label'))+btn('mark-action','将当前帧标为动作落点','',asset.id):'';
   const max=Math.max(1,Math.ceil(asset.duration*fps-1e-8));
-  const picks=`<fieldset class="source-cut"><legend>原片区间 · ${fps} fps</legend>
+  const picks=`<fieldset class="source-cut"><legend>原片区间 · ${rateLabel(fps)} fps</legend>
     ${field('入点（帧）',input('source-in',Math.floor(fromFrame),'number','min="0" max="'+(max-1)+'"'))}
     ${field('出点（不含此帧）',input('source-out',Math.min(max,Math.ceil(toFrame??max)),'number','min="1" max="'+max+'"'))}
     ${btn('src-in','取当前入点')}${btn('src-out','取当前出点')}${btn('src-play','试听区间')}
@@ -1066,7 +1067,7 @@ function drawDeliver(){
     ${cards||empty}</div>
    <section class="card manual-tasks">
     <div class="hrow space"><h2>手动导出</h2><button type="button" class="export-menu">${icon('deliver')} 自定义导出</button></div>
-    <div class="delivery-spec"><b>${head.width} × ${head.height}</b><span>${head.fps} fps</span>
+    <div class="delivery-spec"><b>${head.width} × ${head.height}</b><span>${rateLabel(head.fps)} fps</span>
     <time>${timecode(endFrame(p),head.fps)}</time><span>v${p.revision}</span></div>
     <p class="help">可按区间或标记批量输出。手动导出不经过独立终审。</p>
     <div class="export-jobs" data-project="${esc(p.id)}"></div><p role="alert" hidden></p></section></div></section>`;
@@ -1122,7 +1123,7 @@ function processMotion(p,clip){
         radius.disabled=kind!=='stabilize';radius.parentElement.hidden=radius.disabled;
         f.querySelector('[role=status]').textContent={
           stabilize:'先分析运动，再平滑抖动，边缘会自动裁切。平滑半径越大，保留的快速运镜越少。',
-          flow:'适合已经减速或帧率低于 '+p.profile.fps+' fps 的镜头。计算较慢，快速遮挡可能出现重影或形变。',
+          flow:'适合已经减速或帧率低于 '+rateLabel(p.profile.fps)+' fps 的镜头。计算较慢，快速遮挡可能出现重影或形变。',
           blend:'通过叠合相邻帧平滑慢动作。速度较快，运动边缘可能出现重影。'
         }[kind];
       };
@@ -1137,7 +1138,7 @@ function holdFrame(p,clip,frame){
     const content=`<label>放入方式<select name="placement"><option value="overlay">叠加 · 原声继续</option>
       <option value="insert">插入 · 仅当前轨道</option><option value="insertAll">插入 · 所有联动轨道</option></select></label>
       <label>停留帧数<input type="number" name="lengthFrames" min="1" step="1" max="${max}" required
-       value="${Math.min(2*fps,clip.start+clip.duration-frame)}"></label>
+       value="${Math.min(Math.round(2*fps),clip.start+clip.duration-frame)}"></label>
       <small class="help" role="status"></small>`;
     const d=sheet({title:'定格画面',content,confirm:'放入时间线',init:f=>{
       const change=()=>{
@@ -1214,7 +1215,7 @@ async function runAction(act,id){
    const index=s.cueFocus?.id===id?s.cueFocus.index:0;
    const focusFrame=Math.round(Number(val('clip-at'))*p.profile.fps)+Number(val('cue-'+index));
    await runAction('save-clip',id);
-   if(stillHere()&&s.clip===id)return showDraft(s.p,Math.max(0,focusFrame-p.profile.fps),focusFrame);
+   if(stillHere()&&s.clip===id)return showDraft(s.p,Math.max(0,focusFrame-Math.round(p.profile.fps)),focusFrame);
    return;
  }
  case 'preview':case 'render':return startJob(act,'local');

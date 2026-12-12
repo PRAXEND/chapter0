@@ -47,6 +47,10 @@ try{
   exec('/usr/bin/xcrun',['swiftc','-parse-as-library','-O',path.join(base,'scripts','motion-webkit.swift'),'-o',helper],
     {env:{...toolEnv,MACOSX_DEPLOYMENT_TARGET:'13.5'}});
   exec('/usr/bin/codesign',['--force','--sign',process.env.STUDIO_SIGN_IDENTITY||'-',helper]);
+  const gpu=path.join(binDir,'metal-preview');
+  exec('/usr/bin/xcrun',['swiftc','-O',path.join(base,'scripts','metal-preview.swift'),'-o',gpu],
+    {env:{...toolEnv,MACOSX_DEPLOYMENT_TARGET:'13.5'}});
+  exec('/usr/bin/codesign',['--force','--sign',process.env.STUDIO_SIGN_IDENTITY||'-',gpu]);
   const githubMedia=path.join(binDir,'github-media');
   exec('/usr/bin/xcrun',['swiftc','-O',path.join(base,'scripts','github-media.swift'),'-o',githubMedia],
     {env:{...toolEnv,MACOSX_DEPLOYMENT_TARGET:'13.5'}});

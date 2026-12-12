@@ -1,3 +1,5 @@
+import {clockRate,baseText,rateText,frameSample} from '../www/frame-clock.js';
+import {metalPreview} from './metal-preview.mjs';
 import {soundRange} from './playback-identity.mjs';
 import {changingTempo,retimeAudio} from './retime-audio.mjs';
 import {addToBus,reserveMix} from './mix-bus.mjs';
@@ -51,7 +53,8 @@ export async function probeMedia(file, { signal, publicMedia=false } = {}) {
   const audioStart=Number(audio?.start_time??0)-Number(video?.start_time??format.start_time??0);
   const audioDuration=Number(audio?.duration);
   const videoStart=Number(video?.start_time)-Number(format.start_time??0);
-  return { ...(video&&videoStart>0&&{videoStart}), ...(video&&audio&&Number.isFinite(audioStart)&&{audioStart}),
+  return { ...(video&&videoStart>0&&{videoStart}),
+    ...(video&&(video.tags?.timecode||format.tags?.timecode)&&{sourceTimecode:video.tags?.timecode||format.tags.timecode}), ...(video&&audio&&Number.isFinite(audioStart)&&{audioStart}),
     ...(video&&audio&&audioDuration>0&&{audioDuration}), kind: image ? 'image' : video ? 'video' : 'audio', duration, width, height, ...(pixelAspect !== 1 && {pixelAspect}), hasAudio: Boolean(audio), videoCodec: video?.codec_name,
     ...(video?.pix_fmt&&{pixelFormat:video.pix_fmt}),...(video?.color_range&&{colorRange:video.color_range}),
     ...(video?.color_primaries&&{colorPrimaries:video.color_primaries}),...(video?.color_transfer&&{colorTransfer:video.color_transfer}),
@@ -104,7 +107,7 @@ export async function frameAt(file, seconds, output, { signal, maxWidth } = {}) 
 
 function validate(project) {
   const { width, height, fps } = project.profile ?? {};
-  if (![width, height].every(v => Number.isInteger(v) && v >= 16 && v <= 8192 && v % 2 === 0) || !(Number.isInteger(fps) && fps >= 1 && fps <= 60)) throw new Error('工程尺寸须为偶数，帧率范围为 1–60');
+  if (![width, height].every(v => Number.isInteger(v) && v >= 16 && v <= 8192 && v % 2 === 0) || clockRate(fps).fps!==fps) throw new Error('工程尺寸须为偶数，帧率范围为 1–60');
   const clips = (project.timeline?.clips ?? []).filter(c => !c.hidden && c.enabled !== false);
   for (const c of clips) {
     validateAdjustments(c,project.assets.find(a=>a.id===c.assetId));
@@ -153,6 +156,7 @@ function pictureSpans(clips, length, fromFrame, toFrame, profile) {
 }
 
 const rounded = n => String(Number(n.toFixed(7)));
+const muxClock=fps=>Number.isInteger(fps)?[]:['-movie_timescale','120000','-video_track_timescale','120000'];
 const videoEncode = ['-an', '-c:v', 'libx264', '-pix_fmt', 'yuv420p', '-preset', 'ultrafast', '-crf', '16', '-threads', '2'];
 
 // ProRes masters must never round-trip through the 8-bit playback intermediate.
@@ -171,7 +175,7 @@ export function buildVisualInput(clip, span, asset, profile, index, interpolatio
   const anchor = asset.kind === 'image' || (rate === 1 && asset.frameRate === fps) ? span.start : clock.start;
   const skip = span.start - anchor;
   const source = (clock.sourceIn + (anchor - clock.start) * rate) / fps;
-  const args = asset.kind === 'image' ? ['-loop', '1', '-framerate', String(fps), ...inputArgs(asset.path)] : ['-ss', rounded(source+(asset.videoStart||0)), ...inputArgs(asset.path)];
+  const args = asset.kind === 'image' ? ['-loop', '1', '-framerate', rateText(fps), ...inputArgs(asset.path)] : ['-ss', rounded(source+(asset.videoStart||0)), ...inputArgs(asset.path)];
   const transformed=transformSource(asset,clip.pictureAdjust);
   asset=transformed.asset;
   const cover = clip.fit === 'cover';
@@ -185,8 +189,8 @@ export function buildVisualInput(clip, span, asset, profile, index, interpolatio
   // Padding the original end lets the motion estimator see its look-ahead frames.
   // A fine time base is needed here so a fractional speed retains subframe phase.
   const pre=interpolate?'tpad=stop_mode=clone:stop=4,settb=AVTB,':'';
-  const rateFilter=interpolate?'minterpolate=fps='+fps+':mi_mode='+(interpolation==='blend'?'blend':'mci:mc_mode=aobmc:me_mode=bidir:vsbmc=1'):'fps='+fps;
-  const chain = `[${index}:v:0]${pre}setpts=(PTS-STARTPTS)/${rounded(rate)},${rateFilter},tpad=stop_mode=clone:stop=-1,trim=start_frame=${skip}:end_frame=${skip + span.duration},setpts=N/(${fps}*TB),${view}${fx?','+fx:''},setsar=1,format=${yuv(profile)}[v${index}]`;
+  const rateFilter=interpolate?'minterpolate=fps='+rateText(fps)+':mi_mode='+(interpolation==='blend'?'blend':'mci:mc_mode=aobmc:me_mode=bidir:vsbmc=1'):'fps='+rateText(fps);
+  const chain = `[${index}:v:0]${pre}setpts=(PTS-STARTPTS)/${rounded(rate)},${rateFilter},tpad=stop_mode=clone:stop=-1,trim=start_frame=${skip}:end_frame=${skip + span.duration},settb=${baseText(fps)},setpts=N,${view}${fx?','+fx:''},setsar=1,format=${yuv(profile)}[v${index}]`;
   return { args, chain };
 }
 
@@ -219,7 +223,7 @@ async function composePanes(span, media, profile,work,signal) {
     const matte=matteChain(chains,clip,i,maskIndex,moving,profile.master10);
     let source=matte.source;
     if (!picture && (fade || !full || hasAlpha(clip))) {
-      chains.push(`color=c=black:s=${profile.width}x${profile.height}:r=${profile.fps},format=${yuv(profile)}[canvas]`);
+      chains.push(`color=c=black:s=${profile.width}x${profile.height}:r=${rateText(profile.fps)},format=${yuv(profile)}[canvas]`);
       picture = 'canvas';
     }
     const blend=clip.pictureAdjust?.blend;
@@ -252,7 +256,7 @@ async function composePanes(span, media, profile,work,signal) {
         // Resolve both the color and the alpha in canvas space. Blending a crop
         // before the transform drags the old background along with the layer.
         const mix=blend&&blend!=='normal';
-        chains.push(`color=c=black@0:s=${profile.width}x${profile.height}:r=${profile.fps},format=${alpha}[clear${i}]`,
+        chains.push(`color=c=black@0:s=${profile.width}x${profile.height}:r=${rateText(profile.fps)},format=${alpha}[clear${i}]`,
           `[clear${i}][${placement.source}]${over}:format=auto,format=${alpha},split[placed${i}][maskplane${i}]`,
           `[maskplane${i}]alphaextract[coverage${i}]`,
           `[${picture}]split=${1+Number(!!mix)+Number(fade)}[main${i}]`+(mix?`[underMix${i}]`:'')+(fade?`[underFade${i}]`:''));
@@ -295,12 +299,11 @@ async function composePanes(span, media, profile,work,signal) {
   return [...args,...mattes, '-filter_complex', chains.join(';'), '-map', `[${picture}]`];
 }
 
-async function renderSpan(span, media, profile, ffmpeg, target, signal, still=false) {
+async function spanInputs(span,media,profile,work,signal) {
   const { width, height, fps } = profile;
-  const lavfi = ['-f', 'lavfi', '-i', `color=c=black:s=${width}x${height}:r=${fps}`];
-  const out = still?['-frames:v','1','-threads','1','-c:v','png',target]:['-frames:v', String(span.duration), ...(profile.master10?mezzanine:videoEncode), target];
-  if (span.layers) return run(ffmpeg, [...ffBase, ...await composePanes(span, media, profile,path.dirname(target),signal), ...out], {signal,cwd:path.dirname(target)});
-  if (!span.top) return run(ffmpeg, [...ffBase, ...lavfi, ...out], { signal });
+  const lavfi = ['-f', 'lavfi', '-i', `color=c=black:s=${width}x${height}:r=${rateText(fps)}`];
+  if(span.layers)return composePanes(span,media,profile,work,signal);
+  if(!span.top)return [...lavfi,'-filter_complex','[0:v]null[empty]','-map','[empty]'];
   const top = span.top;
   const fade = transitionEnvelope(top);
   const elapsed = span.start - top.start;
@@ -316,15 +319,38 @@ async function renderSpan(span, media, profile, ffmpeg, target, signal, still=fa
     filter += `;${lower.chain};[v0][v1]${blendFilter(top,span.start)}[composed]`;
     outputLabel = 'composed';
   }
-  return run(ffmpeg, [...ffBase, ...args, '-filter_complex', filter, '-map', `[${outputLabel}]`, ...out], {signal,cwd:path.dirname(target)});
+  return [...args,'-filter_complex',filter,'-map',`[${outputLabel}]`];
+}
+
+async function renderSpan(span, media, profile, ffmpeg, target, signal, still=false, finish=null) {
+  const {fps}=profile,work=path.dirname(target);
+  const inputs=await spanInputs(span,media,profile,work,signal);
+  if(finish?.layers?.length){
+    // Share one decode and filter graph for the common picture + ASS case.
+    const i=inputs.lastIndexOf('-filter_complex'),last=inputs.at(-1);
+    inputs[i+1]+=';'+last+finish.layers[1]+'[decorated]';
+    inputs[inputs.length-1]='[decorated]';
+  }
+  const out=finish?.jpeg?finish.jpeg:still?['-frames:v','1','-threads','1','-c:v','png',target]:
+    ['-frames:v',String(span.duration),...(profile.master10?mezzanine:videoEncode),...muxClock(fps),target];
+  const args=[...ffBase,...inputs,...out];
+  if(profile.interactive&&process.platform==='darwin'&&process.env.VIDEO_STUDIO_DISABLE_VT!=='1'){
+    const files=new Set([...media.values()].filter(a=>a.kind==='video'&&Math.max(a.width,a.height)>=2560&&
+      ['h264','hevc','prores'].includes(a.videoCodec)).map(a=>a.path));
+    if(files.size){
+      const hw=args.flatMap((arg,i)=>arg==='-i'&&files.has(args[i+1])?['-hwaccel','videotoolbox',arg]:[arg]);
+      try{await run(ffmpeg,hw,{signal,cwd:work});return;}catch{signal?.throwIfAborted();}
+    }
+  }
+  await run(ffmpeg,args,{signal,cwd:work});
 }
 
 async function assemblePicture(spans, work, profile, ffmpeg, melt, signal) {
   const { width, height, fps } = profile;
-  const geometry = { description: 'Video Studio', width, height, progressive: 1, sample_aspect_num: 1, sample_aspect_den: 1, display_aspect_num: width, display_aspect_den: height, frame_rate_num: fps, frame_rate_den: 1, colorspace: 709 };
+  const geometry = { description: 'Video Studio', width, height, progressive: 1, sample_aspect_num: 1, sample_aspect_den: 1, display_aspect_num: width, display_aspect_den: height, frame_rate_num: clockRate(fps).numerator, frame_rate_den: clockRate(fps).denominator, colorspace: 709 };
   const out = path.join(work, 'picture.mp4');
   if (spans.length===1)return path.join(work,`span-0.mp4`);
-  if (melt&&!profile.master10) {
+  if (melt&&!profile.master10&&Number.isInteger(fps)) {
     await writeFile(path.join(work, 'profile'), Object.entries(geometry).map(([k, v]) => k + '=' + v).join('\n') + '\n');
     const profileXml = Object.entries(geometry).map(([k, v]) => `${k}="${v}"`).join(' ');
     const producers = spans.map((_, i) => `<producer id="v${i}"><property name="resource">span-${i}.mp4</property><property name="mlt_service">avformat</property><property name="set.test_audio">1</property></producer>`).join('');
@@ -333,7 +359,7 @@ async function assemblePicture(spans, work, profile, ffmpeg, melt, signal) {
     await run(melt, ['-silent', '-profile', path.join(work, 'profile'), path.join(work, 'picture.mlt'), '-consumer', 'avformat:' + out, 'vcodec=libx264', 'pix_fmt=yuv420p', 'an=1', 'threads=2', 'real_time=-1', 'terminate_on_pause=1', 'preset=ultrafast', 'crf=16'], { cwd: work, signal, env: { QT_QPA_PLATFORM: 'offscreen' } });
   } else {
     await writeFile(path.join(work, 'picture.concat'), spans.map((_, i) => `file 'span-${i}.mp4'`).join('\n') + '\n');
-    await run(ffmpeg, [...ffBase, '-f', 'concat', '-safe', '1', '-protocol_whitelist', 'file', '-i', 'picture.concat', '-an', '-c:v', 'copy', out], { cwd: work, signal });
+    await run(ffmpeg, [...ffBase, '-f', 'concat', '-safe', '1', '-protocol_whitelist', 'file', '-i', 'picture.concat', '-an', '-c:v', 'copy',...muxClock(fps), out], { cwd: work, signal });
   }
   return out;
 }
@@ -357,7 +383,7 @@ function finishAudio(filter,clip,fps,first){
   return filter.join(',');
 }
 export function audioDecode(clip,fps,first,end,asset={}) {
-  const sampleAt=frame=>Math.round(frame*48000/fps);
+  const sampleAt=frame=>frameSample(frame,fps);
   const rate=clip.speed??1,clock=sampleClock(clip);
   const skip=sampleAt(first)-sampleAt(clock.start),count=sampleAt(end)-sampleAt(first);
   // Keep atempo's phase for retimed dialogue. Ordinary audio can seek directly.
@@ -375,7 +401,7 @@ async function renderMix(clips, media, work, fps, mixStart, mixEnd, ffmpeg, sign
   const audioClips = clips.filter(c => ['video', 'narration', 'music'].includes(c.track) && media.get(c.assetId)?.hasAudio && (c.gain ?? 1) > 0 && !c.muted);
   const buses = {};
   const busFor=c=>c.track==='music'?(c.ducking===false?'fixed':'music'):'voice';
-  const sampleAt = frame => Math.round(frame * 48000 / fps);
+  const sampleAt = frame => frameSample(frame,fps);
   const samples=sampleAt(mixEnd)-sampleAt(mixStart);
   await reserveMix(work,samples,new Set(audioClips.map(busFor)).size,samples);
   const runs=audioClips.flatMap(c=>changingTempo(c)?[c]:curveRuns(c));
@@ -467,7 +493,7 @@ async function pictureLayers(project,{work,directory,profile,layout,fromFrame,to
     const {prepareMotionOverlay} = await import('./motion-render.mjs');
     motion = await prepareMotionOverlay(stageLayers, profile, {work, directory, projectId: project.id, fromFrame, toFrame, signal,firstInput});
   } else if (stageLayers.length) await writeFile(path.join(work, 'layers.ass'), createAss(stageLayers, profile));
-  const overlay = fromFrame ? `settb=1/${fps},setpts=N+${fromFrame},ass=layers.ass,setpts=N` : 'ass=layers.ass';
+  const overlay = fromFrame ? `settb=${baseText(fps)},setpts=N+${fromFrame},ass=layers.ass,setpts=N` : 'ass=layers.ass';
   let map=motion?.map??'0:v:0';
   let filters=motion?['-filter_complex',motion.filter]:stageLayers.length?['-vf',overlay]:[];
   if(layout){
@@ -500,11 +526,14 @@ export async function renderProjectFrame(project,{directory,output,frame,signal,
   await scratch(path.dirname(output),async work=>{
     const base=path.join(work,'base.png'),final=path.join(work,'frame.jpg');
     await prepareGrades(project,[...(span.layers||[span.top,span.under].filter(Boolean)),...span.grades||[]],work,signal);
-    await renderSpan(span,pictureSources(sources,proxies),profile,ffmpeg,base,signal,true);
     const {motion,filters,map}=await pictureLayers(project,{work,directory,profile,layout,fromFrame:frame,toFrame:frame+1,projectLength,clips,signal,firstInput:1});
     const w=Math.max(2,Math.min(width,2*Math.floor(maxWidth/2))),h=Math.max(2,2*Math.round(height*w/width/2));
-    await run(ffmpeg,[...ffBase,'-loop','1','-framerate',String(fps),...inputArgs(base),...(motion?.inputs||[]),...filters,
-      '-map',map,'-an','-frames:v','1','-s',w+'x'+h,'-pix_fmt','yuvj444p','-q:v','3','-threads','1',final],{cwd:work,signal});
+    const jpeg=['-an','-frames:v','1','-s',w+'x'+h,'-pix_fmt','yuvj444p','-q:v','3','-threads','1',final];
+    const direct=!motion&&!layout;
+    await renderSpan(span,pictureSources(sources,proxies),{...profile,interactive:proxies!=null},ffmpeg,direct?final:base,signal,true,
+      direct?{layers:filters,jpeg}:null);
+    if(!direct)await run(ffmpeg,[...ffBase,'-loop','1','-framerate',rateText(fps),...inputArgs(base),...(motion?.inputs||[]),...filters,
+      '-map',map,...jpeg],{cwd:work,signal});
     signal?.throwIfAborted();await rename(final,output);
   });
   return output;
@@ -544,9 +573,13 @@ async function render(project, { directory, output, preview = false, format='h26
   await mkdir(path.dirname(output), { recursive: true });
   const result = await scratch(path.dirname(output), async work => {
     await prepareGrades(project,spans.flatMap(s=>[...(s.layers||[s.top,s.under].filter(Boolean)),...s.grades||[]]),work,signal);
+    let gpu=false;
     for (const [i, span] of spans.entries()) {
       onProgress((i / spans.length) * 0.45);
-      await renderSpan(span, pictures, profile, ffmpeg, path.join(work, `span-${i}.mp4`), signal);
+      const file=path.join(work,`span-${i}.mp4`);
+      if(parts&&spans.length===1&&length>=8)
+        gpu=await metalPreview(span,pictures,profile,file,signal);
+      if(!gpu)await renderSpan(span,pictures,{...profile,interactive:!!parts},ffmpeg,file,signal);
     }
     onProgress(0.45);
     const picture = cachedPicture || frozenPicture || await assemblePicture(spans, work, profile, ffmpeg, melt, signal);
@@ -569,13 +602,13 @@ async function render(project, { directory, output, preview = false, format='h26
     // Only propagate an unambiguous SDR matrix. Do not invent HDR metadata for composites.
     const colorTags=colorSources.length&&colorSources.every(a=>a.colorMatrix==='bt709'&&a.colorPrimaries==='bt709'&&a.colorTransfer==='bt709')
       ?['-color_primaries','bt709','-color_trc','bt709','-colorspace','bt709']:[];
-    const sampleAt = frame => Math.round(frame * 48000 / fps);
+    const sampleAt = frame => frameSample(frame,fps);
     const mixWindow = window ? ['-af', `atrim=start_sample=${sampleAt(fromFrame) - sampleAt(mixStart)}:end_sample=${sampleAt(toFrame) - sampleAt(mixStart)},asetpts=PTS-STARTPTS`] : [];
     onProgress(0.76);
     const inWindow=clips.filter(c=>c.start<toFrame&&c.start+c.duration>fromFrame);
     const trackCredit=activeStyleMusicCredit({...project,timeline:{...project.timeline,clips:inWindow}});
     const seek=frozenPicture&&fromFrame?['-ss',rounded(Math.max(0,fromFrame/fps-0.000001))]:[];
-    await run(ffmpeg, [...ffBase, ...seek, ...inputArgs(picture), ...inputArgs(mix), ...(motion?.inputs ?? []), ...filters, '-map', map, '-map', '1:a:0', ...encoding, ...colorTags, ...mixWindow, ...(trackCredit?['-metadata','comment='+trackCredit.line]:[]), ...(prores?['-c:a','pcm_s24le']:['-c:a','aac','-b:a','192k']),'-ar','48000','-movflags','+faststart', '-t', rounded(length / fps), final], { cwd: work, signal });
+    await run(ffmpeg, [...ffBase, ...seek, ...inputArgs(picture), ...inputArgs(mix), ...(motion?.inputs ?? []), ...filters, '-map', map, '-map', '1:a:0', ...encoding, ...colorTags, ...mixWindow, ...(trackCredit?['-metadata','comment='+trackCredit.line]:[]), ...(prores?['-c:a','pcm_s24le']:['-c:a','aac','-b:a','192k']),'-ar','48000','-movflags','+faststart',...muxClock(fps), '-t', rounded(length / fps), final], { cwd: work, signal });
     const info = await probeMedia(final, { signal });
     if (!info.hasAudio || info.width !== width || info.height !== height || Math.abs(info.duration - length / fps) > 1 / fps || (info.frames && info.frames !== length)) throw new Error('导出结果与工程的帧数或规格不符');
     const sha256 = await fileHash(final,{signal});
@@ -593,7 +626,7 @@ async function render(project, { directory, output, preview = false, format='h26
     }
     if(parts)await Promise.all([!cachedPicture&&parts.picture.publish(output,sha256),!cachedMix&&parts.mix.publish(mix)]);
     onProgress(1);
-    return { videoPath: output, srtPath, sha256, duration: info.duration, frames: length, engine: melt ? 'mlt' : 'ffmpeg', revision: project.revision, ...(motion && {motion: motion.info}), ...(window && { window: { fromFrame, toFrame } }) };
+    return { videoPath: output, srtPath, sha256, duration: info.duration, frames: length, engine: gpu?'metal':melt ? 'mlt' : 'ffmpeg', revision: project.revision, ...(motion && {motion: motion.info}), ...(window && { window: { fromFrame, toFrame } }) };
   });
   return result;
 }
@@ -610,11 +643,11 @@ export function renderSoundFile(project,{directory,output,window,laneId=null,sig
     if(!['wav','aac'].includes(format)||laneId&&(!lanesOf(p).some(l=>l.id===laneId&&audioRole(l.role))||format!=='wav'))
       throw Error('请选择可输出的声音轨道与格式。');
     const ffmpeg=await requiredTool('ffmpeg');
-    const start=Math.max(0,fromFrame-3*fps),end=Math.min(length,toFrame+fps);
+    const {mixStart:start,mixEnd:end}=soundRange(fromFrame,toFrame,length,fps);
     const inputs=clips.filter(c=>audioRole(c.track)&&(!laneId||laneOf(c)===laneId)&&c.start<end&&
       c.start+c.duration>start&&!c.muted&&(c.gain??1)>0&&p.assets.some(a=>a.id===c.assetId&&a.hasAudio));
     const sources=await readSources(p,inputs,directory,fps,signal);
-    const sample=f=>Math.round(f*48000/fps)-Math.round(start*48000/fps);
+    const sample=f=>frameSample(f,fps)-frameSample(start,fps);
     await mkdir(path.dirname(output),{recursive:true});
     return scratch(path.dirname(output),async work=>{
       const mix=await renderMix(inputs,sources,work,fps,start,end,ffmpeg,signal,portraitLayout(p)&&portraitEnding(length,fps),
@@ -655,9 +688,9 @@ export function renderOverlay(project,{directory,output,window,signal}){
         overlay=[...inputs,'-filter_complex',filter,'-map',map];
       }else if(layers.length){
         await writeFile(path.join(work,'titles.ass'),createAss(layers,p.profile));
-        overlay=['-vf',`settb=1/${fps},setpts=N+${fromFrame},ass=titles.ass:alpha=1,setpts=N`];
+        overlay=['-vf',`settb=${baseText(fps)},setpts=N+${fromFrame},ass=titles.ass:alpha=1,setpts=N`];
       }
-      await run(ffmpeg,[...ffBase,'-f','lavfi','-i',`color=black@0:s=${width}x${height}:r=${fps},format=yuva444p`,
+      await run(ffmpeg,[...ffBase,'-f','lavfi','-i',`color=black@0:s=${width}x${height}:r=${rateText(fps)},format=yuva444p`,
         ...overlay,'-frames:v',String(frames),'-an','-c:v','prores_ks','-profile:v','4','-alpha_bits','16',
         '-pix_fmt','yuva444p10le','-threads','2',temp],{cwd:work,signal});
       const info=await probeMedia(temp,{signal});

@@ -91,7 +91,7 @@ export async function compareCompositions(p,{videoPath,ffmpeg,drafts,cache,signa
     signal?.throwIfAborted();
     try{
       if(previous!==frame){
-        const draft=await drafts.open(p,Math.floor(frame/(fps*6))*fps*6,signal);
+        const draft=await drafts.open(p,Math.floor(frame/Math.round(fps*6))*Math.round(fps*6),signal);
         if(draft.revision!==p.revision||frame<draft.fromFrame||frame>=draft.toFrame)throw Error('预览版本或帧范围已改变');
         // A small positive timestamp rounding error can seek to the next frame. Round down to microseconds.
         const at=f=>Math.floor(f/fps*1e6)/1e6;

@@ -141,7 +141,7 @@ export function createTimelinePlayer({project:initial,jobs=[],video,onFrame=()=>
       }else{
         // Seek offscreen so WebKit cannot paint a black decoder surface or an old
         // seek while reading a different GOP or moving between windows.
-        const index=visible==='video'?1-front:slots[front]?.url===d.url?front:slots[1-front]?.url===d.url?1-front:front;
+        const index=slots[front]?.url===d.url&&!scrubbing?front:visible==='video'?1-front:slots[front]?.url===d.url?front:slots[1-front]?.url===d.url?1-front:front;
         await loadVideo(index,d,f,true,signal);if(!mayPresent(f,n))return;
         front=index;present(front);
       }

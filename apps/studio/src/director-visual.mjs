@@ -267,7 +267,7 @@ export async function readVisualFrame(deps, project, requested, signal) {
       .filter((c) => !c.hidden && c.enabled !== false)
       .reduce((n, c) => Math.max(n, c.start + c.duration), 0);
     if (!Number.isInteger(frame) || frame < 0 || frame >= length) throw Error('所选时刻超过成片时长。');
-    const result = await deps.drafts.open(project, Math.floor(frame / (fps * 6)) * fps * 6, signal);
+    const result = await deps.drafts.open(project, Math.floor(frame / Math.round(fps * 6)) * Math.round(fps * 6), signal);
     file = path.join(cache, 'drafts', result.name);
     at = (frame - result.fromFrame) / fps;
     description = '当前真实合成 ' + (requested.stage || '') + '，工程帧 ' + frame + '。';

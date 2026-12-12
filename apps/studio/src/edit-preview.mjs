@@ -27,7 +27,7 @@ export async function cutPreview(store,p,b,signal){
     const length=live.reduce((n,k)=>Math.max(n,k.start+k.duration),0);
     const cut=kind==='slip'||kind==='slide'?(side==='left'?c.start:c.start+c.duration):plan.cut;
     const [pre,post]=plan.overlap||[0,0];
-    const pad=Math.min(fps,Math.floor((6*fps-pre-post)/2));
+    const pad=Math.min(Math.round(fps),Math.floor((6*fps-pre-post)/2));
     const fromFrame=Math.max(0,cut-pre-pad),toFrame=Math.min(length,cut+post+pad);
     const output=path.join(directory,'audition.mp4');
     await renderProject(previewProject(candidate,'proxy'),{directory,output,preview:true,window:{fromFrame,toFrame},signal});

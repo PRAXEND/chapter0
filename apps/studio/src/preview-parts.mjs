@@ -4,7 +4,7 @@ import path from 'node:path';
 
 // Immutable file links avoid a second video encode and do not copy large
 // picture files. Never read the old audio stream from a video link. Check
-// persistent hashes after a reopen or a change to the file generation.
+// stored hashes before reuse, including on a reopen.
 export const partFile=/^(?:picture-[\da-f]{64}\.mp4|mix-[\da-f]{64}\.wav)(\.sha256)?$/;
 export function previewParts(folder,picture,mix,fileHash,signal){
   function part(name){

@@ -70,7 +70,7 @@ export function speedRoom({p,view,commit,signal},c,format,initial){
       if(hear)hear.onclick=async()=>{
         if(request||playback){stop();return;}
         const req=request=new AbortController(),fps=p.profile.fps;
-        const first=clamp(local-3*fps,0,Math.max(0,duration-6*fps)),end=Math.min(duration,first+6*fps);
+        const first=clamp(local-Math.round(3*fps),0,Math.max(0,duration-Math.floor(6*fps))),end=Math.min(duration,first+Math.floor(6*fps));
         feedback.textContent='正在生成试听…';hear.textContent='停止';
         try{
           const response=await fetch('/api/projects/'+encodeURIComponent(p.id)+'/rhythm',{method:'POST',signal:req.signal,

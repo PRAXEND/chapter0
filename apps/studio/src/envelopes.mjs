@@ -1,3 +1,4 @@
+import {rateText} from '../www/frame-clock.js';
 import {mergeAlpha} from './adjustments.mjs';
 import {handles,localKeys,sample} from '../www/envelopes.js';
 
@@ -33,7 +34,7 @@ export function animatedLayer(chains,c,i,source,rect,span,fps,master10=false){
     // avoids evaluating a curve for every full-resolution pixel.
     chains.push(`[${source}]format=${master10?'yuva422p10le':'yuva420p'},split[color${i}][existing${i}]`,
       `[existing${i}]alphaextract[original${i}]`,
-      `nullsrc=s=2x2:r=${fps},format=gray,geq=lum='round(2.55*(${prop('opacity','N')}))',scale=${rect.width}:${rect.height}:flags=neighbor,format=gray[amount${i}]`,
+      `nullsrc=s=2x2:r=${rateText(fps)},format=gray,geq=lum='round(2.55*(${prop('opacity','N')}))',scale=${rect.width}:${rect.height}:flags=neighbor,format=gray[amount${i}]`,
       `[original${i}][amount${i}]blend=all_mode=multiply:shortest=1[matte${i}]`);
     mergeAlpha(chains,'color'+i,'matte'+i,'alpha'+i,master10,true);
     source='alpha'+i;
