@@ -1,7 +1,7 @@
 import {lanesOf,laneOf,groupOf,targetLane,isLocked} from './tracks.js';
 import {monitorTools,bindMonitorTools} from './monitor-tools.js';
 import {meterFrame} from './audio-meter.js';
-import {mountMixer} from './track-panel.js';
+import {mountMixer,sheet} from './track-panel.js';
 import {displayOptions,changeDisplay,workspaceMenu,initDisplay} from './workspace.js';
 import {switchAngle} from './angles.js';
 import {presetType} from './library-tools.js';
@@ -631,7 +631,7 @@ function inspector(c){
   <div class="three">${[['起点（秒）','at',c.start/fps],['长度（秒）','len',c.duration/fps],['原片入点（秒）','in',(c.sourceIn||0)/fps],[c.timeMap?'改为固定速率（当前为时间曲线）':'速率','speed',c.speed??1],['音量','gain',c.gain??1]].filter((_,i)=>i<2||(i<4?timed:asset?.hasAudio)).map(([label,id,v])=>field(label,input('clip-'+id,Number(v.toFixed(4)),'number','step="any" min="0"'))).join('')}</div>
   ${c.cameraAngles&&video&&!c.timeMap&&(c.speed??1)===1?field('切换机位 · 保留同期声',select('clip-camera',c.cameraAngles.map((a,i)=>[a.id,(i+1)+' · '+assetName(a.id)]),c.assetId)):''}
   ${choices.length>1&&!c.soundBinding?field(canSwitchAudioTrack?'音频轨道':'所在轨道',select('clip-audio-track',choices.map(l=>[l.id,l.name+(l.locked?' · 已锁定':'')]),laneOf(c))):''}
-  ${c.track==='video'&&asset?.kind==='video'?`<div class="actions clip-special">${btn('freeze','叠加定格','',c.id)}${btn('reverse','片段倒放','',c.id)}${asset.hasAudio?btn('detach','分离音频','',c.id):''}</div>`:''}
+  ${c.track==='video'&&asset?.kind==='video'?`<div class="actions clip-special">${btn('freeze','定格…','',c.id)}${btn('reverse','片段倒放','',c.id)}${asset.hasAudio?btn('detach','分离音频','',c.id):''}</div>`:''}
   <div class="actions">${!c.motion?btn('split-clip','在播放头处分割','',c.id):''}${c.assetId?btn('clip-source','查看原片区间','',c.id):''}${btn('remove','移除片段','',c.id)}${c.motion?btn('save-preview-cue','保存并预览落点','',c.id):''}</div>`)}
   ${section('picture',adjustmentPanel(c,asset,'picture')+(video?viewportFields(c)+framingFields(c):''))}
   ${section('color',video?`<div class="lut-pick"><span>3D 查找表</span><label class="import-pick">${icon('plus')} 导入 LUT<input type="file" id="lut-import" accept=".cube"></label></div>${adjustmentPanel(c,asset,'color').replace('<details ','<details open ')}`:'')}
@@ -889,6 +889,25 @@ async function showDraft(project,fromFrame,focusFrame){
     player.addEventListener('loadedmetadata',()=>{player.currentTime=Math.max(0,(focusFrame-draft.fromFrame)/fps-.5);},{once:true});
   }
 }
+function holdFrame(p,clip,frame){
+  return new Promise(resolve=>{
+    const fps=p.profile.fps,max=fps*86400-frame;
+    const content=`<label>放入方式<select name="placement"><option value="overlay">叠加 · 原声继续</option>
+      <option value="insert">插入 · 仅当前轨道</option><option value="insertAll">插入 · 所有联动轨道</option></select></label>
+      <label>停留帧数<input type="number" name="lengthFrames" min="1" step="1" max="${max}" required
+       value="${Math.min(2*fps,clip.start+clip.duration-frame)}"></label>
+      <small class="help" role="status"></small>`;
+    const d=sheet({title:'定格画面',content,confirm:'放入时间线',init:f=>{
+      const change=()=>{
+        const value=f.elements.lengthFrames.valueAsNumber,at=f.elements.placement.value;
+        f.querySelector('.help').textContent=Number.isInteger(value)&&value>0?
+          (value/fps).toFixed(3)+' 秒 · '+(at==='overlay'?'覆盖同轨下方画面，不移动后续片段。':at==='insert'?
+            '当前轨从这一帧起后移。其他轨道保持原位。':'所有开启联动的轨道从这一帧起后移，空出的声音区间静音。'):'请输入正整数帧数。';
+      };f.oninput=change;change();
+    },submit:f=>{resolve({length:f.elements.lengthFrames.valueAsNumber,placement:f.elements.placement.value});}});
+    d.addEventListener('close',()=>resolve(null),{once:true});
+  });
+}
 async function runAction(act,id){
  const p=s.p,epoch=viewEpoch,nonce=dialogEpoch,styleNonce=styleEpoch,tab=s.tab,stillHere=()=>sameView(p?.id,epoch)&&(tab!=='style'||styleNonce===styleEpoch);
  const proj=(suffix='',body)=>projectApi(p.id,suffix,body);
@@ -928,15 +947,18 @@ async function runAction(act,id){
  case 'resume':await api('/api/jobs/'+id+'/resume',{confirmRetry:true});return again();
  case 'reverse':case 'freeze':{
     const controller=new AbortController(),frame=playhead();
+    transport?.pause?.();
+    const options=act==='freeze'?await holdFrame(p,p.timeline.clips.find(c=>c.id===id),frame):{};
+    if(!options||!stillHere())return;
     const box=document.createElement('div');box.className='derive-status';
     const cancel=document.createElement('button');cancel.type='button';cancel.textContent='取消';cancel.onclick=()=>controller.abort();
     box.append(act==='reverse'?'正在分段倒放画面与原声…':'正在提取定格画面…',cancel);document.body.append(box);
     try{
       const result=await commitTimeline(p,()=>api('/api/projects/'+urlPart(p.id)+'/derive',
-        {baseRevision:p.revision,clipId:id,frame,kind:act},{signal:controller.signal}));
+        {baseRevision:p.revision,clipId:id,frame,kind:act,...options},{signal:controller.signal}));
       if(!stillHere()||!currentResult(result.project))return;
       s.p=result.project;s.clip=result.clipId;draw();await pickClip(s.clip,false);
-      notice(act==='reverse'?'已倒放所选区间，保留原素材。':'已叠加定格画面，原声继续。可拖动边缘调整时长。');
+      notice(act==='reverse'?'已倒放所选区间，保留原素材。':options.placement==='overlay'?'已叠加定格画面，原声继续。':'已插入定格并移动后续片段。');
     }catch(error){if(controller.signal.aborted){if(stillHere())notice('已取消本次处理。');return;}throw error;}
     finally{box.remove();}
     return;

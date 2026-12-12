@@ -1,3 +1,4 @@
+import {addToBus,reserveMix} from './mix-bus.mjs';
 import {prepareGrades} from './color-grade.mjs';
 import {animatedLayer,volumeFilter} from './envelopes.mjs';
 import {sectionEnvelope} from '../www/envelopes.js';
@@ -44,7 +45,10 @@ export async function probeMedia(file, { signal } = {}) {
   const pixelAspect = sarX > 0 && sarY > 0 ? (rotation === 90 ? sarY/sarX : sarX/sarY) : 1;
   const [numerator, denominator] = (video?.avg_frame_rate ?? '').split('/').map(Number);
   const frameRate = video?.r_frame_rate === video?.avg_frame_rate && denominator > 0 ? numerator / denominator : undefined;
-  return { kind: image ? 'image' : video ? 'video' : 'audio', duration, width, height, ...(pixelAspect !== 1 && {pixelAspect}), hasAudio: Boolean(audio), videoCodec: video?.codec_name, audioCodec: audio?.codec_name, frames: Number(video?.nb_frames) || undefined, sampleRate: Number(audio?.sample_rate) || undefined, frameRate };
+  const audioStart=Number(audio?.start_time??0)-Number(video?.start_time??format.start_time??0);
+  const audioDuration=Number(audio?.duration);
+  return { ...(video&&audio&&Number.isFinite(audioStart)&&{audioStart}),
+    ...(video&&audio&&audioDuration>0&&{audioDuration}), kind: image ? 'image' : video ? 'video' : 'audio', duration, width, height, ...(pixelAspect !== 1 && {pixelAspect}), hasAudio: Boolean(audio), videoCodec: video?.codec_name, audioCodec: audio?.codec_name, frames: Number(video?.nb_frames) || undefined, sampleRate: Number(audio?.sample_rate) || undefined, frameRate };
 }
 
 // Verify managed originals once per immutable filesystem generation. Comparing
@@ -322,38 +326,27 @@ export function audioDecode(clip,fps,first,end) {
 
 async function renderMix(clips, media, work, fps, mixStart, mixEnd, ffmpeg, signal, ending, master={},preMaster=false) {
   const audioClips = clips.filter(c => ['video', 'narration', 'music'].includes(c.track) && media.get(c.assetId)?.hasAudio && (c.gain ?? 1) > 0 && !c.muted);
-  const buses = { voice: [], music: [], fixed: [] };
+  const buses = {};
+  const busFor=c=>c.track==='music'?(c.ducking===false?'fixed':'music'):'voice';
   const sampleAt = frame => Math.round(frame * 48000 / fps);
+  const samples=sampleAt(mixEnd)-sampleAt(mixStart);
+  await reserveMix(work,samples,new Set(audioClips.map(busFor)).size,samples);
   for (const [index, c] of audioClips.flatMap(c=>curveRuns(c).map(run=>c.timeMap?{...run,audioAdjust:sectionAudio(c,run.start-c.start,run.duration),envelope:sectionEnvelope(c,run.start-c.start)}:run)).entries()) {
     const first = Math.max(c.start, mixStart), end = Math.min(c.start + c.duration, mixEnd);
     if (end <= first) continue;
     const asset = media.get(c.assetId);
     const {source,filter}=audioDecode(c,fps,first,end);
-    const out = path.join(work, `sound-${index}.wav`);
+    const out = path.join(work, `sound-${index}.f32`);
     // Fade only background music, on the project clock and before the final black hold.
     const bed=c.track==='music'&&c.role!=='sfx';
     const gainEnvelope=ending&&bed?',volume='+ "'clip(("+ending.black+"/"+fps+"-t-"+first+"/"+fps+")/("+Math.max(1,ending.black-ending.musicFade)+"/"+fps+"),0,1)':eval=frame" : '';
-    await run(ffmpeg, [...ffBase, '-ss', rounded(source), ...inputArgs(asset.path), '-map', '0:a:0', '-vn', '-af', filter+gainEnvelope, '-ar', '48000', '-ac', '2', '-c:a', 'pcm_f32le', out], { signal });
-    const bus = c.track === 'music' ? (c.ducking === false ? 'fixed' : 'music') : 'voice';
-    buses[bus].push({ file: out, offset: sampleAt(first) - sampleAt(mixStart) });
+    await run(ffmpeg, [...ffBase, '-ss', rounded(source), ...inputArgs(asset.path), '-map', '0:a:0', '-vn', '-af', filter+gainEnvelope, '-ar', '48000', '-ac', '2', '-c:a', 'pcm_f32le', '-f', 'f32le', out], { signal });
+    const bus=busFor(c),target=path.join(work,bus+'.f32');
+    await addToBus(target,out,samples,sampleAt(first)-sampleAt(mixStart),sampleAt(end)-sampleAt(first),!buses[bus],signal);
+    buses[bus]=target;
+    await unlink(out);
   }
-  const samples = sampleAt(mixEnd) - sampleAt(mixStart);
-  async function mixBus(items, name) {
-    let groupIndex = 0;
-    while (items.length) {
-      const batch = items.splice(0, 16);
-      const split = batch.map((item, i) => `[${i}:a]adelay=${item.offset}S:all=1[a${i}]`);
-      split.push(batch.map((_, i) => `[a${i}]`).join('') + `amix=inputs=${batch.length}:normalize=0,apad,atrim=end_sample=${samples}[bus]`);
-      const out = path.join(work, `${name}-${groupIndex++}.wav`);
-      await run(ffmpeg, [...ffBase, ...batch.flatMap(item => inputArgs(item.file)), '-filter_complex', split.join(';'), '-map', '[bus]', '-c:a', 'pcm_f32le', out], { signal });
-      if (!items.length) return out;
-      items.push({ file: out, offset: 0 });
-    }
-    return null;
-  }
-  const voice = await mixBus(buses.voice, 'voice');
-  const music = await mixBus(buses.music, 'music');
-  const fixed = await mixBus(buses.fixed, 'fixed');
+  const {voice,music,fixed}=buses;
   const mix = path.join(work, 'mix.wav');
   const inputs = [voice,music,fixed].filter(Boolean);
   if (inputs.length) {
@@ -369,10 +362,11 @@ async function renderMix(clips, media, work, fps, mixStart, mixEnd, ffmpeg, sign
     post.push(master.limiter==null?'alimiter=limit=0.96:latency=1':
       'alimiter=limit='+rounded(decibels(master.limiter))+':latency=1:level=0');
     filters.push(streams.join('')+merge+(preMaster?'anull':post.join(','))+'[out]');
-    await run(ffmpeg,[...ffBase,...inputs.flatMap(file=>inputArgs(file)),'-filter_complex',filters.join(';'),
-      '-map','[out]','-c:a',preMaster?'pcm_f32le':'pcm_s24le',mix],{signal});
+    await run(ffmpeg,[...ffBase,...inputs.flatMap(file=>['-f','f32le','-ar','48000','-ac','2',...inputArgs(file)]),'-filter_complex',filters.join(';'),
+      '-map','[out]','-c:a',preMaster?'pcm_f32le':'pcm_s24le','-rf64','auto',mix],{signal});
+    await Promise.all(inputs.map(file=>unlink(file)));
   } else {
-    await run(ffmpeg, [...ffBase, '-f', 'lavfi', '-i', 'anullsrc=r=48000:cl=stereo', '-af', `atrim=end_sample=${samples}`, '-c:a', 'pcm_s24le', mix], { signal });
+    await run(ffmpeg, [...ffBase, '-f', 'lavfi', '-i', 'anullsrc=r=48000:cl=stereo', '-af', `atrim=end_sample=${samples}`, '-c:a', 'pcm_s24le','-rf64','auto', mix], { signal });
   }
   return mix;
 }
@@ -555,7 +549,7 @@ export function renderSoundFile(project,{directory,output,window,laneId=null,sig
       const mix=await renderMix(inputs,sources,work,fps,start,end,ffmpeg,signal,portraitLayout(p)&&portraitEnding(length,fps),
         p.timeline.master,!!laneId);
       const temp=path.join(work,format==='wav'?'output.wav':'output.m4a');
-      const audio=format==='aac'?['-c:a','aac','-b:a','256k']:['-c:a',laneId?'pcm_f32le':'pcm_s24le'];
+      const audio=format==='aac'?['-c:a','aac','-b:a','256k']:['-c:a',laneId?'pcm_f32le':'pcm_s24le','-rf64','auto'];
       await run(ffmpeg,[...ffBase,...inputArgs(mix),'-af',
         `apad,atrim=start_sample=${sample(fromFrame)}:end_sample=${sample(toFrame)},asetpts=PTS-STARTPTS`,
         ...audio,'-ar','48000','-ac','2',temp],{signal});

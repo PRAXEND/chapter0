@@ -1,5 +1,5 @@
 import {contentStage} from './motion-clock.js';
-import {defaultMask,validateMask,focusKeys,framingFor,blendKeys,graphicKeys,sourceAt,timeKeys,validateTimeMap,setTimeMap} from './clip-automation.js';
+import {speedRamp,rampNames,graphicAnimation,animationNames,defaultMask,validateMask,focusKeys,framingFor,blendKeys,graphicKeys,sourceAt,timeKeys,validateTimeMap,setTimeMap} from './clip-automation.js';
 
 const clamp=(n,min,max)=>Math.max(min,Math.min(max,n));
 const short=n=>Number(n.toFixed(3));
@@ -59,6 +59,8 @@ export function mountClipInspector({element,project,clip,frame=0,commit,seek,get
     const ms=asset?.kind==='video'?Math.max(0,Math.round(sourceAt(clip,local)*1000/project.profile.fps)):0;
     return asset&&srcUrl(project,clip,ms);
   }
+  const presets=(names,title)=>'<div class="ae-presets" role="group" aria-label="'+title+'">'+
+    Object.entries(names).map(([id,label])=>button('style-'+id,label)).join('')+'</div>';
   function controls(){
     const m=state.mode,items=data(),i=state.selected[m]??0,p=m==='mask'?state.mask:items[i];
     const bar=modes.map(k=>button('mode-'+k,labels[k],'aria-pressed="'+(m===k)+'"')).join('');
@@ -73,16 +75,20 @@ export function mountClipInspector({element,project,clip,frame=0,commit,seek,get
       markers=items.map((k,j)=>button('key-'+j,'第 '+k.frame+' 帧','aria-pressed="'+(i===j)+'"')).join('');
       if(m==='curve'){
         actions=button('add','在播放头加锚点')+button('delete','移除锚点')+button('slow','先慢后快')+button('fast','先快后慢')+button('clear','恢复恒速');
+        actions+=presets(rampNames,'变速预设');
         const last=items.at(-1),a=items[i-1],b=items[i+1];
         if(a&&b)fields=input('frame','片段帧',p.frame,a.frame+1,b.frame-1,1)+input('sourceFrame','原片距离（帧）',p.sourceFrame,a.sourceFrame,b.sourceFrame,.01);
-        caption='横轴为片段时间，纵轴为从入点起经过的原片帧。'+items.slice(1).map((k,j)=>short((k.sourceFrame-items[j].sourceFrame)/(k.frame-items[j].frame))+'×').join(' → ')+
+        const speeds=items.slice(1).map((k,j)=>(k.sourceFrame-items[j].sourceFrame)/(k.frame-items[j].frame));
+        caption='横轴为片段时间，纵轴为原片距离。斜率为速度。'+
+          (speeds.length<=5?speeds.map(v=>short(v)+'×').join(' → '):short(Math.min(...speeds))+'–'+short(Math.max(...speeds))+'× · 所选段 '+short(speeds[Math.min(i,speeds.length-1)])+'×')+
           '。首尾锁定在 '+short(last.sourceFrame)+' 原片帧。';
       }else{
         actions=button('add','在播放头加关键帧')+button('delete','移除关键帧')+button('clear',m==='focus'?'恢复默认取景':'清除动画');
         if(i>0&&i<items.length-1)fields=input('frame','片段帧',p.frame,items[i-1].frame+1,items[i+1].frame-1,1);
+        if(m==='graphic')actions+=presets(animationNames,'动画预设');
         const keys=m==='focus'?['x','y','zoom']:['x','y','scale','opacity','rotation'];
         fields+=keys.map(k=>input(k,properties[k][0],p[k],...properties[k].slice(1))).join('');
-        caption=m==='focus'?'原片上拖动焦点，取景框显示该关键帧的裁切范围。':'拖动位置点调整图层中心。相邻关键帧间线性插值。';
+        caption=m==='focus'?'原片上拖动焦点，取景框显示该关键帧的裁切范围。':'拖动位置点调整图层中心。动画预设将替换本片段的关键帧。';
       }
       if(end<1)actions=button('clear','重设');
     }
@@ -160,7 +166,17 @@ export function mountClipInspector({element,project,clip,frame=0,commit,seek,get
     if(readOnly())return;
     if(action.startsWith('key-')){select(Number(action.slice(4)),true);draw();return;}
     if(action==='apply'){save().catch(error=>{message=error.message;if(!removed)draw();});return;}
-    if(action==='add'){add(local);}
+    if(action.startsWith('style-')){
+      try{
+        const name=action.slice(6),fps=project.profile.fps;
+        if(m==='curve'){
+          state.curve=speedRamp(clip,name,fps);state.flat=false;select(Math.floor(state.curve.length/2));
+        }else if(m==='graphic'){
+          state.graphic=graphicAnimation(clip,name,fps);select(1);
+        }else return;
+        mark();message='已换成可编辑的锚点，应用前可撤销。';
+      }catch(error){message=error.message;}
+    }else if(action==='add'){add(local);}
     else if(action==='delete'){
       const index=state.selected[m];if(index<=0||index>=data().length-1){message='首尾锚点固定。';draw();return;}
       data().splice(index,1);select(index-1);mark();

@@ -1,4 +1,6 @@
-import {isLocked} from '../www/tracks.js';
+import {placeMedia} from '../www/splice.js';
+import {sample,localKeys} from '../www/envelopes.js';
+import {laneFor,isLocked} from '../www/tracks.js';
 import path from 'node:path';
 import {writeFile,unlink} from 'node:fs/promises';
 import {randomUUID} from 'node:crypto';
@@ -71,15 +73,33 @@ async function bake(clip,asset,profile,kind,frame,dir,signal){
   return out;
 }
 
-export async function deriveClip(store,p,{baseRevision,clipId,kind,frame},signal){
+export async function deriveClip(store,p,{baseRevision,clipId,kind,frame,placement='overlay',length},signal){
   const c=p.timeline.clips.find(c=>c.id===clipId);
   const asset=p.assets.find(a=>a.id===c?.assetId);
   if(p.revision!==baseRevision||!c||isLocked(p,c))throw fault('片段已改变或锁定，请重新选择。',409);
   if(c.track!=='video'||asset?.kind!=='video'||!['freeze','reverse'].includes(kind))throw fault('请选择录像片段。');
   const frozen=kind==='freeze';
   if(frozen&&(!Number.isSafeInteger(frame)||frame<c.start||frame>=c.start+c.duration))throw fault('请将播放头定位到片段内。');
-  const layer=Math.max(...p.timeline.clips.filter(x=>x.track==='video'&&x.start<c.start+c.duration&&x.start+x.duration>c.start).map(x=>x.layer||0))+1;
-  if(frozen&&layer>10000)throw fault('请先降低已有画面的层级。');
+  const id=frozen?randomUUID():c.id;
+  let plan;
+  if(frozen){
+    if(!['overlay','insert','insertAll'].includes(placement))throw fault('请选择叠加、仅本轨插入或联动插入。');
+    if(placement==='insertAll'&&laneFor(p,c)?.sync===false)throw fault('请先开启当前轨道的联动，或选择仅本轨插入。');
+    const duration=length??Math.min(p.profile.fps*2,c.start+c.duration-frame);
+    if(!Number.isSafeInteger(duration)||duration<1||frame+duration>p.profile.fps*86400)throw fault('定格长度须为正整数帧且不超过工程范围。');
+    const values={};
+    for(const key of ['opacity','rotation','offsetX','offsetY']){
+      if(c.envelope?.[key])values[key]=[{frame:0,value:sample(localKeys(c,key),frame-c.start)}];
+    }
+    // Build the splice and check linked or locked tracks before decoding or importing.
+    try{
+      plan=placeMedia(p,{id,track:'video',laneId:c.laneId,start:frame,duration,sourceIn:0,fit:c.fit,
+        viewport:c.viewport,mask:c.mask,layer:c.layer??0,pictureAdjust:c.pictureAdjust,
+        ...(Object.keys(values).length&&{envelope:values}),
+        ...(c.framing&&{framing:{from:blendKeys(focusKeys(c),frame-c.start)}})},placement);
+    }catch(error){throw fault(error.message);}
+    if(plan.at(-1).clip.layer>10000)throw fault('请先降低已有画面的层级。');
+  }
   return mediaSlot(()=>scratch(store.paths(p.id).cache,async dir=>{
     const file=await bake(c,asset,p.profile,kind,frame,dir,signal);
     const source={name:(frozen?'定格 · ':'倒放 · ')+path.parse(asset.name).name+path.extname(file),derivedFrom:asset.id,kind,
@@ -87,11 +107,8 @@ export async function deriveClip(store,p,{baseRevision,clipId,kind,frame},signal
       fps:p.profile.fps,originalClip:c.id,originalRevision:p.revision};
     const {asset:added,revision}=await store.addAsset(p.id,file,source,{baseRevision,signal});
     signal?.throwIfAborted();
-    const id=frozen?randomUUID():c.id;
-    const operation=frozen?{op:'add',clip:{id,track:'video',assetId:added.id,start:frame,duration:Math.min(p.profile.fps*2,c.start+c.duration-frame),
-      sourceIn:0,fit:c.fit,viewport:c.viewport,mask:c.mask,layer,pictureAdjust:c.pictureAdjust,
-      ...(c.framing&&{framing:{from:blendKeys(focusKeys(c),frame-c.start)}})}}:
-      {op:'update',id,changes:{assetId:added.id,sourceIn:0,timeMap:null,sampleWindow:null,speed:1}};
-    return {project:store.apply(p.id,revision,[operation],'user'),id};
+    if(frozen)plan.at(-1).clip.assetId=added.id;
+    else plan=[{op:'update',id,changes:{assetId:added.id,sourceIn:0,timeMap:null,sampleWindow:null,speed:1}}];
+    return {project:store.apply(p.id,revision,plan,'user'),id};
   }),signal);
 }

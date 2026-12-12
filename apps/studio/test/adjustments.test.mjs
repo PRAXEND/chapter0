@@ -8,7 +8,7 @@ import {validateClip,createStore} from '../src/project.mjs';
 import {ffBase,requiredTool} from '../src/media-runtime.mjs';
 import {renderProject,renderPreviewWindow,renderProjectFrame,probeMedia} from '../src/media.mjs';
 import {timelineCommands} from '../src/clip-edit.mjs';
-import {defaultMask,setTimeMap} from '../www/clip-automation.js';
+import {defaultMask,setTimeMap,sourceAt,speedRamp,rampNames,graphicAnimation,animationNames,validateTimeMap} from '../www/clip-automation.js';
 import {deriveClip} from '../src/derived-media.mjs';
 import {separateAudio,parseSrt,placeMedia,editRange} from '../www/desk.js';
 import {visibleWindows} from '../src/framing.mjs';
@@ -106,6 +106,21 @@ test('derived media keeps its original, reverses PCM and picture across chunks, 
   p=store.undo(p.id,p.revision);assert.equal(p.timeline.clips.length,1);
   const before=p.revision;
   p=(await derive('freeze')).project;assert.equal(p.revision,before+1,'existing frozen asset is reused');
+  p=store.undo(p.id,p.revision);
+  p=store.apply(p.id,p.revision,[{op:'update',id:c.id,changes:{envelope:{opacity:[{frame:0,value:20},{frame:40,value:100}]}}},
+    {op:'add',clip:{id:'spoken',track:'narration',assetId:a.id,start:0,duration:100,sourceIn:0}}]);
+  const insert=async placement=>deriveClip(store,p,{baseRevision:p.revision,clipId:c.id,kind:'freeze',frame:20,length:31,placement});
+  await assert.rejects(()=>insert('invalid'),/插入/);
+  for(const placement of ['insertAll','insert']){
+    const result=await insert(placement);p=result.project;
+    const hold=p.timeline.clips.find(x=>x.id===result.id);
+    assert.equal(hold.envelope.opacity[0].value,60);assert.equal(hold.duration,31);
+    const right=p.timeline.clips.find(x=>x.start===51&&x.track==='video');
+    assert.equal(right.sourceIn,25);assert.equal(right.duration,100);
+    assert.equal(p.timeline.clips.filter(x=>x.track==='narration').length,placement==='insertAll'?2:1);
+    p=store.undo(p.id,p.revision);
+    assert.equal(p.timeline.clips.length,2);
+  }
   p=store.undo(p.id,p.revision);
   // The first run is longer than the four-second chunk cap. It must normalize only once.
   const curve=setTimeMap(p.timeline.clips[0],[{frame:0,sourceFrame:0},{frame:100,sourceFrame:80},{frame:120,sourceFrame:120}]);
@@ -229,4 +244,25 @@ test('silent replacement drops obsolete sound and time data, one undo restores b
   assert.equal(tail().audioAdjust,undefined);
   assert.deepEqual(tail().timeMap,{points:[{frame:0,sourceFrame:0},{frame:14,sourceFrame:7},{frame:38,sourceFrame:43}]});
   p=store.undo(p.id,p.revision);assert.deepEqual(tail(),original);
+});
+
+test('smooth speed presets keep time, respect the rate bounds and retain trimmed handles',()=>{
+  for(const name of Object.keys(rampNames))for(const speed of [.15,.8,1,3.5,7.9]){
+    const c={track:'video',duration:99,sourceIn:40,speed,sampleWindow:{durationFrames:160,offsetFrames:4}};
+    const points=speedRamp(c,name,30),after={...c,...setTimeMap(c,points)};
+    validateTimeMap(after,{kind:'video',duration:80},30);
+    for(const f of [-3,0,99,105])assert.ok(Math.abs(sourceAt(c,f)-sourceAt(after,f))<1e-7);
+    assert.ok(points.length>3);
+    assert.ok(points.some(k=>Math.abs(k.frame*speed-k.sourceFrame)>.05));
+  }
+  assert.throws(()=>speedRamp({duration:24,speed:8},'accelerate',30),/速度边界/);
+});
+test('graphic presets are editable, in bounds and leave the final visible frame as designed',()=>{
+  for(const name of Object.keys(animationNames))for(const duration of [6,10,75]){
+    const clip={track:'caption',duration,text:'试验',geometry:{x:.2,y:.79}};
+    const keys=graphicAnimation(clip,name,24);
+    assert.equal(keys.at(-1).frame,duration);
+    assert.ok(keys.every((k,i)=>k.x>=0&&k.y<=1&&(!i||k.frame>keys[i-1].frame)));
+    assert.equal(keys.find(k=>k.frame===duration-1).opacity,name==='pulse'?1:0);
+  }
 });

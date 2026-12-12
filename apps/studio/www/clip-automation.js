@@ -195,3 +195,43 @@ export function graphicKeys(clip) {
   if (!points.has(clip.duration)) points.set(clip.duration, { ...current, frame: clip.duration });
   return [...points.values()];
 }
+
+
+// Integrate a cosine-shaped speed profile over each integer frame interval.
+// Editing and rendering use the resulting points, with no hidden second clock.
+export const rampNames={accelerate:'缓起',brake:'缓停',impact:'慢动作落点',burst:'中段冲刺',waves:'双峰'};
+export function speedRamp(clip,name,fps,strength=.84){
+  check(Object.hasOwn(rampNames,name)&&Number.isFinite(strength)&&strength>0&&strength<=1,'请选择变速曲线。');
+  const length=clip.duration,span=sourceAt(clip,length)-sourceAt(clip,0),rate=span/length;
+  const cycles={accelerate:1,brake:1,impact:2,burst:2,waves:4}[name];
+  const amount=Math.min(rate-.125,8-rate,strength*rate)*(['accelerate','burst','waves'].includes(name)?-1:1);
+  const pieces=Math.min(length,16,Math.max(cycles*2+1,Math.round(length*5/fps)));
+  check(pieces>cycles,'片段太短，无法形成所选曲线。');
+  check(Math.abs(amount)>epsilon&&rate>.125&&rate<8,'原片窗口已到速度边界，请先更改片段速度。');
+  const omega=Math.PI*cycles/length;
+  return Array.from({length:pieces+1},(_,i)=>{
+    const frame=Math.round(length*i/pieces);
+    return {frame,sourceFrame:i===pieces?span:rate*frame+amount*Math.sin(frame*omega)/omega};
+  });
+}
+
+export const animationNames={fade:'渐显渐隐',lift:'向上浮现',bounce:'弹性放大',swipe:'横向移入',pulse:'中段强调'};
+export function graphicAnimation(clip,name,fps){
+  check(['caption','graphic'].includes(clip.track)&&!clip.motion&&Object.hasOwn(animationNames,name),'请选择普通文字或图形图层。');
+  const end=clip.duration-1;
+  check(end>=5,'动画至少需要 6 帧。');
+  const base=graphicKeys({...clip,keyframes:[]})[0];
+  const span=Math.min(Math.floor(end/2),Math.max(3,Math.round(fps*.34))),mid=Math.round(end/2);
+  const keys=new Map(),put=(frame,patch={})=>keys.set(frame,{...base,...patch,frame});
+  put(0);put(end);put(end+1);
+  if(name==='pulse'){
+    put(mid-span);put(mid,{scale:1.16});put(mid+span);
+  }else{
+    const start={fade:{},lift:{y:Math.min(1,base.y+.08)},swipe:{x:Math.max(0,base.x-.18)},bounce:{scale:.56}}[name];
+    put(0,{opacity:0,...start});
+    if(name==='bounce')put(Math.round(span*.56),{scale:1.12});
+    if(name==='swipe')put(Math.round(span*.6),{x:Math.max(0,base.x-.03),opacity:.92});
+    put(span);put(end-span);put(end,{opacity:0});put(end+1,{opacity:0});
+  }
+  return [...keys.values()].sort((a,b)=>a.frame-b.frame);
+}

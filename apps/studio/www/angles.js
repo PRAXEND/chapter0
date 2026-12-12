@@ -32,6 +32,10 @@ export function cameraPlan(p,{angles,cuts,start,stop,at,audio}){
   if(audio){
     const source=p.assets.find(a=>a.id===audio);
     if(!source?.hasAudio||!angle(source))fail('请选择含同期声的机位。');
+    const first=(source.audioStart??0)*p.profile.fps-angle(source).offset;
+    const end=first+(source.audioDuration??Infinity)*p.profile.fps;
+    if(start<first-.5||stop>end+.5)
+      fail('该主录音未覆盖所选区间，请换机位、缩短范围或不导入声音。');
     ops.push(sound,{op:'add',clip:{id:crypto.randomUUID(),track:'narration',laneId:sound.lane.id,assetId:audio,
       sourceIn:start+angle(source).offset,start:at,duration:stop-start}});
   }

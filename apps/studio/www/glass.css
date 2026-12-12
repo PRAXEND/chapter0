@@ -1002,6 +1002,8 @@ dialog.editor-sheet.export-room {width:890px;max-width:95vw;max-height:94dvh}
 .cam-grid:not([data-count="2"]) video {height:clamp(74px, min(19vh, 47dvh - 214px), 200px)}
 .cam-grid b {position:absolute;left:9px;top:9px;display:grid;place-items:center;background:#151517ab;border:1px solid #ffffff29;border-radius:7px;color:white;width:25px;height:25px;backdrop-filter:blur(9px)}
 .cam-grid [aria-pressed=true] b {background:var(--glow);color:var(--paper)}
+.cam-data {flex-wrap:wrap}
+.cam-data [hidden] {display:none}
 .cam-transport input {flex:1;min-width:40px}
 .cam-transport output,.cam-data span {font-variant-numeric:tabular-nums;font-size:12px}
 .cam-sequence {display:flex;gap:2px;overflow:hidden;background:var(--well);border-radius:7px}
@@ -1016,3 +1018,11 @@ dialog.editor-sheet.export-room {width:890px;max-width:95vw;max-height:94dvh}
   .cam-transport,.cam-data,.cam-grid article>div {flex-wrap:wrap}
   .cam-grid video {height:20vh}
 }
+
+.ae-presets {display:flex;gap:4px;flex-wrap:wrap;width:100%;margin-top:3px}
+.ae-presets button {background:var(--well);font-size:11px;color:var(--subtle)}
+.ae-presets button:hover {color:var(--ink);background:var(--hover)}
+.advanced-inspector .ae-keys {flex-wrap:nowrap;overflow:auto;padding:2px 0;max-width:100%}
+.advanced-inspector .ae-keys button {font-variant-numeric:tabular-nums;font-size:11px;min-width:max-content}
+.advanced-inspector .ae-pad .ae-path,.advanced-inspector .ae-pad .ae-outline {stroke:#9ae1cf}
+.advanced-inspector fieldset,.advanced-inspector {min-width:0}

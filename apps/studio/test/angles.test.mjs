@@ -56,3 +56,12 @@ test('two recordings sync to the project frame, picture changes while one contin
   assert.deepEqual(store.undo(id,changed.revision).timeline,next.timeline);
   assert.throws(()=>cameraPlan(p,{...spec,stop:135}));
 });
+
+test('a camera with late or short audio cannot leave the selected master silent',()=>{
+  const p={profile:{fps:25},assets:['a','b'].map(id=>({id,duration:10,kind:'video',hasAudio:true}))};
+  p.assets[0].audioStart=1;p.assets[0].audioDuration=2;
+  const plan={angles:[{id:'a',offset:0},{id:'b',offset:0}],cuts:[{id:'b',frame:25}],at:0,start:25,stop:75,audio:'a'};
+  assert.equal(cameraPlan(p,plan).at(-1).clip.duration,50);
+  assert.throws(()=>cameraPlan(p,{...plan,stop:76}),/主录音/);
+  assert.throws(()=>cameraPlan(p,{...plan,start:24,cuts:[{id:'a',frame:24}]}),/主录音/);
+});

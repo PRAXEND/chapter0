@@ -68,7 +68,9 @@ export async function alignAngles(p,directory,{baseRevision,ids},signal){
       await verifyOriginal(a,signal);
       const file=path.join(work,'sound.f32le');
       await run(ffmpeg,[...ffBase,...inputArgs(a.path),'-map','0:a:0','-vn','-t','75','-ar',String(hz),
-        '-ac','1','-af','highpass=f=80','-f','f32le',file],{signal});
+        '-ac','1','-af','asetpts=PTS-STARTPTS,highpass=f=80,aresample='+hz+
+          ((a.audioStart??0)>0?',adelay='+Math.round(hz*a.audioStart)+'S:all=1':
+            (a.audioStart??0)<0?',atrim=start_sample='+Math.round(-hz*a.audioStart)+',asetpts=PTS-STARTPTS':''),'-f','f32le',file],{signal});
       const bytes=await readFile(file,{signal});
       return new Float32Array(bytes.buffer.slice(bytes.byteOffset,bytes.byteOffset+bytes.length));
     }
