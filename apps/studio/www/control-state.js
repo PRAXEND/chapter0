@@ -196,7 +196,8 @@ export function syncControls({doc,project:p,jobs=[],selected,gate,scope,files=[]
     'pick-assets':!by('source-choices')?.querySelector('input[id^="pick-"]:checked')?'先勾选要导入的素材。':'',
     'pin-style':p?.style?.id===style?.id&&p?.style?.version===style?.version?'工程已采用此版本。':'',
     'add-scene':!p||!style||style.id!==p.style?.id||style.version!==p.style.version?'先将这个风格版本用于工程。':
-      !by('scene-source')?'请先选择可见画面。':sceneProblem(p,readScene(doc,p)),
+      !by('scene-source')?'请先选择可见画面。':laneFor(p,{track:'graphic'})?.locked?'请解锁动效轨。':
+      readScene(doc,p).soundEnabled&&laneFor(p,{track:'music'})?.locked?'请解锁音乐轨或关闭动作音效。':sceneProblem(p,readScene(doc,p)),
     'insert-adjustment':!p||!activeClips(p).some(c=>c.track==='video'&&!c.hidden&&c.enabled!==false)?'先把画面放入时间线。':'',
     'insert-asset':!v('insert-asset')?'先导入或选择一份素材。':'',
     'add-component':!v('new-component')?'先选择动效组件。':'',

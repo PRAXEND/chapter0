@@ -18,7 +18,7 @@ import {dedicatedVoiceReference,henryV8,audioSelection} from './style-audio.mjs'
 import { DatabaseSync } from 'node:sqlite';
 import { randomUUID, createHash } from 'node:crypto';
 import { createReadStream, mkdirSync, linkSync, readFileSync, lstatSync, writeFileSync, renameSync, rmSync } from 'node:fs';
-import { copyFile, link, mkdir, realpath, stat, unlink } from 'node:fs/promises';
+import { copyFile, link, mkdir, readFile, realpath, stat, unlink } from 'node:fs/promises';
 import { constants } from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
@@ -269,6 +269,70 @@ export function createStore(root=defaultRoot(),{probeMedia,onRevision}={}) {
       }),sha256);
     }finally{await unlink(temp).catch(()=>{});}
   }
+  function reusable(p){
+    return p.assets.filter(a=>!dedicatedVoiceReference(a)&&a.id!==p.settings?.voiceReferenceAssetId&&a.sha256!==p.settings?.referenceHash);
+  }
+  function mediaShelf(id){
+    const p=get(id);
+    return {id,revision:p.revision,assets:reusable(p).map(({id,sha256,name,size,kind,duration})=>({id,sha256,name,size,kind,duration}))};
+  }
+  // Media copies are independent of source edits. No timeline, voice consent,
+  // paid-task metadata or project-wide preferences follow a clip to a new cut.
+  async function reuseAssets(id,{from,baseRevision,sourceRevision,items},signal){
+    const src=get(from),dest=get(id);
+    if(id===from||!Array.isArray(items)||!items.length||items.length>1000||
+       new Set(items.map(m=>m?.id)).size!==items.length)throw fault('请从另一工程选择不重复的原片。',422);
+    if(src.revision!==sourceRevision||dest.revision!==baseRevision)throw conflicts();
+    const sources=new Map(reusable(src).map(a=>[a.id,a]));
+    const known=new Set(dest.assets.map(a=>a.sha256)),added=[];
+    const created=[],directory=paths(id).assets,origin=paths(from).assets;
+    try{
+      for(const item of items){
+        signal?.throwIfAborted();
+        const a=sources.get(item?.id);
+        if(!a||a.sha256!==item.sha256||!/^[a-f0-9]{64}$/.test(a.sha256))throw fault('原片已变更或不可复用。',422);
+        if(known.has(a.sha256))continue;
+        if(path.dirname(path.resolve(a.path))!==path.resolve(origin)||!path.basename(a.path).startsWith(a.sha256)||
+           !lstatSync(a.path,{throwIfNoEntry:false})?.isFile()||path.dirname(await realpath(a.path))!==await realpath(origin))
+          throw fault('原片已离线，请在原工程检查素材。',422);
+        const ext=path.extname(a.path).toLowerCase().replace(/[^a-z0-9.]/g,'').slice(0,10);
+        const target=path.join(directory,a.sha256+'-'+randomUUID()+ext);
+        await copyFile(a.path,target,constants.COPYFILE_FICLONE|constants.COPYFILE_EXCL);
+        created.push(target);
+        const hash=createHash('sha256');
+        for await(const block of createReadStream(target,{signal}))hash.update(block);
+        if(hash.digest('hex')!==a.sha256)throw fault('原片指纹已改变，没有复制任何素材。',422);
+        const probe=await probeMedia(target,{signal});
+        const source={kind:'reused',fromProject:from,fromAsset:a.id};
+        for(const key of ['title','url','credit','author','license','licenseUrl','rights','sourceUrl']){
+          const value=a.source?.[key];
+          if(typeof value!=='string')continue;
+          if(!['url','sourceUrl','licenseUrl'].includes(key)){source[key]=value;continue;}
+          try{
+            const link=new URL(value);
+            if(!['http:','https:'].includes(link.protocol)||link.username||link.password)continue;
+            for(const key of [...link.searchParams.keys()]){
+              if(/token|secret|session|signed|signature|key|credential|policy|^x-amz|^x-goog|auth|^sig$/i.test(key))link.searchParams.delete(key);
+            }
+            link.hash='';source[key]=link.href;
+          }catch{/* Only keep public attribution links. */}
+
+        }
+        const asset={...probe,id:randomUUID(),name:text(a.name,250),path:target,source,sha256:a.sha256,size:(await stat(target)).size,createdAt:now()};
+        added.push(asset);known.add(a.sha256);
+      }
+      signal?.throwIfAborted();
+      return mutate(id,baseRevision,p=>{
+        if(get(from).revision!==sourceRevision)throw conflicts();
+        if(!added.length)return false;
+        p.assets.push(...added);
+      });
+    }catch(error){
+      const kept=new Set(get(id).assets.map(a=>a.path));
+      for(const file of created)if(!kept.has(file))await unlink(file).catch(()=>{});
+      throw error;
+    }
+  }
   async function placeRecording(id,file,{baseRevision,start,requestId}){
     if(!validRequestId(requestId)||!Number.isSafeInteger(baseRevision)||!Number.isSafeInteger(start)||start<0)
       throw fault('请指定录音位置、编号和工程版本。');
@@ -305,13 +369,36 @@ export function createStore(root=defaultRoot(),{probeMedia,onRevision}={}) {
       throw e;
     }
   }
-  function apply(id,baseRevision,commands,actor='user',sceneMeta,recording) {
+  // Scene audio and picture layers become visible at the same revision.
+  // Keep the generated WAV out of the media bin if any track or version check fails.
+  async function placeScene(id,baseRevision,compile){
+    let staged;
+    const stage=async(file,source,expected)=>{
+      if(staged||!/^[a-f0-9]{64}$/.test(expected))throw fault('模板音效信息不完整。');
+      const probe=await probeMedia(file);
+      if(probe.kind!=='audio'||!probe.hasAudio)throw fault('动作音效不可读。');
+      const sha256=createHash('sha256').update(await readFile(file)).digest('hex');
+      if(sha256!==expected)throw fault('模板音效内容已改变。');
+      const info=await stat(file),target=path.join(paths(id).assets,sha256+'-'+randomUUID()+'.wav');
+      const next={...probe,id:randomUUID(),path:target,name:text(source.name||path.basename(file),250),
+        sha256,size:info.size,source,createdAt:now()};
+      linkSync(file,target);
+      staged=next;return next;
+    };
+    try{
+      const {clips}=await compile(stage);
+      return apply(id,baseRevision,clips.map(clip=>({op:'add',clip})),'user',undefined,{asset:staged});
+    }catch(e){
+      if(staged&&!get(id).assets.some(a=>a.id===staged.id))rmSync(staged.path,{force:true});
+      throw e;
+    }
+  }
+  function apply(id,baseRevision,commands,actor='user',sceneMeta,imported) {
     if(!Number.isInteger(baseRevision)||!Array.isArray(commands)||!commands.length||commands.length>10000)throw fault('请提供起始版本和剪辑指令。');
     return mutate(id,baseRevision,p=>{
-      if(recording){
-        if(recording.asset)p.assets.push(recording.asset);
-        db.prepare('INSERT INTO recording_requests VALUES(?,?,?,?)').run(id,recording.requestId,recording.fingerprint,p.revision+1);
-      }
+      if(imported?.asset)p.assets.push(imported.asset);
+      if(imported?.requestId)
+        db.prepare('INSERT INTO recording_requests VALUES(?,?,?,?)').run(id,imported.requestId,imported.fingerprint,p.revision+1);
       commands=linkedMoves(p,commands,actor);
       const timelineBefore=copy(p.timeline),clips=p.timeline.clips,before=timelineBefore.clips,expanded=[],direct=new Set(commands);
       for(const cmd of timelineCommands(commands,p)){
@@ -498,5 +585,5 @@ export function createStore(root=defaultRoot(),{probeMedia,onRevision}={}) {
       return transaction(()=>persist(p,true));
     }catch(e){rmSync(dirs.directory,{recursive:true,force:true});throw e;}
   }
-  return {root,db,paths,get,list,create,addAsset,addLut,placeRecording,history:id=>transaction(()=>journal.state(get(id)),true),undo:(id,base)=>playHistory(id,base,false),redo:(id,base)=>playHistory(id,base,true),apply:(id,base,commands,actor)=>apply(id,base,commands,actor),applySceneEdit,setMeta,configure,revision,snapshot,importSnapshot,saveJob,saveCutPair,getJob,listJobs,close:()=>db.close()};
+  return {root,db,paths,get,list,create,addAsset,addLut,placeRecording,placeScene,mediaShelf,reuseAssets,history:id=>transaction(()=>journal.state(get(id)),true),undo:(id,base)=>playHistory(id,base,false),redo:(id,base)=>playHistory(id,base,true),apply:(id,base,commands,actor)=>apply(id,base,commands,actor),applySceneEdit,setMeta,configure,revision,snapshot,importSnapshot,saveJob,saveCutPair,getJob,listJobs,close:()=>db.close()};
 }

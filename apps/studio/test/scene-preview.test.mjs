@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import os from 'node:os';
 import path from 'node:path';
-import {mkdtemp,rm} from 'node:fs/promises';
+import {mkdtemp,readdir,rm} from 'node:fs/promises';
 import {execFileSync} from 'node:child_process';
 import {ffBase,requiredTool} from '../src/media-runtime.mjs';
 import {startStudio} from '../src/server.mjs';
@@ -48,12 +48,29 @@ test('reference posters use verified sources and scene previews never commit sou
     assert.deepEqual(store.get(k),p);
     assert.deepEqual(store.history(k),before);
     assert.equal(store.listJobs(k).length,0);
+    const lock=(id,locked)=>store.apply(k,store.get(k).revision,[{op:'lane-update',id,changes:{locked}}]);
+    const beforeFiles=await readdir(store.paths(k).assets);
+    for(const track of ['graphic','music']){
+      const locked=lock(track,true);
+      assert.equal((await api(route,{...scene,baseRevision:locked.revision})).status,409);
+      assert.deepEqual(store.get(k),locked);
+      assert.deepEqual(await readdir(store.paths(k).assets),beforeFiles);
+      lock(track,false);
+    }
+    const blocked=store.apply(k,store.get(k).revision,[{op:'add',clip:{id:'cover',track:'video',assetId:asset.id,start:36,duration:20,layer:2}}]);
+    for(const endpoint of [route,route+'/preview'])assert.equal((await api(endpoint,{...scene,baseRevision:blocked.revision})).status,422);
+    assert.deepEqual(store.get(k),blocked);
+    const pip=store.apply(k,blocked.revision,[{op:'update',id:'cover',changes:{viewport:{x:.5,y:0,width:.5,height:.5}}}]);
+    assert.equal((await api(route+'/preview',{...scene,stage:'source',baseRevision:pip.revision})).status,200);
+    const current=store.apply(k,pip.revision,[{op:'remove',id:'cover'}]);
+    scene.baseRevision=current.revision;
     const applied=await api(route,scene);
     assert.equal(applied.status,200,applied.ok?'':await applied.text());
     const saved=store.get(k),layers=saved.timeline.clips.filter(c=>c.track==='graphic');
     assert.deepEqual(layers.map(c=>c.text),[scene.text,scene.followup]);
     assert.ok(layers.every(c=>c.anchorAssetId===asset.id&&c.anchorSourceFrame===49));
     assert.ok(saved.timeline.clips.some(c=>c.role==='sfx'));
-    assert.deepEqual(store.undo(k,saved.revision).timeline,p.timeline);
+    assert.equal(saved.revision,current.revision+1);
+    assert.deepEqual(store.undo(k,saved.revision).timeline,current.timeline);
   }
 });

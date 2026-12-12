@@ -1,3 +1,4 @@
+import {dedicatedVoiceReference} from './style-audio.mjs';
 import {archiveSound,supportsSound} from './style-sounds.mjs';
 import {createHash,randomUUID} from 'node:crypto';
 import {mkdir,mkdtemp,rm,writeFile} from 'node:fs/promises';
@@ -24,7 +25,7 @@ function synthesized(template) {
   const value={wav,sha256:createHash('sha256').update(wav).digest('hex')};cache.set(template,value);return value;
 }
 
-export async function compileSceneWithSound(styles,store,project,scene) {
+export async function compileSceneWithSound(styles,store,project,scene,stageAsset) {
   const clips=styles.compileScene(scene,project.profile),template=scene.template||clips[0]?.template,preset=presets[template];
   const quiet=project.settings?.sceneSound===false||scene.soundEnabled===false||scene.soundGain===0||project.mode==='interview'&&scene.soundEnabled!==true;
   const anchor=project.assets.find(a=>a.id===scene.anchorAssetId);
@@ -42,7 +43,7 @@ export async function compileSceneWithSound(styles,store,project,scene) {
   let asset,baseRevision=project.revision;
   if(scene.soundAssetId) {
     asset=now.assets.find(a=>a.id===scene.soundAssetId);
-    if(asset?.kind!=='audio'||asset.hasAudio===false) throw Error('请选择本工程已导入的短音效');
+    if(asset?.kind!=='audio'||asset.hasAudio===false||dedicatedVoiceReference(asset)||asset.id===now.settings?.voiceReferenceAssetId||asset.sha256&&asset.sha256===now.settings?.referenceHash) throw Error('请选择本工程已导入的短音效');
   } else {
     const generated=archived?{wav:archived.data,sha256:archived.spec.sha256}:synthesized(template);
     asset=now.assets.find(a=>a.sha256===generated.sha256);
@@ -51,11 +52,12 @@ export async function compileSceneWithSound(styles,store,project,scene) {
       const work=await mkdtemp(path.join(parent,'scene-sound-'));
       try {
         const file=path.join(work,archived?archived.spec.file:template+'.wav');await writeFile(file,generated.wav,{mode:0o600});
-        asset=await store.addAsset(project.id,file,archived?.source||{name:preset.name+'.wav',kind:'template-sound',role:'sfx',template,version:1,provider:'Video Studio PCM synthesis',rights:'工作台本机合成，可随工程使用及导出。'});
+        const source=archived?.source||{name:preset.name+'.wav',kind:'template-sound',role:'sfx',template,version:1,provider:'Video Studio PCM synthesis',rights:'工作台本机合成，可随工程使用及导出。'};
+        asset=stageAsset?await stageAsset(file,source,generated.sha256):await store.addAsset(project.id,file,source);
         if(asset.sha256!==generated.sha256)throw Error('本地音效录入后指纹不符');
       } finally {await rm(work,{recursive:true,force:true});}
       const latest=await store.get(project.id);
-      if(latest.revision!==project.revision+1) throw Error('准备音效时工程已改变，请重新读取动作位置');
+      if(latest.revision!==project.revision+(stageAsset?0:1)) throw Error('准备音效时工程已改变，请重新读取动作位置');
       baseRevision=latest.revision;
     }
   }

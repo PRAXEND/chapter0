@@ -1,5 +1,6 @@
 import {maxCube} from './color-grade.mjs';
 import {validateMask} from '../www/clip-automation.js';
+import {compositionOrder,visiblePanes} from './viewport.mjs';
 import {activeClips,isLocked} from '../www/tracks.js';
 import {sourceAt} from '../www/clip-automation.js';
 import {v8Readiness} from './v8-readiness.mjs';
@@ -138,7 +139,7 @@ export async function startStudio({root=defaultRoot(),port=0,legacyRoot,dependen
       }
       if(parts[0]!=='api'){
         const name=url.pathname==='/'?'index.html':url.pathname.slice(1);
-        const pageFiles=['index.html','app.js','motion-clock.js','timeline-player.js','timeline.js','studio.css','timeline.css','workbench.css','guide.js','guide-data.js','guide-controls.js','control-state.js','clip-automation.js','advanced-inspector.js','advanced-inspector.css','adjustments.js','desk.js','splice.js','workspace.js','tracks.js','track-panel.js','precision.js','monitor-tools.js','monitor-guides.js','plane-editor.js','voice-room.js','voice-input.js','punch-processor.js','envelopes.js','envelope-editor.js','mask-editor.js','frame-tools.js','color-grade.js','color-room.js','caption-room.js','captions.js','library-tools.js','library-room.js','export-model.js','export-room.js','audio-meter.js','clip-rhythm.js','rhythm-room.js','style-desk.js','angles.js','camera-room.js','glass.css'];
+        const pageFiles=['index.html','app.js','motion-clock.js','timeline-player.js','timeline.js','studio.css','timeline.css','workbench.css','guide.js','guide-data.js','guide-controls.js','control-state.js','clip-automation.js','advanced-inspector.js','advanced-inspector.css','adjustments.js','desk.js','splice.js','workspace.js','tracks.js','track-panel.js','precision.js','monitor-tools.js','monitor-guides.js','plane-editor.js','voice-room.js','voice-input.js','punch-processor.js','envelopes.js','envelope-editor.js','mask-editor.js','frame-tools.js','color-grade.js','color-room.js','caption-room.js','captions.js','library-tools.js','library-room.js','export-model.js','export-room.js','audio-meter.js','clip-rhythm.js','rhythm-room.js','style-desk.js','media-page.js','angles.js','camera-room.js','glass.css'];
         const helpImage=/^guide\/(new|edit|inspector|advanced|assets|style|settings|deliver|tools|blind)\.jpg$/.test(name);
         if((!pageFiles.includes(name)&&!helpImage)||method!=='GET')throw fault('页面不存在。',404);
         res.setHeader('Content-Type',helpImage?'image/jpeg':name.endsWith('.css')?'text/css; charset=utf-8':name.endsWith('.js')?'text/javascript; charset=utf-8':'text/html; charset=utf-8');
@@ -257,6 +258,13 @@ export async function startStudio({root=defaultRoot(),port=0,legacyRoot,dependen
           if(part&&method==='POST'&&['cancel','retry'].includes(leaf))return json(res,exportsQueue.command(id,part,leaf));
           throw fault('请选择有效的导出操作。',422);
         }
+        if(action==='media-shelf'&&!part&&method==='GET')return json(res,store.mediaShelf(id));
+        if(action==='reuse'&&!part&&method==='POST'){
+          const controller=new AbortController(),abort=()=>{if(!res.writableEnded)controller.abort();};
+          res.once('close',abort);
+          try{return json(res,disclose(await store.reuseAssets(id,await readJson(req),controller.signal)));}
+          finally{res.off('close',abort);}
+        }
         if(action==='media-status'&&!part&&method==='GET'){
           const controller=new AbortController(),abort=()=>{if(!res.writableEnded)controller.abort();};
           res.once('close',abort);
@@ -368,6 +376,10 @@ export async function startStudio({root=defaultRoot(),port=0,legacyRoot,dependen
           const selected=activeClips(p).find(c=>c.id===(b.clipId||p.selection?.clipId)&&c.track==='video'&&!c.hidden&&c.enabled!==false);
           if(!selected||!Number.isSafeInteger(b.actionFrame)||b.actionFrame<selected.start||b.actionFrame>=selected.start+selected.duration)
             throw fault('请选择可见画面内的实际动作帧。',422);
+          const shots=compositionOrder(activeClips(p).filter(c=>c.track==='video'&&!c.hidden&&c.enabled!==false&&
+            c.start<=b.actionFrame&&c.start+c.duration>b.actionFrame)).map(clip=>({clip}));
+          if(!visiblePanes(shots,p.profile,b.actionFrame).some(({shot})=>shot.clip.id===selected.id))
+            throw fault('所选镜头在这一帧被遮挡或无法确认可见，请核对图层和动作落点。',422);
           const asset=p.assets.find(a=>a.id===selected.assetId);
           const position=sourceAt(selected,b.actionFrame-selected.start);
           if(!asset||asset.kind==='video'&&(!Number.isFinite(position)||position<0||position>=Math.ceil(asset.duration*p.profile.fps)))
@@ -400,13 +412,13 @@ export async function startStudio({root=defaultRoot(),port=0,legacyRoot,dependen
               return res.end(bytes);
             }finally{res.off('close',abort);}
           }
-          const result=await compileSceneWithSound(styles,store,p,scene);
-          return json(res,disclose(store.apply(id,result.baseRevision,result.clips.map(clip=>({op:'add',clip})),'user')));}
+          const out=await store.placeScene(id,p.revision,stage=>compileSceneWithSound(styles,store,p,scene,stage));
+          return json(res,disclose(out));}
         if(action==='legacy'&&method==='POST'){const b=await readJson(req);const a=await legacy.item(b.projectId,b.itemId);return json(res,await store.addAsset(id,a.path,{...a.source,name:a.name,legacyProject:b.projectId,legacyItem:a.id,legacyStatus:a.status}),201);}
         if(action==='cloud-music'&&method==='POST')return json(res,await music.compose(id,await readJson(req)),201);
         if(action==='music-receipt'&&part&&method==='GET')return json(res,await music.check(id,part));
         if(action==='reconcile-music'&&method==='POST')return json(res,disclose(music.reconcile(id,await readJson(req))));
-        if(action==='assets'&&part&&['thumb','waveform'].includes(leaf)&&method==='GET'){
+        if(action==='assets'&&part&&['thumb','poster','waveform'].includes(leaf)&&method==='GET'){
           const asset=p.assets.find(a=>a.id===part);if(!asset)throw fault('素材不存在。',404);
           const file=await artwork(store.paths(id).cache,asset,leaf,Number(url.searchParams.get('ms')||0));
           return await streamFile(req,res,file);

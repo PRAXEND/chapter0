@@ -16,19 +16,45 @@ function taskEntry(job){
     ${job.error?`<small class="failure">${esc(job.error)}</small>`:''}
     ${job.items?`<details><summary>文件明细</summary>${job.items.map(o=>`<small>${esc(o.name)} · ${(o.size/1048576).toFixed(2)} MB</small>`).join('')}</details>`:''}</article>`;
 }
-let watch;
+function drawTasks(tasks,jobs,empty){
+  const open=new Set([...tasks.querySelectorAll('[data-export-id]:has(details[open])')].map(el=>el.dataset.exportId));
+  const html=jobs.map(taskEntry).join('')||empty;
+  if(html===tasks.last)return;
+  const top=tasks.scrollTop;
+  tasks.innerHTML=html;tasks.last=html;
+  for(const node of tasks.querySelectorAll('[data-export-id] details'))node.open=open.has(node.closest('[data-export-id]').dataset.exportId);
+  tasks.scrollTop=top;
+}
+
+let watch,cycle=0;
 export function watchExports(id,request){
   clearTimeout(watch);
-  const button=document.querySelector('.export-menu');
+  const button=document.querySelector('#top-actions .export-menu'),now=++cycle;
   if(!button)return;
   async function tick(){
     try{
       const jobs=await request(id,'/exports'),active=jobs.find(running);
-      if(!button.isConnected)return;
+      if(!button.isConnected||cycle!==now)return;
+      const log=document.querySelector('.delivery-page .export-jobs');
+      if(log&&log.dataset.project===id){
+        drawTasks(log,jobs,'<p>还没有手动导出记录</p>');
+        log.onclick=async e=>{
+          const b=e.target.closest('[data-export-action]');if(!b||b.disabled)return;
+          const job=b.closest('article').dataset.exportId,note=log.parentElement.querySelector('[role=alert]');
+          b.disabled=true;note.hidden=true;
+          try{
+            await request(id,'/exports/'+encodeURIComponent(job)+'/'+b.dataset.exportAction,{});
+            if(log.isConnected)watchExports(id,request);
+          }catch(error){note.textContent=error.message;note.hidden=false;}finally{b.disabled=false;}
+        };
+      }
       button.classList.toggle('in-flight',!!active);
       button.title=active?'手动导出 '+Math.floor(active.progress*100)+'%':'区间、批量、分轨导出与任务记录';
       if(active)watch=setTimeout(tick,1300);
-    }catch{/* Opening the sheet retries, with a visible error. */}
+    }catch(e){
+      const note=document.querySelector('.delivery-page [role=alert]');
+      if(button.isConnected&&now===cycle&&note){note.textContent=e.message;note.hidden=false;}
+    }
   }
   tick();
 }
@@ -91,12 +117,7 @@ export function exportRoom(p,view,chosen,request){
         try{
           const jobs=await request(p.id,'/exports');
           if(n!==seq||!form.isConnected)return;
-          const expanded=all('[data-export-id]:has(details[open])').map(el=>el.dataset.exportId);
-          const html=jobs.map(taskEntry).join('')||`<p>${icon('deliver')}尚无手动导出</p>`;
-          if(html!==tasks.last){
-            tasks.innerHTML=html;tasks.last=html;
-            for(const v of all('[data-export-id] details'))v.open=expanded.includes(v.closest('[data-export-id]').dataset.exportId);
-          }
+          drawTasks(tasks,jobs,`<p>${icon('deliver')}尚无手动导出</p>`);
           if(jobs.some(running))timer=setTimeout(refresh,900);
         }catch(e){if(form.isConnected)problem(e);}
       };

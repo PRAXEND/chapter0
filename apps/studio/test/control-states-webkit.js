@@ -11,11 +11,19 @@ const truth=(v,h)=>{if(!v)throw Error('状态不符 '+h);};
 const checked=[],ok=name=>checked.push(name);
 const original=window.fetch.bind(window);
 const request=async(route,body)=>{const r=await original(route,body===undefined?{}:{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});const d=await r.json();if(!r.ok)throw Error(d.error);return d;};
-let pause=null, observe=null,failUpload=false,progressFeed=null;
+let pause=null, observe=null,failUpload=false,progressFeed=null,transcriptFixture=null;
 window.fetch=async(url,opts)=>{
  const uri=typeof url==='string'?url:new URL(url.url).pathname;
  if(failUpload&&uri.endsWith('/assets')&&opts?.method==='POST'){failUpload=false;return Response.json({error:'模拟临时导入中断'},{status:503});}
  if(progressFeed&&uri===progressFeed.path&&(!opts?.method||opts.method==='GET')){progressFeed.reads++;return Response.json([progressFeed.job]);}
+ if(transcriptFixture&&uri===transcriptFixture.path){
+   // Inject a deterministic pair of timecoded lines only. The copy, edit,
+   // playback source and undo below all exercise the real store.
+   const res=await original(url,opts);if(!res.ok)return res;
+   const live=await res.json(),added=live.assets.find(x=>x.sha256===transcriptFixture.digest);
+   live.transcript={[added.id]:[{id:'one',text:'第一句',start:.1,end:.7},{id:'two',text:'第二句',start:1,end:1.7}]};
+   return Response.json(live);
+ }
  if(observe)observe(uri,opts);
  if(pause&&pause.match(uri,opts)){const hold=pause;pause=null;const answer=await original(url,opts);hold.entered();await hold.wait;return answer;}
  return original(url,opts);
@@ -588,9 +596,12 @@ try{
    ok('找停顿、试听接缝、节拍打点、联动收拢与一次撤销');
  }
  {
-   const p=await projectNow();
-   const c=p.timeline.clips.find(x=>x.track==='video'&&!x.hidden&&x.duration>=p.profile.fps*2);
-   truth(c,'模板目标镜头');click('tab','style');
+   const before=await projectNow();
+   const c={id:'scene-target',track:'video',assetId:film.id,duration:before.profile.fps*3,
+     start:before.timeline.clips.reduce((n,c)=>Math.max(n,c.start+c.duration),0)};
+   const p=await request('/api/projects/'+b.id+'/edits',{baseRevision:before.revision,commands:[{op:'add',clip:c}]});
+   await wait(()=>document.querySelector('[data-clip=scene-target]'),'独立模板镜头');
+   click('tab','style');
    await wait(()=>el('scene-source')?.options.length,'风格素材');
    const q=s=>document.querySelector('.style-page '+s);
    truth(document.querySelectorAll('[data-style-choice]').length===2,'只有两个风格');
@@ -611,6 +622,36 @@ try{
    await show('step');await show('event');
    truth((await projectNow()).revision===p.revision,'合成预览不提交');
    ok('浏览两套 v8，核验参考片、动作落点微调、两段合成预览与工程隔离');
+ }
+ {
+   click('tab','deliver');
+   await wait(()=>document.querySelector('.delivery-page .export-jobs article'),'交付页显示手动导出');
+   truth(!document.querySelector('[data-delivery]')&&document.querySelector('.delivery-page .manual-tasks').textContent.includes('不经过独立终审'),'导出版本独立');
+   const {waveBlob}=await import('/voice-input.js');
+   const take=waveBlob([new Int16Array(2*48000).map((_,i)=>1500*Math.sin(i*.13))],48000);
+   const response=await original('/api/projects/'+a+'/assets',{method:'POST',headers:{'X-File-Name':'extra.wav'},body:take});
+   const raw=await response.json(),p=await projectNow();
+   click('tab','assets');document.querySelector('[data-reuse]').click();
+   const q=s=>document.querySelector('.reuse-media '+s),choice=q('[name=origin]');
+   choice.value=a;choice.dispatchEvent(new Event('change'));
+   await wait(()=>q('[value="'+raw.id+'"]'),'源工程素材');q('[value="'+raw.id+'"]').click();
+   transcriptFixture={path:'/api/projects/'+b.id+'/reuse',digest:raw.sha256};
+   q('.primary').click();
+   await wait(()=>!document.querySelector('.reuse-media')&&document.querySelector('.asset-wall').textContent.includes('extra.wav'),'复制保留文件名');
+   transcriptFixture=null;
+   const imported=await projectNow(),copy=imported.assets.find(x=>x.sha256===raw.sha256);
+   truth(copy.id!==raw.id&&imported.assets.length===p.assets.length+1,'独立媒体');
+   document.querySelector('[data-scope=lines]').click();
+   document.querySelector('[data-line="0"]').click();document.querySelector('[data-line="1"]').click();
+   document.querySelector('[data-order="1"][data-offset="-1"]').click();
+   document.querySelector('[data-join]').click();
+   await wait(()=>document.querySelector('.tl-heading small')&&version()===imported.revision+1,'按句组接');
+   const placed=await projectNow(),src=placed.timeline.clips.filter(c=>c.assetId===copy.id);
+   truth(src.length===2&&src[0].sourceIn===p.profile.fps&&src[1].start===src[0].start+src[0].duration,'按新顺序连续拼接');
+   await wait(()=>!tool('undo').disabled,'组接撤销');
+   const restored=await committed(()=>tool('undo').click(),'撤销按句组接');
+   truth(!restored.timeline.clips.some(c=>c.assetId===copy.id),'仅撤销组接');
+   ok('独立显示手动交付、复用其他工程原片、勾选转录原句排序组接并撤销');
  }
  report({passed:true,checks:checked});
 }catch(error){report({error:error.message,phase:document.querySelector('.rh-status small,.style-screen output')?.textContent,video:[...document.querySelectorAll('#project-monitor video')].map(v=>[v.readyState,v.networkState,v.paused,v.seeking,v.currentTime,v.duration,v.error?.code,v.style.display]),checks:checked,screen:document.getElementById('current-title')?.textContent,notice:document.getElementById('notice')?.textContent,monitor:el('monitor-status')?.textContent,frame:el('monitor-seek')?.value});}

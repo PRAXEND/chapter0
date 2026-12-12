@@ -1,4 +1,4 @@
-import {activeClips} from './tracks.js';
+import {activeClips,laneFor} from './tracks.js';
 import {icon} from './desk.js';
 
 const url=encodeURIComponent;
@@ -53,7 +53,7 @@ export function styleDesk({p,st,styles,available,refs,selected,frame,clock,field
   const projectBadge=applied?'<span class="applied">'+icon('save')+' 本工程正在使用</span>':btn('pin-style','用于本工程','primary');
   const template=st.templates?.length&&focus;
   const tools=template?`<div class="form-grid">
-    ${field('选取镜头',select('scene-source',clips.map((c,i)=>[c.id,(i+1)+' · '+(asset(c.assetId)?.name||'画面')]),focus.id))}
+    ${field('选取镜头',select('scene-source',clips.map((c,i)=>[c.id,(i+1)+' · '+(laneFor(p,c)?.name||'画面')+' '+clock(c.start/fps)+' · '+(asset(c.assetId)?.name||'画面')]),focus.id))}
     ${field('模板',select('scene-template',st.templates.map(t=>[t.id,t.name||t.id]),''))}</div>
     <div class="style-screen">
       <img alt="工程合成帧" hidden>
@@ -79,7 +79,7 @@ export function styleDesk({p,st,styles,available,refs,selected,frame,clock,field
       ${field(theme?'结果（可选）':'解释',input('scene-followup','','text','placeholder="'+(theme?'结果证据':'用下一步画面解答')+'"'))}</div>
     <details class="fold"><summary>动作音效</summary>
       <div data-sound-options>${check('scene-sound','在动作帧上加入音效',p.settings.sceneSound??(p.mode!=='interview'))}
-        ${field('落点音效来源',select('scene-sound-asset',[['','模板自带'],...p.assets.filter(a=>a.kind==='audio').map(a=>[a.id,a.name])],''))}</div>
+        ${field('落点音效来源',select('scene-sound-asset',[['','模板自带'],...p.assets.filter(a=>a.kind==='audio'&&!a.source?.sourceVoice&&a.source?.role!=='voice-reference'&&a.id!==p.settings.voiceReferenceAssetId&&a.sha256!==p.settings.referenceHash).map(a=>[a.id,a.name])],''))}</div>
       <small data-sound-info></small>
     </details>
     <small class="scene-hint" role="status"></small>${btn('add-scene','在选区加入可编辑模板','primary')}`:
