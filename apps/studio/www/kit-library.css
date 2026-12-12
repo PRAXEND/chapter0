@@ -102,3 +102,18 @@ dialog.editor-sheet.kit-lab{
 .kit-lab .kit-fields input[type=color]{height:34px;padding:3px;appearance:auto}
 .kit-lab .kit-fields input[type=color]::-webkit-color-swatch{border:0;border-radius:7px}
 .kit-lab .kit-fields input[type=color]::-webkit-color-swatch-wrapper{padding:2px}
+
+.kit-lab [data-tips]:empty{display:none}
+.kit-lab [data-tips]>div{display:flex;align-items:center;gap:10px;padding:10px;background:var(--film);border-radius:12px;font-size:12px;line-height:1.55}
+.kit-lab [data-tips]>div+div{margin-top:6px}
+.kit-lab [data-tips] span{flex:auto}
+.kit-lab [data-tips] small{display:block;color:var(--glow);font-size:11px}
+
+
+.kit-lab .kit-pair [data-pair-zoom]{display:block;width:100%;padding:0;border:0;cursor:zoom-in;overflow:hidden;border-radius:10px}
+.kit-lab .kit-pair.expanded{grid-template-columns:minmax(0,1fr)}
+.kit-lab .kit-pair.expanded [data-pair-zoom]{cursor:zoom-out}
+.kit-lab .kit-pair.expanded img,.kit-lab .kit-pair video{width:100%;height:clamp(140px,32vh,340px);object-fit:contain;background:#0a0c0e;border-radius:12px}
+.kit-lab .kit-pair video{display:block;margin-top:10px}
+.kit-lab .kit-pair video[hidden]{display:none}
+.kit-lab .kit-pair section{grid-column:1/-1}

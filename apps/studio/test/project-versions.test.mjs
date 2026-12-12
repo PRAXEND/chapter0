@@ -36,6 +36,18 @@ test('preview a previous version and fork it without old sharing flags, job rece
   assert.equal((await api('version-frame',{revision,frame:101})).status,422);
   const img=await api('version-frame',{revision,frame:8});
   assert.ok(img.ok,img.ok?'':await img.text());assert.equal(img.headers.get('Content-Type'),'image/jpeg');
+  const pair={baseRevision:latest.revision,previous:revision,revision,frame:99};
+  for(const [patch,status] of [[{baseRevision:revision},409],[{frame:100},422],[{revision:1},422],[{previous:latest.revision},422]]){
+    assert.equal((await api('version-clip',{...pair,...patch})).status,status);
+  }
+  for(const take of [revision,latest.revision]){
+    const video=await api('version-clip',{...pair,revision:take});
+    assert.ok(video.ok,video.ok?'':await video.text());
+    assert.equal(video.headers.get('Content-Type'),'video/mp4');
+    assert.equal(video.headers.get('X-From-Frame'),'4');assert.equal(video.headers.get('X-To-Frame'),'100');
+    assert.equal(Buffer.from(await video.arrayBuffer()).toString('ascii',4,8),'ftyp');
+  }
+  assert.equal(store.get(id).revision,latest.revision);
   const request={revision,title:'另一个版本',requestId:'forked-for-test'};
   const attempts=await Promise.all([api('fork',request),api('fork',request)]);
   for(const r of attempts)assert.ok(r.ok,r.ok?'':await r.text());

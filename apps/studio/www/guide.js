@@ -19,6 +19,9 @@ function currentDialog(){
 function sheetTopic(modal){
   if(!modal)return null;
   for(const [selector,id] of [
+    ['.bus-sheet','bus'],['.fit-sheet','rhythm'],['.follow-sheet','follow'],
+    ['.kit-tabs [data-kind=style][aria-pressed=true]','preferences'],['.kit-lab','kits'],
+    ['.fx-sheet [name=typeMode]','typography'],['.fx-sheet','lens'],
     ['.version-browser','history'],['.finder','finder'],['.cue-room','captions'],['.env-sheet','envelope'],
     ['.grade-sheet','grade'],['.mask-sheet','matte'],['.rhythm-room','rhythm'],['.camera-room','camera'],
     ['.voice-room','record'],['.plane-room','motion'],['.export-room','export'],['.shelf-room','assets'],

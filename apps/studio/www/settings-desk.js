@@ -1,3 +1,4 @@
+import {rateLabel} from './frame-clock.js';
 import {remainingMusic} from './control-state.js';
 import {icon} from './desk.js';
 import {escapeText as esc} from './track-panel.js';
@@ -21,7 +22,7 @@ const segment=title=>`<h3>${title}</h3>`;
 function badge(profile){
   const {width,height,fps}=profile;
   return `<div class="pref-format"><i style="aspect-ratio:${width}/${height};${width>height?'width':'height'}:27px"></i>
-    <span>${width} × ${height} <small>${fps} 帧 / 秒</small></span></div>`;
+    <span>${width} × ${height} <small>${rateLabel(fps)} 帧 / 秒</small></span></div>`;
 }
 
 export function settingsDesk(p,voices,{btn,select,check,field,input,area,pageHeading,videoRate}){

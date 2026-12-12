@@ -1,6 +1,7 @@
 import path from 'node:path';
 import {readFile} from 'node:fs/promises';
 import {precisionPlan} from '../www/precision.js';
+import {endFrame} from '../www/export-model.js';
 import {activeClips} from '../www/tracks.js';
 import {previewProject} from './proxies.mjs';
 import {fault} from './project.mjs';
@@ -33,6 +34,28 @@ export async function cutPreview(store,p,b,signal){
     await renderProject(previewProject(candidate,'proxy'),{directory,output,preview:true,window:{fromFrame,toFrame},signal});
     const bytes=await readFile(output);
     if(store.get(p.id).revision!==p.revision)throw fault('工程已更改，请重试。',409);
+    return {fromFrame,toFrame,bytes};
+  });
+}
+
+// Play the same short interval of two immutable revisions. This is a local
+// audition, never a draft export or an attachment to the production thread.
+export async function versionPreview(store,p,{previous,revision,frame},signal){
+  if(!Number.isSafeInteger(previous)||previous<1||previous>=p.revision||
+    ![previous,p.revision].includes(revision)||!Number.isSafeInteger(frame)||frame<0)
+    throw fault('请选择本工程的两个版本和一个对照帧。',422);
+  const before=store.revision(p.id,previous);
+  const {fps}=p.profile,end=Math.min(endFrame(before),endFrame(p));
+  if(fps!==before.profile.fps||frame>=end)throw fault('请选择两个版本都有的时间位置和相同帧率。',422);
+  const width=Math.max(1,Math.round(fps*4));
+  const fromFrame=Math.max(0,Math.min(frame-Math.floor(width/2),end-width)),toFrame=Math.min(end,fromFrame+width);
+  const source=revision===previous?before:p;
+  return scratch(store.paths(p.id).cache,async directory=>{
+    signal?.throwIfAborted();
+    const output=path.join(directory,'before-after.mp4');
+    await renderProject(previewProject(source,'proxy'),{directory,output,preview:true,window:{fromFrame,toFrame},signal});
+    const bytes=await readFile(output);
+    if(store.get(p.id).revision!==p.revision)throw fault('工程已更改，请刷新再对照。',409);
     return {fromFrame,toFrame,bytes};
   });
 }

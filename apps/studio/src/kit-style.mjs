@@ -1,6 +1,7 @@
 import {createHash} from 'node:crypto';
 import {currentStyle} from './style-catalog.mjs';
 import {validateBuses} from '../www/mix-routing.js';
+import {endFrame} from '../www/export-model.js';
 import {typePlan} from '../www/type-design.js';
 
 export const dimensions={narrative:'叙事推进',proof:'画面证据',pace:'节奏与衔接',motion:'动效落点',sound:'声音偏好',avoid:'反例与边界'};
@@ -85,7 +86,8 @@ export function exampleChanges(before,p){
   }
   if(JSON.stringify(before.timeline.master)!==JSON.stringify(p.timeline.master))fields.add('混音');
   if(JSON.stringify(before.timeline.lanes)!==JSON.stringify(p.timeline.lanes))fields.add('轨道配置');
-  return {count:changed.size,first:Number.isFinite(first)?first:0,last,from:before.revision,to:p.revision,
+  if(!changed.size&&fields.size)last=Math.max(endFrame(before),endFrame(p));
+  return {suggestions:preferenceSuggestions(before,p),count:changed.size,first:Number.isFinite(first)?first:0,last,from:before.revision,to:p.revision,
     example:{prior:digest(before.timeline),current:digest(p.timeline),dimensions:[...fields].slice(0,20)}};
 }
 export function styleCapture(store,p,a){
@@ -123,4 +125,54 @@ export function defaultCaption(p,c){
   const style=p.creativeProfile?.spec.caption;
   if(!style||c.track!=='caption'||c.style||c.kitStamp||!c.text)return;
   Object.assign(c,typePlan(c,style)[0].changes);
+}
+
+// These are candidate preferences, not instructions. The editor must elect to
+// copy a suggestion into the rule text, review it and save a version.
+export function preferenceSuggestions(before,p){
+  const prior=new Map(before.timeline.clips.map(c=>[c.id,c]));
+  const {fps}=p.profile;
+  const ideas=[];
+  const rows=p.timeline.clips.flatMap(c=>{
+    const prev=prior.get(c.id);
+    if(!prev||prev.track!==c.track)return [];
+    return [{prev,c,delta:c.start-prev.start}];
+  });
+  const shifts=rows.filter(({c,delta})=>delta&&['graphic','caption'].includes(c.track));
+  const median=xs=>[...xs].sort((l,r)=>l-r)[Math.floor(xs.length/2)];
+  const seconds=f=>Number((Math.abs(f)/fps).toFixed(3))+' 秒';
+  const agree=xs=>xs.length&&xs.every(n=>Math.sign(n)===Math.sign(xs[0]));
+  const add=(key,text,reason)=>ideas.push({key,text,reason});
+  if(shifts.length){
+    const local=shifts.map(({prev,delta})=>{
+      const cut=rows.find(r=>r.c.track==='video'&&r.prev.start<=prev.start&&prev.start<r.prev.start+r.prev.duration);
+      return delta-(cut?.delta||0);
+    }).filter(Boolean);
+    if(agree(local)){
+      const n=median(local);
+      add('motion','同类图文相对画面'+(n>0?'延后':'提前')+'约 '+seconds(n)+'，按本片实际动作帧复核。',
+        local.length+' 个图文层相对底片移动');
+    }
+  }
+  const cuts=rows.filter(({c,prev})=>c.track==='video'&&c.duration!==prev.duration);
+  if(cuts.length&&agree(cuts.map(({c,prev})=>c.duration-prev.duration))){
+    const len=median(cuts.map(({c})=>c.duration));
+    add('pace','同类镜头优先尝试停留 '+seconds(len)+'，完整保留关键动作。',cuts.length+' 个镜头时长有调整');
+  }
+  const kind=(project,id)=>project.assets.find(a=>a.id===id)?.kind;
+  const swaps=rows.filter(({c,prev})=>c.track==='video'&&prev.assetId!==c.assetId&&
+    kind(before,prev.assetId)==='image'&&kind(p,c.assetId)==='video');
+  if(swaps.length)add('proof','遇到同类动作说明，优先用可以看到动作过程的实拍视频。',swaps.length+' 张静帧换成录像');
+  const names={music:'配乐',voice:'人声',effects:'音效',ambience:'环境声'};
+  for(const [id,name] of Object.entries(names)){
+    const old=before.timeline.master?.buses?.[id]?.gainDb??0,value=p.timeline.master?.buses?.[id]?.gainDb??0;
+    if(old!==value)add('sound','同类素材可从'+name+'总线 '+value+' dB 起调，按实际响度复听。',name+'从 '+old+' 调到 '+value+' dB');
+  }
+  const caption=rows.find(({c,prev})=>c.track==='caption'&&c.style?.typeMode&&prev.style?.typeMode!==c.style.typeMode);
+  if(caption){
+    const mode=caption.c.style.typeMode;
+    const kinds={none:'整句显示',reveal:'逐字出现',highlight:'逐字强调',progress:'逐字着色',word:'逐词强调'};
+    if(kinds[mode])add('motion','同类字幕使用'+kinds[mode]+'，按真实发音安排落点。','字幕出场方式有调整');
+  }
+  return ideas;
 }

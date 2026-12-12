@@ -1,3 +1,4 @@
+import {versionPair} from './version-pair.js';
 import {sheet,escapeText as esc} from './track-panel.js';
 import {templateCanvas} from './kit-canvas.js';
 import {newTemplate} from './kit-layout.js';
@@ -165,7 +166,7 @@ export function creativePanel({p,view,signal},selected=[],{reload,components=[],
         hint(p.style.name+' · v'+p.style.version+'。只写希望换题材后继续沿用的做法，保存后可单独设为默认。')+
         (example?`<div class="kit-proof"><div class="kit-line">
           <label>与版本比较<input type="number" step="1" min="1" max="${p.revision-1}" value="${p.revision-1}" data-before></label>
-          ${btn('diff','查看改动')}</div><small data-difference></small><div class="kit-pair"></div>
+          ${btn('diff','查看改动')}</div><small data-difference></small><div class="kit-pair"></div><div data-tips></div>
           ${toggle('evidence','保留这次改动的指纹和类别')}</div>`:'')+
         `<div class="kit-fields kit-rules">${Object.entries(dimensions).map(([k,v])=>
           `<label>${esc(v)}<textarea data-rule="${k}" maxlength="700" rows="2" placeholder="可选">${esc(source?.rules?.[k]||'')}</textarea></label>`).join('')}</div>
@@ -189,25 +190,28 @@ export function creativePanel({p,view,signal},selected=[],{reload,components=[],
         get('[data-opt="evidence"]').disabled=!labels.length;
         get('[data-opt="evidence"]').checked=false;
         get('[data-difference]').textContent=labels.length?'r'+before+' → r'+p.revision+' · '+count+' 个片段 · '+labels.join('、'):'两个版本之间没有可记录的剪辑修改。';
+        const tips=get('[data-tips]');
+        tips.innerHTML=result.suggestions.map(({reason,text},i)=>`<div><span><small>${esc(reason)}</small>${esc(text)}</span>
+          <button type="button" data-tip="${i}">采用</button></div>`).join('');
+        tips.onclick=e=>{
+          const b=e.target.closest('[data-tip]');if(!b)return;
+          const {key,text}=result.suggestions[Number(b.dataset.tip)];
+          const field=get('[data-rule="'+key+'"]');
+          if(!field.value.includes(text)){
+            const combined=[field.value,text].filter(Boolean).join('\n');
+            if(combined.length>700){error('这项偏好最多 700 字，请先精简。');return;}
+            field.value=combined;
+          }
+          b.textContent='已填入';field.focus();get('[data-opt="evidence"]').checked=true;
+        };
         const pairNode=get('.kit-pair');
         pairNode.replaceChildren();
-        if(!count)return;
-        const at=view.frame>=first&&view.frame<last?view.frame:Math.floor((last+first-1)/2);
-        pairNode.innerHTML=[before,p.revision].map((rev,i)=>`<div><img alt="${i?'当前':'修改前'}"><small></small></div>`).join('')+
-          `<input aria-label="对照帧" type="range" min="${first}" max="${last-1}" value="${at}">`;
-        const slider=get('.kit-pair input');
-        const samples=Array.from(pairNode.querySelectorAll('div'),(n,i)=>{
-          const status=n.querySelector('small'),revision=i?p.revision:before;
-          const surface=draftSurface({p,frame:at,route:'version-frame',image:n.querySelector('img'),status,signal:pair.signal,
-            loaded:()=>{status.textContent=(i?'当前':'修改前')+' · '+slider.value+'f';}});
-          return ()=>surface.show({revision,frame:Number(slider.value)},80);
-        });
-        slider.oninput=()=>samples.forEach(fn=>fn());slider.oninput();
+        if(last>first)versionPair(pairNode,p,{before,first,last,frame:view.frame,signal:pair.signal});
       };
       if(example){
         get('[data-before]').oninput=()=>{
           observed=null;get('[data-opt="evidence"]').disabled=true;get('[data-opt="evidence"]').checked=false;
-          pair?.abort();get('.kit-pair').replaceChildren();get('[data-difference]').textContent='点击查看改动以重新核对。';
+          pair?.abort();get('.kit-pair').replaceChildren();get('[data-tips]').replaceChildren();get('[data-difference]').textContent='点击查看改动以重新核对。';
         };
         await propose();
       }

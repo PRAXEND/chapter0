@@ -30,7 +30,7 @@ import {planeImage,followPoint} from './source-plane.mjs';
 import {validFraming} from './framing.mjs';
 import {scratch} from './media-runtime.mjs';
 import {layerPlan} from '../www/effect-plans.js';
-import {cutPreview} from './edit-preview.mjs';
+import {cutPreview,versionPreview} from './edit-preview.mjs';
 import {deriveClip} from './derived-media.mjs';
 import {validateAdjustments} from '../www/adjustments.js';
 import {canvasChanges} from '../www/canvas-tools.js';
@@ -154,7 +154,7 @@ export async function startStudio({root=defaultRoot(),port=0,legacyRoot,dependen
       }
       if(parts[0]!=='api'){
         const name=url.pathname==='/'?'index.html':url.pathname.slice(1);
-        const pageFiles=['index.html','app.js','motion-clock.js','timeline-player.js','media-stream.js','frame-clock.js','trim-monitor.js','mask-path.js','plane-track.js','layer-links.js','lens-effects.js','lens-editor.js','type-design.js','type-panel.js','mix-routing.js','mix-console.js','music-fit.js','music-panel.js','motion-anchor.js','follow-panel.js','kit-lab.js','kit-canvas.js','kit-layout.js','kit-library.css','timeline.js','studio.css','timeline.css','workbench.css','workbench-links.js','guide.js','guide-data.js','guide-controls.js','control-state.js','retime.js','speed-room.js','clip-automation.js','advanced-inspector.js','advanced-inspector.css','adjustments.js','desk.js','splice.js','workspace.js','tracks.js','track-panel.js','precision.js','paired-cut.js','monitor-tools.js','monitor-guides.js','plane-editor.js','voice-room.js','voice-input.js','punch-processor.js','envelopes.js','envelope-editor.js','mask-editor.js','effect-plans.js','effect-gallery.js','frame-tools.js','color-grade.js','color-room.js','caption-room.js','captions.js','library-tools.js','library-room.js','export-model.js','export-room.js','audio-meter.js','clip-rhythm.js','rhythm-room.js','style-desk.js','settings-desk.js','media-page.js','version-browser.js','quick-find.js','angles.js','graphic-layer.js','graphic-room.js','canvas-tools.js','canvas-room.js','camera-room.js','glass.css'];
+        const pageFiles=['index.html','app.js','motion-clock.js','timeline-player.js','media-stream.js','frame-clock.js','trim-monitor.js','mask-path.js','plane-track.js','layer-links.js','lens-effects.js','lens-editor.js','type-design.js','type-panel.js','mix-routing.js','mix-console.js','music-fit.js','music-panel.js','motion-anchor.js','follow-panel.js','kit-lab.js','kit-canvas.js','kit-layout.js','kit-library.css','timeline.js','studio.css','timeline.css','workbench.css','workbench-links.js','guide.js','guide-data.js','guide-controls.js','control-state.js','retime.js','speed-room.js','clip-automation.js','advanced-inspector.js','advanced-inspector.css','adjustments.js','desk.js','splice.js','workspace.js','tracks.js','track-panel.js','precision.js','paired-cut.js','monitor-tools.js','monitor-guides.js','plane-editor.js','voice-room.js','voice-input.js','punch-processor.js','envelopes.js','envelope-editor.js','mask-editor.js','effect-plans.js','effect-gallery.js','frame-tools.js','color-grade.js','color-room.js','caption-room.js','captions.js','library-tools.js','library-room.js','export-model.js','export-room.js','audio-meter.js','clip-rhythm.js','rhythm-room.js','style-desk.js','settings-desk.js','media-page.js','version-browser.js','version-pair.js','quick-find.js','angles.js','graphic-layer.js','graphic-room.js','canvas-tools.js','canvas-room.js','camera-room.js','glass.css'];
         const helpImage=guideTopics.some(topic=>name==='guide/'+topic.figure+'.jpg');
         if((!pageFiles.includes(name)&&!helpImage)||method!=='GET')throw fault('页面不存在。',404);
         res.setHeader('Content-Type',helpImage?'image/jpeg':name.endsWith('.css')?'text/css; charset=utf-8':name.endsWith('.js')?'text/javascript; charset=utf-8':'text/html; charset=utf-8');
@@ -391,14 +391,15 @@ export async function startStudio({root=defaultRoot(),port=0,legacyRoot,dependen
             return json(res,await playback.describe(p,{revision:integer('revision'),frame:integer('frame'),mode:url.searchParams.get('mode'),quality:url.searchParams.get('quality'),signal:cancel.signal}));
           }finally{res.off('close',aborted);}
         }
-        if(['cut-preview','derive','adjust-frame','graphic-frame','caption-frame','canvas-frame','plane-image','track-point','track-mask','follow-still'].includes(action)&&!part&&method==='POST'){
+        if(['cut-preview','version-clip','derive','adjust-frame','graphic-frame','caption-frame','canvas-frame','plane-image','track-point','track-mask','follow-still'].includes(action)&&!part&&method==='POST'){
           const b=await readJson(req),controller=new AbortController(),signal=controller.signal;
           const abort=()=>{if(!res.writableEnded)controller.abort();};
           res.once('close',abort);
           try{
             if(b.baseRevision!==p.revision)throw fault('工程已更改，请重新读取。',409);
-            if(action==='cut-preview'){
-              const {fromFrame,toFrame,bytes}=await cutPreview(store,p,b,signal);
+            if(action==='cut-preview'||action==='version-clip'){
+              const play=action==='cut-preview'?cutPreview:versionPreview;
+              const {fromFrame,toFrame,bytes}=await play(store,p,b,signal);
               res.writeHead(200,{'Content-Type':'video/mp4','Cache-Control':'no-store','X-From-Frame':fromFrame,'X-To-Frame':toFrame});
               return res.end(bytes);
             }

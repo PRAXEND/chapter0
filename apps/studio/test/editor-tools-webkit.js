@@ -51,6 +51,15 @@ const native=async(s,x=.5,y=.5,drag=false)=>{
 function fits(s){
   const n=get(s);must(n.scrollWidth<=n.clientWidth+2,s+' 无横向截断');
 }
+async function help(id,field){
+  if(field)get(field).focus();
+  document.activeElement.dispatchEvent(new KeyboardEvent('keydown',{bubbles:true,cancelable:true,key:'F1'}));
+  const img='#guide-dialog[open] figure img';
+  must(q('#guide-nav [data-topic="'+id+'"][aria-current=page]')&&q(img)?.src.endsWith('/guide/'+id+'.jpg'),'帮助主题 '+id);
+  await wait(()=>image(img),'加载帮助截图 '+id);
+  if(field)must(q('#guide-body .guide-match'),'控件定位 '+field);
+  fire('#guide-close');await frames();
+}
 const ready=async selector=>{
   await wait(()=>q(selector)&&!q('.kit-columns[inert]')&&!q('.kit-tabs[inert]'),'面板就绪 '+selector);
 };
@@ -75,6 +84,7 @@ try{
   await wait(()=>q('[data-clip=moving]')&&q('.open-creative'),'工作台初始时间线',20000);
   await tool('label','图文跟随主体');
   await wait(()=>image('.follow-frame img'),'加载动作帧');
+  await help('follow','.follow-sheet [name=size]');
   change('.follow-sheet [name=size]',.2);
   await native('.follow-frame img',.5,.5);
   await wait(()=>q('.follow-sheet .primary:enabled')||q('.follow-sheet [data-partial]:not([hidden])'),'位移采样');
@@ -85,6 +95,7 @@ try{
   await tool('moving','镜头特效');
   await wait(()=>image('.fx-screen img'),'画面特效合成');
   must(get('.fx-sheet').clientWidth>700,'特效面板宽度');
+  await help('lens','.fx-sheet [name=kind]');
   change('.fx-sheet [name=kind]','bloom');
   fire('.fx-sheet [data-compare]');fire('.fx-sheet [data-compare]');
   p=await commit('.fx-sheet .primary');
@@ -96,12 +107,14 @@ try{
   await close();ok('选中画面存为效果预设');
   await clip('sub');fire('.open-captions');await wait(()=>q('[data-cue=design]'),'打开字幕表');fire('[data-cue=design]');
   await wait(()=>image('.fx-screen img'),'字幕试排');
+  await help('typography','.fx-sheet [name=typeMode]');
   change('.fx-sheet [name=typeMode]','highlight');change('.fx-sheet [name=typeFrames]','43');
   fire('.fx-sheet .primary');await wait(()=>!q('.fx-sheet'),'返回字幕表');
   await commit('dialog[open] .primary');ok('字幕逐字样式与提交');
   await clip('moving');
   await make('template','关键动作');
   await wait(()=>image(kit('.kit-board img')),'创建模板合成');
+  await help('kits',kit('[data-scrub]'));
   change(kit('[data-slot="0"]'),'观察动作');
   await native(kit('.kit-board'),.64,.41,true);
   await wait(()=>parseFloat(get('.kit-board i').style.left)>61,'拖动图层锚点');
@@ -124,6 +137,16 @@ try{
   ok('素材集登记与去重');
   await make('style','动作证明');
   await wait(()=>image(kit('.kit-pair img')),'修改依据对照');
+  await help('preferences',kit('[data-rule=proof]'));
+  fire(kit('[data-pair-zoom]'));fits(kit('.kit-pair.expanded'));fire(kit('[data-pair-zoom]'));
+  const playPair=kit('[data-audition]'),pairVideo=kit('.kit-pair video');
+  await native(playPair);
+  await wait(()=>q(pairVideo)?.currentTime>.1&&!q(pairVideo).paused,'第一次播放修改前的片段',24000);
+  await wait(()=>q(kit('.kit-pair [role=status]')).textContent.startsWith('当前')&&q(pairVideo).currentTime>.1,'接续播放改后片段');
+  const slider=kit('[data-pair-at]');
+  change(slider,q(slider).min);
+  must(q(pairVideo).paused&&q(pairVideo).hidden&&!q(pairVideo).hasAttribute('src'),'更改范围释放旧试听');
+  ok('偏好确认前的双帧缩放、原速前后连播与更改范围');
   change(kit('[data-rule=proof]'),'先看原片动作再出字');
   change(kit('[data-opt=evidence]'),true);
   fire(key('save'));await ready(key('default'));
@@ -131,9 +154,31 @@ try{
   p=await commit(key('style'));
   must(p.creativeProfile.spec.example.dimensions.length,'修改依据');
   ok('修改前后对照、用户确认与个人版本固定');
+  await tool('moving','J / L');
+  const trim='.trim-frames figure video',range='dialog[open] [name=scrub]',delta='dialog[open] [name=delta]';
+  await wait(()=>all(trim).length===2&&all(trim).every(n=>n.readyState>=2),'左右原片就绪');
+  const hit=key=>get(range).dispatchEvent(new KeyboardEvent('keydown',{bubbles:true,key}));
+  hit('l');await wait(()=>get(delta).valueAsNumber>=3,'L 播放修剪');hit('k');
+  hit('j');await wait(()=>get(delta).valueAsNumber<0,'J 倒退修剪');hit('k');
+  change(delta,-5);hit('ArrowLeft');must(get(delta).valueAsNumber===-6,'逐帧调整');
+  await wait(()=>all(trim).every((n,i)=>!n.seeking&&Math.abs(n.currentTime-(113+i)/30)<.02),'两边原片帧号');
+  p=await commit('dialog[open] .primary');
+  const sync=p.timeline.clips.filter(c=>c.track==='narration'&&c.syncTake).sort((a,b)=>a.start-b.start);
+  must(sync.length===2&&sync[0].duration===114&&sync[1].start===114&&p.timeline.clips.find(c=>c.id==='tail').start===120,'只调整声音接点');
+  ok('双屏原片 J K L 动态修剪与原声提前 6 帧');
+  await tool('song','配乐自动裁切');
+  change('.fit-sheet [name=duration]',144);
+  await wait(()=>q('.fit-sheet [data-hear]:enabled'),'音乐方案');
+  await native('.fit-sheet [data-hear]');
+  await wait(()=>q('.fit-sheet audio')?.currentTime>.1,'试听剪接尾音');
+  p=await commit('.fit-sheet .primary');
+  const music=p.timeline.clips.filter(c=>c.track==='music');
+  must(music.length>1&&Math.max(...music.map(c=>c.start+c.duration))===144,'保留收尾的音乐剪接');
+  ok('音乐适配目标长度、原速试听与可编辑的分段');
   fire('[data-pane=mixer]');await wait(()=>!get('#mixer').inert,'切至混音页');fire('.open-bus-mixer');await wait(()=>q('.bus-sheet'),'打开混音台');
   for(const selector of ['.bus-sheet','.bus-deck','.bus-work','.bus-ride'])fits(selector);
   must(get('.bus-sheet').clientWidth>900,'混音台宽度');
+  await help('bus','.bus-sheet [name=range]');ok('六个新工具的 F1 操作定位、实机截图与返回');
   const channel='.bus-sheet [data-strip=music] ';
   fire(channel+'[data-edit]');change(channel+'[data-knob=gainDb]',-6);
   change('.bus-sheet [name=mark]','12');change('.bus-sheet [name=level]','-3');

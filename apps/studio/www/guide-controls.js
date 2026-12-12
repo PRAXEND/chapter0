@@ -24,20 +24,26 @@ const entries={
 // Names are local to each sheet (for example, "lane" can select a
 // subtitle track or the parameter being animated).
 const sheetRows={
+ kits:[['设为动作帧','scrub cue total'],['动效模板','draw layer add'],['父层','parent'],['起点','start length'],['效果预设','channel effectTime'],['素材集','filter'],['存入个人库','kitName'],['含旧版','kitQuery card']],
+ preferences:[['与版本比较','before audition pairAt pairZoom'],['采用','rule tip'],['后续新字幕','mix caption']],
+ bus:[['增益','strip toggle reset'],['调整音色','lowCut edit knob'],['工程帧','mark level seek'],['范围','range loop'],['听感','verdict']],
+ lens:[['镜头特效','kind slot'],['相对起点','offset lengthFrames'],['强度','radius speed strength x y seed'],['查看帧','at compare']],
+ typography:[['字体','fontFamily fontSize letterSpacing color outlineWidth bold shadow align underline'],['文字动画','typeFrames typeMode accent'],['逐字落点','typeCues'],['预览帧','at']],
+ follow:[['参考录像','source at'],['采样范围','accept size'],['保存跟随','clear']],
  history:[['历史版本','version cursor focusChange compare'],['另存并打开','copyName'],['接在片尾','use'],['设入点','setIn setOut full'],['合成字幕','subtitles'],['放入时间线','stopCopy']],
  tracks:[['添加轨道','title name color order role remove'],['目标轨道','target sync'],['锁定','muted hidden solo'],['混音','gain pan gainDb'],['均衡','compression limiter']],
  monitor:[['代理','asset clear ready']],
- precision:[['还原','clearPair'],['同步原声','pairedAudio'],['双镜头','type edge'],['应用精剪','watch side delta scrub']],
+ precision:[['双屏修剪','dir step'],['还原','clearPair'],['同步原声','pairedAudio'],['双镜头','type edge'],['应用精剪','watch side delta scrub']],
  envelope:[['不透明度','lane'],['参数值','frame amount anchor node'],['缓动','ease startHandle endHandle']],
  composition:[['窗口','paneIndex size bounds grid'],['适应','fit'],['画中画','tile'],['只改','overlap']],
  motion:[['抠色','color similarity blend'],['运动跟踪','analyze seek accept'],['四角','corner resetPlane']],
  grade:[['直方图','scope'],['色轮','zone channel band grade look neutral'],['二级','key keyNote'],['LUT','lut']],
- matte:[['矩形','pick shape vertex width height x y rotation'],['添加蒙版','layer operation'],['羽化','inverse feather'],['马赛克','power'],['记录移动','when trace patch at']],
+ matte:[['添加形状帧','smoothing shapeEase'],['多点平面','model'],['矩形','pick shape vertex width height x y rotation'],['添加蒙版','layer operation'],['羽化','inverse feather'],['马赛克','power'],['记录移动','when trace patch at']],
  graphics:[['文字','kind look face copy destination'],['位置','index handle'],['轮廓','points'],['记录','animation local']],
  speed:[['变速曲线','node cursor section t0 t1 t2 t3 segment'],['试听','hear']],
  captions:[['导入','lane'],['起点','clock line'],['合并','paint'],['搜索','query replacement']],
  record:[['倒数','count range'],['试听','refresh']],
- rhythm:[['静音','minMs margin threshold'],['试听','audition'],['全选','rhBulk rhPage markers merge'],['节拍','spacing contrast']],
+ rhythm:[['配乐自动裁切','duration fadeFrames tailFrames hear'],['静音','minMs margin threshold'],['试听','audition'],['全选','rhBulk rhPage markers merge'],['节拍','spacing contrast']],
  camera:[['机位数','size sound where camAsset'],['按同期声','camOffset'],['切换','cursor camera cut angle']],
  assets:[['素材库','query tags folder star remember forget titleText library picked'],['离线','repair'],['复用','choice']],
  export:[['全片','scope first last'],['WAV','stem'],['开始导出','exportAction exportId']]
@@ -52,11 +58,11 @@ function sheetDescription(el,label,topic,topics){
   if(topic==='envelope'&&d.node)return {add:'在光标所在的时刻添加控制点。',remove:'移除当前关键帧，相邻两点之间会重新插值。',reset:'清空当前参数的关键帧，保留其他参数。'}[d.node];
   const rows=topics.get(topic)?.groups.flatMap(([,items])=>items)||[];
   const match=rows.find(([k])=>k.split('／').some(name=>name===label));
-  if(match)return match[1];
+  if(match)return match;
   for(const [prefix,fields] of sheetRows[topic]||[]){
     if(!fields.split(' ').some(k=>el.name===k||Object.hasOwn(d,k)))continue;
     const row=rows.find(([name])=>name.startsWith(prefix));
-    if(row)return row[1];
+    if(row)return row;
   }
 }
 export function guideControl(el,topic,topics){
@@ -67,6 +73,7 @@ export function guideControl(el,topic,topics){
  const sub=el.closest('label')?.querySelector(':scope > span:first-child')?.textContent.trim();
  const label=el.getAttribute('aria-label')||labelText||sub||caption||el.title||el.getAttribute('placeholder')||el.id;
  const description=sheetDescription(el,label,topic,topics);
+ if(Array.isArray(description))return {label,description:description[1],topic,match:description[0]};
  if(description)return {label,description};
  if(action==='versions')return {label,description:'预览历史帧、另存独立工程，或将所选区间作为子序列用于当前时间线。'};
  if(action==='sequence-version')return {label,description:'选择源工程版本，更新当前子序列并保留剪点。'};

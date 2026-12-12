@@ -240,3 +240,28 @@ test('visual builder and agent use the actual compositor without publishing tria
   assert.equal(project.revision,p.revision+1);
   await assert.rejects(()=>operate(p,request),/版本/);
 });
+
+test('suggestions describe relative edits without learning a global move, raw text, or any unapproved default',async t=>{
+  const {store,create,user,source}=await setup(t);
+  const initial=create(),a=await source(initial,'proof.mov');
+  const video={id:'proof',track:'video',start:0,duration:96,assetId:a.id};
+  const p=store.apply(initial.id,store.get(initial.id).revision,[add(video),add(title),add(caption)]);
+  const move=(id,start,changes)=>({op:'update',id,changes:{start,...changes}});
+  const global=store.apply(p.id,p.revision,[move('proof',20),move('title',28),move('caption',20)]);
+  assert.deepEqual(user(global,{part:'changes'}).suggestions,[]);
+  const changed=store.apply(p.id,global.revision,[
+    move('title',34),move('proof',20,{duration:90}),{op:'master',changes:{buses:{music:{gainDb:-6}}}}
+  ]);
+  const {suggestions}=user(changed,{part:'changes'});
+  assert.deepEqual(suggestions.map(x=>x.key),['motion','pace','sound']);
+  assert.match(suggestions[0].text,/延后约 0.2 秒/);
+  assert.match(suggestions[2].text,/-6 dB/);
+  assert.ok(!JSON.stringify(suggestions).includes(title.text));
+  assert.equal(create().creativeProfile,undefined);
+  assert.equal(librarySearch(store,changed).total,0);
+  const mix=store.apply(p.id,changed.revision,[{op:'master',changes:{buses:{music:{gainDb:-3}}}}]);
+  const comparison=user(mix,{part:'changes'});
+  assert.equal(comparison.count,0);
+  assert.ok(comparison.last>comparison.first);
+  assert.deepEqual(comparison.example.dimensions,['混音']);
+});
