@@ -3,7 +3,9 @@ import assert from 'node:assert/strict';
 import os from 'node:os';
 import path from 'node:path';
 import {mkdtemp,rm,writeFile,readdir,unlink,readFile} from 'node:fs/promises';
-import {assembleQuotes} from '../www/media-page.js';
+import {addMedia} from '../www/desk.js';
+import {isMusicBed} from '../src/music-evidence.mjs';
+import {assembleQuotes,recoverQuotes} from '../www/media-page.js';
 import {createStore} from '../src/project.mjs';
 
 test('selective media copy between two projects is independent, revision-bound and all-or-nothing',async t=>{
@@ -15,7 +17,7 @@ test('selective media copy between two projects is independent, revision-bound a
     const filename=path.join(root,n+'.wav');await writeFile(filename,n);
     return store.addAsset(from,filename,{credit:'署名',rights:'授权',requestId:'paid',url:'https://example.com/?v=source&X-Amz-Signature=token',...extra});
   }
-  const a=await add('first'),b=await add('last'),privateTake=await add('sample',{role:'voice-reference'});
+  const a=await add('first'),b=await add('last',{role:'sfx'}),privateTake=await add('sample',{role:'voice-reference'});
   const shelf=store.mediaShelf(from);
   assert.deepEqual(shelf.assets.map(x=>x.id),[a.id,b.id]);
   assert.ok(!JSON.stringify(shelf).includes(root));
@@ -36,6 +38,10 @@ test('selective media copy between two projects is independent, revision-bound a
   assert.equal(p.assets[0].source.requestId,undefined);
   assert.equal(p.assets[0].source.url,'https://example.com/?v=source');
   assert.notEqual(p.assets[0].id,a.id);
+  const effect=p.assets[1],clip=addMedia(effect,0,24);
+  assert.equal(shelf.assets[1].sfx,true);
+  assert.equal(clip.role,'sfx');assert.equal(effect.source.role,'sfx');
+  assert.equal(isMusicBed({track:'music'},effect),false);
   assert.equal((await copy({baseRevision:p.revision})).revision,p.revision);
   await unlink(a.path);
   assert.equal(await readFile(p.assets[0].path,'utf8'),'first');
@@ -54,6 +60,13 @@ test('dialogue assembly appends in selection order with separate lanes, paired c
   assert.throws(()=>assembleQuotes(before,[{...lines[0],end:3}]));
   const {ops,start,duration}=assembleQuotes(before,lines);
   assert.equal(start,12);assert.equal(duration,72);
+  const muted={...before,timeline:{lanes:[{role:'video',id:'video'},{role:'video',id:'alt',hidden:true},{role:'graphic',id:'graphic'}],clips:[
+    ...before.timeline.clips,{track:'video',laneId:'alt',start:0,duration:360},
+    {track:'video',enabled:false,start:90,duration:110},{track:'graphic',adjustment:true,start:1,duration:70}
+  ]}};
+  assert.equal(assembleQuotes(muted,lines).start,12);
+  assert.deepEqual([...recoverQuotes(lines,[lines[1],lines[0]])],[1,0]);
+  assert.deepEqual([...recoverQuotes(lines,[{...lines[0],text:'新内容'},lines[1]])],[1]);
   const result=store.apply(id,before.revision,ops);
   const added=result.timeline.clips.filter(x=>x.id!=='master');
   assert.deepEqual(added.filter(c=>c.track==='caption').map(c=>[c.text,c.start,c.duration]),[['乙',12,48],['甲',60,24]]);

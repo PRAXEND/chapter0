@@ -690,20 +690,20 @@ async function edit(commands,baseRevision=s.p.revision,accepted){
 }
 let selectionWrite=Promise.resolve();
 async function pickClip(id,seek=true){
-  const projectId=s.p.id,c=s.p.timeline.clips.find(c=>c.id===id);if(!c)return;
+  const projectId=s.p.id,c=s.p.timeline.clips.find(c=>c.id===id);if(!c&&id!==null)return;
   clearTrial();drafts.capture();s.clip=id;
   timeline?.choose(id);
   if(el('inspect')){
-    showPane(editorView,'properties');
-    if(el('inspect').dataset.id!==id){
-      advanced?.dispose();advanced=null;el('inspect').dataset.id=id;el('inspect').innerHTML=inspector(c);
+    if(c)showPane(editorView,'properties');
+    if(el('inspect').dataset.id!==(id||'')){
+      advanced?.dispose();advanced=null;el('inspect').dataset.id=id||'';el('inspect').innerHTML=inspector(c);
       el('inspect').scrollTop=0;mountAdvanced(s.p,c);mounted(el('inspect'));
     }
   }
-  if(el('clip-picker'))el('clip-picker').value=id;
-  if(seek)transport?.seek(c.start);
+  if(el('clip-picker'))el('clip-picker').value=id||'';
+  if(seek&&c)transport?.seek(c.start);
   const write=selectionWrite.then(()=>{
-    if(s.p?.id===projectId&&s.clip===id)return api('/api/projects/'+urlPart(projectId)+'/select',{clipId:id,fromFrame:c.start,toFrame:c.start+c.duration});
+    if(s.p?.id===projectId&&s.clip===id)return api('/api/projects/'+urlPart(projectId)+'/select',c?{clipId:id,fromFrame:c.start,toFrame:c.start+c.duration}:{});
   });
   selectionWrite=write.catch(()=>{});await write;
 }
@@ -1241,7 +1241,7 @@ async function runAction(act,id){
  case 'add-asset-clip':{
   const a=p.assets.find(a=>a.id===id);if(!a)throw Error('请先导入素材。');const track=a.kind==='audio'?'music':'video';
   const start=Math.max(0,...p.timeline.clips.filter(c=>c.track===track).map(c=>c.start+c.duration));
-  s.clip=crypto.randomUUID();await edit([{op:'add',clip:{id:s.clip,assetId:a.id,track,start,sourceIn:0,duration:Math.max(1,Math.round((a.kind==='image'?4:a.duration)*frameRate())),gain:1,speed:1}}]);notice('已加入'+tracks[track]+'轨');return;}
+  const clip=addMedia(a,start,frameRate(),track);s.clip=clip.id;await edit([{op:'add',clip}]);notice('已加入'+tracks[track]+'轨');return;}
  case 'search-assets':{
    const token=++searchToken,query=val('asset-query'),rows=await proj('/source-options',{query});
    if(token!==searchToken)return;

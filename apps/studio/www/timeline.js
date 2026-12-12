@@ -269,9 +269,8 @@ export function timelineView({record,root,p,view,title,seek,select,commit,action
   const eligible=new Set(clips.filter(c=>!c.soundBinding&&!locked(c)&&!outputs.get(c.id).hidden&&c.enabled!==false).map(c=>c.id));
   for(const g of groupsOf(p))if(g.id!==view.isolated&&g.members.some(id=>!eligible.has(id)))for(const id of g.members)eligible.delete(id);
   function selectBatch(next){
-    if(!next.size)return;
     ids=next;
-    const lead=ids.has(selected)?selected:ids.values().next().value;
+    const lead=ids.has(selected)?selected:ids.values().next().value??null;
     choose(lead);select(lead,false);
   }
   function newBox(e){
@@ -410,7 +409,7 @@ export function timelineView({record,root,p,view,title,seek,select,commit,action
     if(raf)cancelAnimationFrame(raf);raf=0;gesture=null;guide.hidden=true;
     if(g.multi){
       g.multi.box.remove();
-      if(!cancel&&g.changed&&g.multi.selected?.size)selectBatch(g.multi.selected);
+      if(!cancel&&g.changed&&g.multi.selected)selectBatch(g.multi.selected);
       else{
         for(const n of nodes)n.classList.toggle('focus',ids.has(n.dataset.clip));
         if(!cancel&&!g.changed)scrub(e.clientX,false);

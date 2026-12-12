@@ -1,7 +1,8 @@
 import {sheet,escapeText as esc} from './track-panel.js';
 import {icon} from './desk.js';
 import {folders,filterMedia} from './library-tools.js';
-import {lanesOf} from './tracks.js';
+import {lanesOf,audioRole,soundEffect} from './tracks.js';
+import {endFrame} from './export-model.js';
 
 const u=encodeURIComponent;
 const kind={video:'视频',image:'图片',audio:'音频'};
@@ -37,6 +38,7 @@ export function assetPage(p,rows,tools,other){
     <section class="card paper-cut" hidden>
       <div class="hrow space"><h2>按句组接</h2><button type="button" data-clear>清空选择</button></div>
       <p class="help">勾选原句，按选择顺序组接到全片末尾。每条原句保留原声和原片位置。</p>
+      ${lanesOf(p).some(l=>l.solo&&audioRole(l.role))?'<p role="status">其他轨道正在独听。取消独听后，新增的原声才会出现在混音和导出里。</p>':''}
       <div class="quote-order"></div>
       <label class="check"><input type="checkbox" data-subtitles checked>同时生成字幕</label>
       <label class="check"><input type="checkbox" data-audio-only>只取声音</label>
@@ -49,7 +51,7 @@ export function assetPage(p,rows,tools,other){
 export function assembleQuotes(p,rows,{audioOnly=false,subtitles=true}={}){
   if(!rows.length||rows.length>240)throw Error('一次选择 1–240 句。');
   const fps=p.profile.fps,lanes=new Map(),ops=[],media=new Map(p.assets.map(a=>[a.id,a]));
-  const start=p.timeline.clips.reduce((n,c)=>Math.max(n,c.start+c.duration),0);
+  const start=endFrame(p);
   let next=start;
   function track(role){
     if(!lanes.has(role)){
@@ -79,14 +81,31 @@ export function assembleQuotes(p,rows,{audioOnly=false,subtitles=true}={}){
   return {ops,start,duration:next-start};
 }
 
+// Keep unsaved work through an editor redraw, within this window only.
+// Re-transcription must not select another phrase that reused an array index.
+const drafts=new Map();
+const rowKey=r=>JSON.stringify([r.assetId,r.id??null,r.start,r.end,r.text]);
+export function recoverQuotes(draft,rows){
+  const byKey=new Map();
+  rows.forEach((r,i)=>{const key=rowKey(r);if(!byKey.has(key))byKey.set(key,[]);byKey.get(key).push(i);});
+  return new Set(draft.map(r=>byKey.get(rowKey(r))?.shift()).filter(i=>i!=null));
+}
 export function bindAssetPage({root,p,rows,reuse,join,sync}){
   const q=key=>root.querySelector(key);
   const wall=q('.asset-wall'),list=q('.quote-list'),query=q('[data-media-query]'),type=q('[data-file-scope]');
   const source=q('[data-quote-scope]'),order=q('.quote-order'),apply=q('[data-join]'),alert=q('[role=alert]');
-  const indexed=new Map(p.assets.map(a=>[a.id,a])),selection=new Set();
+  const saved=drafts.get(p.id),indexed=new Map(p.assets.map(a=>[a.id,a])),selection=recoverQuotes(saved?.items||[],rows);
+  const subs=q('[data-subtitles]'),audio=q('[data-audio-only]');
+  if(saved){subs.checked=saved.subtitles;audio.checked=saved.audioOnly;}
   const limit=48;
-  let showQuotes=false,page=0;
+  let showQuotes=!!saved,page=0;
+  function save(){
+    if(!selection.size)return drafts.delete(p.id);
+    drafts.set(p.id,{items:[...selection].map(i=>rows[i]),subtitles:subs.checked,audioOnly:audio.checked});
+  }
+  subs.onchange=audio.onchange=save;
   function update(){
+    save();
     const queue=[...selection],secs=queue.reduce((n,i)=>n+rows[i].end-rows[i].start,0);
     order.innerHTML=queue.map((i,n)=>`<article>
       <small>${n+1}</small><span title="${esc(rows[i].text)}">${esc(rows[i].text)}</span>
@@ -122,7 +141,7 @@ export function bindAssetPage({root,p,rows,reuse,join,sync}){
         const credit=a.source?.url||author;
         return `<article><button type="button" class="asset-open" data-act="asset-play" data-id="${esc(a.id)}" aria-label="预览 ${esc(a.name)}">
           ${thumb(p.id,a,true)}<small>${a.kind==='image'?'图片':clock(a.duration)}</small>${info?.favorite?'<b>★</b>':''}</button>
-          <strong title="${esc(a.name)}">${esc(a.name)}</strong><small>${[info?.folder,...info?.tags||[]].filter(Boolean).map(esc).join(' · ')||kind[a.kind]}</small>
+          <strong title="${esc(a.name)}">${esc(a.name)}</strong><small>${[soundEffect(a)&&'音效',info?.folder,...info?.tags||[]].filter(Boolean).map(esc).join(' · ')||kind[a.kind]}</small>
           <div>${action('add-asset-clip','加入时间线',a.id)}${a.hasAudio?action('transcribe','转录',a.id):''}
           ${credit?`<details><summary>来源</summary><p>${esc(author)} ${esc(a.source.url)}</p></details>`:''}</div></article>`;
       }).join('')||`<div class="media-none">${icon('assets')}<p>${p.assets.length?'没有匹配的素材':'在「导入素材」添加视频、录音或图片。'}</p></div>`;
@@ -160,13 +179,17 @@ export function bindAssetPage({root,p,rows,reuse,join,sync}){
     area.inert=list.inert=true;alert.hidden=true;
     try{
       const spec=assembleQuotes(p,[...selection].map(i=>rows[i]),{audioOnly:q('[data-audio-only]').checked,subtitles:q('[data-subtitles]').checked});
+      const submitted=drafts.get(p.id);
       await join(spec);
+      if(drafts.get(p.id)===submitted)drafts.delete(p.id);
     }catch(e){alert.hidden=false;alert.textContent=e.message;}
     finally{area.inert=list.inert=false;}
   };
   draw();
+  if(saved&&selection.size!==saved.items.length){
+    alert.hidden=false;alert.textContent='转录内容有变动，已移除 '+(saved.items.length-selection.size)+' 句。请确认保留的顺序。';
+  }
 }
-
 
 // Browse one project only after an explicit choice. The request contains
 // registered identifiers and digests, never client-supplied paths.
@@ -196,7 +219,7 @@ export function reuseMedia({p,projects,request,apply,signal}){
       const terms=query.value.trim().toLowerCase();
       list.innerHTML=src?.assets.filter(a=>a.name.toLowerCase().includes(terms)).map(a=>`<label class="desk-toggle">
         <input type="checkbox" value="${esc(a.id)}" ${known.has(a.sha256)?'disabled':selected.has(a.id)?'checked':''}>
-        ${thumb(src.id,a)} <span>${esc(a.name)}</span><small>${known.has(a.sha256)?'已在工程中':kind[a.kind]}</small></label>`).join('')
+        ${thumb(src.id,a)} <span>${esc(a.name)}</span><small>${known.has(a.sha256)?'已在工程中':a.sfx?'音效':kind[a.kind]}</small></label>`).join('')
         ||(src?'<p class="help">没有匹配的素材。</p>':'');
       update();
     }

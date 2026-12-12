@@ -644,6 +644,9 @@ try{
    document.querySelector('[data-scope=lines]').click();
    document.querySelector('[data-line="0"]').click();document.querySelector('[data-line="1"]').click();
    document.querySelector('[data-order="1"][data-offset="-1"]').click();
+   const sequence=document.querySelector('.quote-order').textContent;
+   click('tab','edit');click('tab','assets');
+   truth(!document.querySelector('.quote-list').hidden&&document.querySelector('.quote-order').textContent===sequence,'刷新后恢复原句选择和顺序');
    document.querySelector('[data-join]').click();
    await wait(()=>document.querySelector('.tl-heading small')&&version()===imported.revision+1,'按句组接');
    const placed=await projectNow(),src=placed.timeline.clips.filter(c=>c.assetId===copy.id);
@@ -668,6 +671,11 @@ try{
    truth(at===Number(ruler.getAttribute('aria-valuenow')),'框选不影响播放头');
    const anchors=[...desk.querySelectorAll('.tl-clip.focus')].map(n=>n.dataset.clip);
    truth(!p.timeline.clips.some(c=>c.locked&&anchors.includes(c.id)),'跳过锁定');
+   const empty=[...desk.querySelectorAll('.tl-lane')].find(n=>!n.querySelector('.tl-clip'));
+   const blank=empty?.getBoundingClientRect()||box;
+   for(const name of ['pointerdown','pointerup'])(empty||lane).dispatchEvent(new PointerEvent(name,
+      {pointerId:905,clientX:blank.right-2,clientY:blank.top+(name==='pointerdown'?6:17),button:0,bubbles:true,cancelable:true}));
+   truth(!desk.querySelector('.tl-clip.focus')&&tool('remove').disabled,'空白框选不会留下之前的片段');
    const width=ruler.clientWidth,mouse=box.left+width*.41;
    desk.dispatchEvent(new WheelEvent('wheel',{clientX:mouse,deltaY:-55,bubbles:true,metaKey:true,cancelable:true}));
    await wait(()=>ruler.clientWidth>width,'缩放时间线');

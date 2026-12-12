@@ -1,3 +1,4 @@
+import {soundEffect} from './tracks.js';
 import {meterFrame} from './audio-meter.js';
 import {filterMedia,folders} from './library-tools.js';
 import {sectionEnvelope} from './envelopes.js';
@@ -261,7 +262,7 @@ export function mediaShelf(p,view,esc){
     return `<article draggable="true" data-media="${esc(a.id)}" title="${esc(a.name)} · 拖入时间线">
       <button class="media-preview" data-act="asset-play" data-id="${esc(a.id)}" aria-label="查看 ${esc(a.name)}">
         <img class="media-${a.kind}" src="${esc(src)}" loading="lazy" draggable="false" alt="">
-        <small>${a.kind==='image'?kind[a.kind]:time(a.duration)}</small></button>
+        <small>${a.kind==='image'?kind[a.kind]:(soundEffect(a)?'音效 · ':'')+time(a.duration)}</small></button>
       <button class="media-add" data-act="insert-here" data-id="${esc(a.id)}" title="在播放头加入 ${esc(a.name)}" aria-label="在播放头加入 ${esc(a.name)}">${icon('plus')}</button>
       <span>${index.get(a.id)?.favorite?'<b title="已收藏">★</b> ':''}${esc(a.name)}</span></article>`;
   }).join('')||`<p class="help">${all.length?'没有匹配的素材。':'导入视频、音频或图片，拖到下方时间线开始剪辑。'}</p>`;
@@ -276,5 +277,5 @@ export function mediaShelf(p,view,esc){
 }
 export function addMedia(a,start,fps,track=a.kind==='audio'?'music':'video'){
   if(!a||!(track==='video'?a.kind!=='audio':['narration','music'].includes(track)&&a.hasAudio))throw Error('请把画面拖到画面轨，声音拖到旁白或音乐轨。');
-  return {id:crypto.randomUUID(),assetId:a.id,track,start,sourceIn:0,duration:Math.max(1,Math.round((a.kind==='image'?4:a.duration)*fps)),gain:1,speed:1};
+  return {id:crypto.randomUUID(),assetId:a.id,track,start,...soundEffect(a)&&{role:'sfx'},sourceIn:0,duration:Math.max(1,Math.round((a.kind==='image'?4:a.duration)*fps)),gain:1,speed:1};
 }

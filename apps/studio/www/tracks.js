@@ -8,6 +8,8 @@ export const laneOf=c=>c.laneId??c.track;
 export const laneFor=(p,c)=>lanesOf(p).find(l=>l.id===laneOf(c));
 export const groupsOf=p=>p.timeline?.groups||[];
 export const groupOf=(p,id)=>groupsOf(p).find(g=>g.members.includes(id));
+const soundRoles=new Set(['sfx','effect','action-sound','reveal-sound']);
+export const soundEffect=a=>a?.kind==='audio'&&(soundRoles.has(a.source?.role)||soundRoles.has(a.source?.kind));
 export const audioRole=key=>key==='narration'||key==='music'||key==='video';
 export const accepts=(role,target)=>role===target||(['music','narration'].includes(role)&&['music','narration'].includes(target));
 export const isLocked=(p,c)=>!!(c?.locked||c&&laneFor(p,c)?.locked);

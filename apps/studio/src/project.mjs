@@ -1,7 +1,7 @@
 import {readRecording} from './recorded-wave.mjs';
 import {verifiedAngles} from '../www/angles.js';
 import {parseCube,digest,readCube} from './color-grade.mjs';
-import {laneFor,isLocked} from '../www/tracks.js';
+import {laneFor,isLocked,soundEffect} from '../www/tracks.js';
 import {structureOps,changeLayout,linkedMoves,checkLayout,reconcileGroups,protectTracks} from './track-edit.mjs';
 import {intentHash,validRequestId} from './request-key.mjs';
 import {validateAdjustments} from '../www/adjustments.js';
@@ -274,7 +274,7 @@ export function createStore(root=defaultRoot(),{probeMedia,onRevision}={}) {
   }
   function mediaShelf(id){
     const p=get(id);
-    return {id,revision:p.revision,assets:reusable(p).map(({id,sha256,name,size,kind,duration})=>({id,sha256,name,size,kind,duration}))};
+    return {id,revision:p.revision,assets:reusable(p).map(({id,sha256,name,size,kind,duration,source})=>({id,sha256,name,size,kind,duration,...soundEffect({kind,source})&&{sfx:true}}))};
   }
   // Media copies are independent of source edits. No timeline, voice consent,
   // paid-task metadata or project-wide preferences follow a clip to a new cut.
@@ -303,7 +303,7 @@ export function createStore(root=defaultRoot(),{probeMedia,onRevision}={}) {
         for await(const block of createReadStream(target,{signal}))hash.update(block);
         if(hash.digest('hex')!==a.sha256)throw fault('原片指纹已改变，没有复制任何素材。',422);
         const probe=await probeMedia(target,{signal});
-        const source={kind:'reused',fromProject:from,fromAsset:a.id};
+        const source={kind:'reused',fromProject:from,fromAsset:a.id,...soundEffect(a)&&{role:'sfx'}};
         for(const key of ['title','url','credit','author','license','licenseUrl','rights','sourceUrl']){
           const value=a.source?.[key];
           if(typeof value!=='string')continue;
