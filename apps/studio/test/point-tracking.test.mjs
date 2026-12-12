@@ -1,0 +1,66 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import path from 'node:path';
+import os from 'node:os';
+import {mkdtemp,rm,writeFile} from 'node:fs/promises';
+import {execFileSync} from 'node:child_process';
+import {planeImage,followPoint} from '../src/source-plane.mjs';
+import {trackedPath} from '../src/point-tracking.mjs';
+import {validCorners} from '../www/adjustments.js';
+import {framingFor} from '../www/clip-automation.js';
+import {createStore} from '../src/project.mjs';
+import {renderProjectFrame,probeMedia} from '../src/media.mjs';
+import {requiredTool,ffBase} from '../src/media-runtime.mjs';
+
+const profile={width:160,height:100,fps:24};
+const {width,height}=profile;
+function pattern(frame,occlude=false){
+  const data=Buffer.alloc(width*height,34);
+  for(let j=-10;j<10&&!occlude;j++)for(let i=-10;i<10;i++){
+    data[(50+j)*width+36+2*frame+i]=Math.max(16,Math.round(150+i*3+40*Math.sin(.57*j)+33*Math.sin(.82*i)));
+  }
+  return {frame,data};
+}
+const sample={width,height,frame:11,x:58/160,y:.5,size:.2};
+test('point tracking rejects featureless targets, stops at occlusion and handles a cut in either direction',async()=>{
+  const sequence=Array.from({length:42},(_,i)=>pattern(i,i===4||i>=30));
+  await assert.rejects(trackedPath(sequence,{...sample,x:.87}),/纹理/);
+  const path=await trackedPath(sequence,sample);
+  assert.deepEqual(path.stops,[4,30]);
+  assert.equal(path.points[0].frame,5);assert.equal(path.points.at(-1).frame,29);
+  for(const point of path.points)assert.ok(Math.abs(point.x*width-(36+point.frame*2))<=1.1);
+  await assert.rejects(trackedPath(sequence,sample,AbortSignal.abort()),{name:'AbortError'});
+});
+test('rectification rejects invalid corners and source tracking follows output frames across a time ramp',async t=>{
+  const corners=[[.16,.1],[.89,.05],[.95,.94],[.1,.97]];
+  assert.ok(validCorners(corners));
+  for(const wrong of [[[0,0],[0,1],[1,1],[1,0]],[[0,0],[1,0],[1,1],[1,1]],[[0,0],[1,0],[.1,.1],[0,1]],'foo'])
+    assert.equal(validCorners(wrong),false);
+  const dir=await mkdtemp(path.join(os.tmpdir(),'plane-')),store=createStore(dir,{probeMedia});
+  t.after(async()=>{store.close();await rm(dir,{recursive:true,force:true});});
+  const movie=path.join(dir,'src.mkv'),raw=path.join(dir,'src.gray');
+  await writeFile(raw,Buffer.concat(Array.from({length:44},(_,i)=>pattern(i).data)));
+  const ffmpeg=await requiredTool('ffmpeg');
+  const run=(...args)=>execFileSync(ffmpeg,[...ffBase,...args]);
+  run('-f','rawvideo','-video_size','160x100','-pixel_format','gray','-framerate','24','-i',raw,'-c:v','ffv1',movie);
+  const {id}=store.create({mode:'script',profile}),a=await store.addAsset(id,movie);
+  const clip={id:'a',track:'video',assetId:a.id,start:7,duration:36,sourceIn:2,
+    timeMap:{points:[{frame:0,sourceFrame:0},{frame:18,sourceFrame:12},{frame:36,sourceFrame:36}]}};
+  const p=store.apply(id,store.get(id).revision,[{op:'add',clip}]);
+  const opts={frame:25,x:64/width,y:.5,size:.2};
+  const frame=await planeImage(p,clip,opts,dir);
+  assert.equal(frame.toString('ascii',1,4),'PNG');
+  const pathData=await followPoint(p,clip,opts,dir);
+  assert.deepEqual(pathData.stops,[]);
+  assert.ok(Math.abs(pathData.points[0].x*width-40)<3);
+  assert.ok(Math.abs(pathData.points.at(-1).x*width-110)<4);
+  const framing=framingFor(pathData.points.map(k=>({...k,zoom:2})),clip.duration);
+  const next=store.apply(id,p.revision,[{op:'update',id:clip.id,changes:{framing}}]);
+  const output=path.join(dir,'frame.jpg');
+  await renderProjectFrame(next,{directory:dir,output,frame:25});
+  const pixels=run('-i',output,'-pix_fmt','gray','-f','rawvideo','-');
+  assert.ok(pixels[50*width+80]>50,'target centered');
+  const corrected=store.apply(id,next.revision,[{op:'update',id:clip.id,changes:{framing:null,pictureAdjust:{perspective:corners}}}]);
+  await renderProjectFrame(corrected,{directory:dir,output,frame:25});
+  assert.throws(()=>store.apply(id,corrected.revision,[{op:'update',id:clip.id,changes:{pictureAdjust:{perspective:'x0=movie'}}}]));
+});

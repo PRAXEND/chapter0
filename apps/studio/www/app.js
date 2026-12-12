@@ -401,6 +401,8 @@ document.addEventListener('click',e=>{
   if(e.target.closest('.open-presets'))timeline?.command('presets');
   if(e.target.closest('.open-captions'))timeline?.command('captions');
   if(e.target.closest('.clip-grade'))timeline?.command('grade');
+  const plane=e.target.closest('[data-plane]');
+  if(plane)timeline?.command(plane.dataset.plane);
   if(e.target.closest('.clip-mask'))timeline?.command('mask');});
 function mountTimeline(p){
   const onError=e=>{notice(e?.message||String(e));if(e?.status===409&&s.p?.id===p.id)reload().catch(e=>notice(e.message));};
@@ -636,7 +638,11 @@ function inspector(c){
   ${choices.length>1&&!c.soundBinding?field(canSwitchAudioTrack?'音频轨道':'所在轨道',select('clip-audio-track',choices.map(l=>[l.id,l.name+(l.locked?' · 已锁定':'')]),laneOf(c))):''}
   ${c.track==='video'&&asset?.kind==='video'?`<div class="actions clip-special">${btn('freeze','定格…','',c.id)}${btn('reverse','片段倒放','',c.id)}${asset.hasAudio?btn('detach','分离音频','',c.id):''}</div>`:''}
   <div class="actions">${!c.motion?btn('split-clip','在播放头处分割','',c.id):''}${c.assetId?btn('clip-source','查看原片区间','',c.id):''}${btn('remove','移除片段','',c.id)}${c.motion?btn('save-preview-cue','保存并预览落点','',c.id):''}</div>`)}
-  ${section('picture',adjustmentPanel(c,asset,'picture')+(video?viewportFields(c)+framingFields(c):''))}
+  ${section('picture',video?`<div class="plane-entry">
+    <button type="button" data-plane="perspective">透视校正</button>
+    <button type="button" data-plane="chroma">吸管抠色</button>
+    ${asset?.kind==='video'?'<button type="button" data-plane="follow">跟随主体</button>'+btn('process-motion','防抖与补帧…','',c.id):''}
+    </div>`+adjustmentPanel(c,asset,'picture')+viewportFields(c)+framingFields(c):'')}
   ${section('color',video||c.adjustment?`<div class="lut-pick"><span>3D 查找表</span><label class="import-pick">${icon('plus')} 导入 LUT<input type="file" id="lut-import" accept=".cube"></label></div>${adjustmentPanel(c,asset,'color').replace('<details ','<details open ')}`:'')}
   ${section('audio',sound?btn('clip-mute',c.muted?'恢复原声':'静音片段','',c.id)+adjustmentPanel(c,asset,'audio').replace('<details>','<details open>'):'')}
   ${section('text',text?`${adjustmentPanel(c,asset,'text')}
@@ -892,6 +898,30 @@ async function showDraft(project,fromFrame,focusFrame){
     player.addEventListener('loadedmetadata',()=>{player.currentTime=Math.max(0,(focusFrame-draft.fromFrame)/fps-.5);},{once:true});
   }
 }
+function processMotion(p,clip){
+  return new Promise(resolve=>{
+    const content=`<label>处理方式<select name="effect">
+      <option value="stabilize">画面防抖</option><option value="flow">运动估计补帧</option>
+      <option value="blend">相邻帧混合</option></select></label>
+      <label>平滑半径（帧）<input type="number" name="smoothing" value="15" step="1" min="1" max="100" required></label>
+      <small class="help" role="status"></small>
+      <small class="help">按当前片段的 ${clip.duration} 帧和速度曲线生成工程副本，保留同期声。完成后可撤销回原片。</small>`;
+    const d=sheet({title:'防抖与补帧',content,confirm:'生成并替换',init:f=>{
+      const radius=f.elements.smoothing;
+      const describe=()=>{
+        const kind=f.elements.effect.value;
+        radius.disabled=kind!=='stabilize';radius.parentElement.hidden=radius.disabled;
+        f.querySelector('[role=status]').textContent={
+          stabilize:'先分析运动，再平滑抖动，边缘会自动裁切。平滑半径越大，保留的快速运镜越少。',
+          flow:'适合已经减速或帧率低于 '+p.profile.fps+' fps 的镜头。计算较慢，快速遮挡可能出现重影或形变。',
+          blend:'通过叠合相邻帧平滑慢动作。速度较快，运动边缘可能出现重影。'
+        }[kind];
+      };
+      f.oninput=describe;describe();
+    },submit:f=>resolve({kind:f.elements.effect.value,smoothing:f.elements.smoothing.valueAsNumber})});
+    d.addEventListener('close',()=>resolve(null),{once:true});
+  });
+}
 function holdFrame(p,clip,frame){
   return new Promise(resolve=>{
     const fps=p.profile.fps,max=fps*86400-frame;
@@ -948,20 +978,22 @@ async function runAction(act,id){
    const j=s.jobs.find(job=>job.id===id);
    await api('/api/jobs/'+id+'/resume',{approvedSequenceHash:j.approval.hash});return again();}
  case 'resume':await api('/api/jobs/'+id+'/resume',{confirmRetry:true});return again();
- case 'reverse':case 'freeze':{
+ case 'reverse':case 'freeze':case 'process-motion':{
     const controller=new AbortController(),frame=playhead();
     transport?.pause?.();
-    const options=act==='freeze'?await holdFrame(p,p.timeline.clips.find(c=>c.id===id),frame):{};
+    const clip=p.timeline.clips.find(c=>c.id===id);
+    const options=act==='freeze'?await holdFrame(p,clip,frame):act==='process-motion'?await processMotion(p,clip):{};
     if(!options||!stillHere())return;
     const box=document.createElement('div');box.className='derive-status';
     const cancel=document.createElement('button');cancel.type='button';cancel.textContent='取消';cancel.onclick=()=>controller.abort();
-    box.append(act==='reverse'?'正在分段倒放画面与原声…':'正在提取定格画面…',cancel);document.body.append(box);
+    const effect=({stabilize:'画面防抖',flow:'运动补帧',blend:'帧混合'})[options.kind];
+    box.append(effect?'正在处理'+effect+'…':act==='reverse'?'正在分段倒放画面与原声…':'正在提取定格画面…',cancel);document.body.append(box);
     try{
       const result=await commitTimeline(p,()=>api('/api/projects/'+urlPart(p.id)+'/derive',
         {baseRevision:p.revision,clipId:id,frame,kind:act,...options},{signal:controller.signal}));
       if(!stillHere()||!currentResult(result.project))return;
       s.p=result.project;s.clip=result.clipId;draw();await pickClip(s.clip,false);
-      notice(act==='reverse'?'已倒放所选区间，保留原素材。':options.placement==='overlay'?'已叠加定格画面，原声继续。':'已插入定格并移动后续片段。');
+      notice(effect?effect+'已完成。已保留原素材，可撤销。':act==='reverse'?'已倒放所选区间，保留原素材。':options.placement==='overlay'?'已叠加定格画面，原声继续。':'已插入定格并移动后续片段。');
     }catch(error){if(controller.signal.aborted){if(stillHere())notice('已取消本次处理。');return;}throw error;}
     finally{box.remove();}
     return;

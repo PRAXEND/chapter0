@@ -1,6 +1,7 @@
 import {channels,localKeys,editEnvelope,moveAnchor} from './envelopes.js';
 import {libraryRoom,presetRoom} from './library-room.js';
 import {copyAttributes} from './library-tools.js';
+import {planeEditor} from './plane-editor.js';
 import {cameraRoom} from './camera-room.js';
 import {captionRoom} from './caption-room.js';
 import {colorRoom} from './color-room.js';
@@ -385,6 +386,11 @@ export function timelineView({root,p,view,title,seek,select,commit,action,player
     }
     if(id==='captions'){
       player()?.pause();return captionRoom(context,byId.get(selected),format,parseTimecode,jump);
+    }
+    if(['perspective','chroma','follow'].includes(id)){
+      const c=byId.get(selected);
+      if(c?.track==='video'&&!locked(c)){player()?.pause();return planeEditor(context,c,id);}
+      return;
     }
     if(id==='mask'||id==='grade'){
       const c=byId.get(selected);

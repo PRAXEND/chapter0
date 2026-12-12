@@ -305,6 +305,18 @@ try{
    compare('discard').click();viewer.hidePopover();
    truth(!document.querySelector('.ref-picture canvas')&&version()===beforeGuide,'参考帧仅驻留内存，不更改工程');
    ok('三分线、画面参考与分隔线、清除参考');
+   for(const mode of ['perspective','chroma']){
+     document.querySelector('[data-property-mode=picture]').click();
+     document.querySelector('[data-plane='+mode+']').click();
+     await wait(()=>editor()?.querySelector('.plane-source img')?.naturalWidth&&editor()?.querySelector('.plane-preview img')?.naturalWidth,'原片与合成画面',15000);
+     const surface=editor().querySelector('.plane-source');
+     surface.dispatchEvent(new KeyboardEvent('keydown',{key:'ArrowRight',shiftKey:true,bubbles:true}));
+     const result=await committed(()=>editor().querySelector('.primary').click(),'画面校正');
+     const data=result.timeline.clips.find(c=>c.id==='monitor-source').pictureAdjust;
+     truth(mode==='perspective'?data.perspective[0][0]>0:/^#[0-9a-f]{6}$/.test(data.keyColor),'校正坐标或取色生效');
+     await uncommit('撤回校正');await selectSource();
+   }
+   ok('透视编辑、像素取色与合成预览');
  }
  const revisionBefore=version();
  input('fx-brightness',35);input('fx-contrast',10);input('fx-rotate',90);

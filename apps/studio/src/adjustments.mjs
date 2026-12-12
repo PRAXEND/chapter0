@@ -5,7 +5,7 @@ export function transformSource(asset,a){
   const filters=[];
   let {width,height}=asset;
   const even=v=>2*Math.floor(v/2);
-  if(a.left||a.right||a.top||a.bottom||a.rotate||a.mirrorX||a.mirrorY){
+  if(a.left||a.right||a.top||a.bottom||a.rotate||a.mirrorX||a.mirrorY||a.perspective){
     if(asset.pixelAspect&&asset.pixelAspect!==1){
       width=Math.max(2,even(width*asset.pixelAspect));
       filters.push('scale='+width+':'+height,'setsar=1');
@@ -23,6 +23,13 @@ export function transformSource(asset,a){
     if(a.rotate===180)filters.push('hflip','vflip');
     if(a.mirrorX)filters.push('hflip');
     if(a.mirrorY)filters.push('vflip');
+    if(a.perspective){
+      const values=[0,1,3,2].flatMap((k,i)=>{
+        const [x,y]=a.perspective[k];
+        return ['x'+i+'=W*'+x.toFixed(8),'y'+i+'=H*'+y.toFixed(8)];
+      });
+      filters.push('perspective=sense=source:interpolation=cubic:'+values.join(':'));
+    }
     asset={...asset,width,height,pixelAspect:1};
   }
   return {asset,filters};

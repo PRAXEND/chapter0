@@ -17,6 +17,16 @@ export const audioRanges={
 export const blendModes={normal:'正常',multiply:'正片叠底',screen:'滤色',overlay:'叠加',softlight:'柔光',hardlight:'强光',addition:'相加',darken:'变暗',lighten:'变亮',difference:'差值',exclusion:'排除'};
 export const hasAlpha=c=>!!(hasMotion(c)||c.pictureAdjust?.blend&&c.pictureAdjust.blend!=='normal'||c.mask||c.pictureAdjust?.keyColor||(c.pictureAdjust?.opacity??100)<100);
 const bool=v=>typeof v==='boolean',clock=v=>Number.isSafeInteger(v)&&v>=0&&v<=86400*60;
+export const rectangleCorners=()=>[[0,0],[1,0],[1,1],[0,1]];
+export function validCorners(corners){
+  if(!Array.isArray(corners)||corners.length!==4||!corners.every(p=>Array.isArray(p)&&p.length===2&&
+    p.every(v=>Number.isFinite(v)&&v>=0&&v<=1)))return false;
+  // A strictly convex, clockwise quad prevents a self-crossing or nearly singular homography.
+  return corners.every(([x,y],i)=>{
+    const [u,v]=corners[(i+1)%4],[s,t]=corners[(i+2)%4];
+    return (u-x)*(t-y)-(v-y)*(s-x)>.002;
+  });
+}
 function fields(obj,ranges,extra){
   if(typeof obj!=='object'||Array.isArray(obj))throw Error('请使用片段调整参数。');
   for(const [k,v] of Object.entries(obj)){
@@ -41,7 +51,7 @@ export function validateAdjustments(c,asset){
   }
   if(p!=null){
     if(c.track!=='video'&&!c.adjustment)throw Error('画面参数只适用于画面轨。');
-    fields(p,pictureRanges,{look:validLook,blend:v=>typeof v==='string'&&Object.hasOwn(blendModes,v),mirrorX:bool,mirrorY:bool,rotate:v=>[0,90,180,270].includes(v),keyColor:v=>typeof v==='string'&&/^#[0-9a-f]{6}$/i.test(v)});
+    fields(p,pictureRanges,{perspective:validCorners,look:validLook,blend:v=>typeof v==='string'&&Object.hasOwn(blendModes,v),mirrorX:bool,mirrorY:bool,rotate:v=>[0,90,180,270].includes(v),keyColor:v=>typeof v==='string'&&/^#[0-9a-f]{6}$/i.test(v)});
     if((p.left||0)+(p.right||0)>95||(p.top||0)+(p.bottom||0)>95)throw Error('裁剪后每边至少保留 5%。');
   }
   if(a!=null){

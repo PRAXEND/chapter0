@@ -1,16 +1,17 @@
+import {bakeMotion,processNames} from './bake-motion.mjs';
 import {placeMedia} from '../www/splice.js';
 import {sample,localKeys} from '../www/envelopes.js';
 import {laneFor,isLocked} from '../www/tracks.js';
 import path from 'node:path';
 import {writeFile,unlink} from 'node:fs/promises';
 import {randomUUID} from 'node:crypto';
-import {buildVisualInput,audioDecode,probeMedia} from './media.mjs';
+import {buildVisualInput,audioDecode,probeMedia,verifyOriginal} from './media.mjs';
 import {inputArgs,ffBase,requiredTool,scratch,mediaSlot,run} from './media-runtime.mjs';
 import {curveRuns,sourceAt,blendKeys,focusKeys} from '../www/clip-automation.js';
 import {fault} from './project.mjs';
 
 // Bake only source timing. Geometry, grading, masks, fades and gain stay editable.
-async function bake(clip,asset,profile,kind,frame,dir,signal){
+async function bake(clip,asset,profile,kind,frame,dir,signal,smoothing){
   const ffmpeg=await requiredTool('ffmpeg');
   const fps=profile.fps;
   const width=Math.max(2,2*Math.round(asset.width*(asset.pixelAspect||1)/2)),height=Math.max(2,2*Math.round(asset.height/2));
@@ -23,6 +24,7 @@ async function bake(clip,asset,profile,kind,frame,dir,signal){
     await run(ffmpeg,[...ffBase,...args,'-filter_complex',chain,'-map','[v0]','-frames:v','1','-threads','1',out],{signal});
     return out;
   }
+  if(kind!=='reverse')return bakeMotion(clean,asset,size,kind,smoothing,ffmpeg,dir,signal);
   // FFmpeg's reverse filter buffers every frame. Work backwards in short pieces
   // capped at ~96 MiB of decoded 4:2:0, with PCM boundaries on the project clock.
   const chunk=Math.max(1,Math.min(fps*4,Math.floor(96*1024**2/(1.5*width*height))));
@@ -73,11 +75,11 @@ async function bake(clip,asset,profile,kind,frame,dir,signal){
   return out;
 }
 
-export async function deriveClip(store,p,{baseRevision,clipId,kind,frame,placement='overlay',length},signal){
+export async function deriveClip(store,p,{baseRevision,clipId,kind,frame,placement='overlay',length,smoothing=15},signal){
   const c=p.timeline.clips.find(c=>c.id===clipId);
   const asset=p.assets.find(a=>a.id===c?.assetId);
   if(p.revision!==baseRevision||!c||isLocked(p,c))throw fault('片段已改变或锁定，请重新选择。',409);
-  if(c.track!=='video'||asset?.kind!=='video'||!['freeze','reverse'].includes(kind))throw fault('请选择录像片段。');
+  if(c.track!=='video'||asset?.kind!=='video'||!['freeze','reverse',...Object.keys(processNames)].includes(kind))throw fault('请选择录像片段。');
   const frozen=kind==='freeze';
   if(frozen&&(!Number.isSafeInteger(frame)||frame<c.start||frame>=c.start+c.duration))throw fault('请将播放头定位到片段内。');
   const id=frozen?randomUUID():c.id;
@@ -101,10 +103,11 @@ export async function deriveClip(store,p,{baseRevision,clipId,kind,frame,placeme
     if(plan.at(-1).clip.layer>10000)throw fault('请先降低已有画面的层级。');
   }
   return mediaSlot(()=>scratch(store.paths(p.id).cache,async dir=>{
-    const file=await bake(c,asset,p.profile,kind,frame,dir,signal);
-    const source={name:(frozen?'定格 · ':'倒放 · ')+path.parse(asset.name).name+path.extname(file),derivedFrom:asset.id,kind,
+    await verifyOriginal(asset,signal);
+    const file=await bake(c,asset,p.profile,kind,frame,dir,signal,smoothing);
+    const source={name:((processNames[kind]||(frozen?'定格':'倒放'))+' · ')+path.parse(asset.name).name+path.extname(file),derivedFrom:asset.id,kind,
       originalHash:asset.sha256,sourceIn:sourceAt(c,frozen?frame-c.start:0),sourceEnd:sourceAt(c,frozen?frame-c.start+1:c.duration),
-      fps:p.profile.fps,originalClip:c.id,originalRevision:p.revision};
+      fps:p.profile.fps,...(kind==='stabilize'&&{smoothing}),originalClip:c.id,originalRevision:p.revision};
     const {asset:added,revision}=await store.addAsset(p.id,file,source,{baseRevision,signal});
     signal?.throwIfAborted();
     if(frozen)plan.at(-1).clip.assetId=added.id;

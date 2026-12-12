@@ -148,7 +148,7 @@ function pictureSpans(clips, length, fromFrame, toFrame, profile) {
 const rounded = n => String(Number(n.toFixed(7)));
 const videoEncode = ['-an', '-c:v', 'libx264', '-pix_fmt', 'yuv420p', '-preset', 'ultrafast', '-crf', '16', '-threads', '2'];
 
-export function buildVisualInput(clip, span, asset, profile, index) {
+export function buildVisualInput(clip, span, asset, profile, index, interpolation) {
   const { width, height, fps } = profile;
   const sampled=clip.timeMap?curveRuns(clip).find(c=>c.start<=span.start&&span.start<c.start+c.duration):clip;
   const rate = sampled.speed ?? 1;
@@ -167,7 +167,12 @@ export function buildVisualInput(clip, span, asset, profile, index) {
   const view = [...transformed.filters,clip.framing ? framingFilter(clip, asset, profile, span.start) : square + size,
     ...(clip.pictureAdjust?.keyColor?[]:grade(clip.pictureAdjust))].join(',');
   const fx=shakeFilter(clip,span.start,profile);
-  const chain = `[${index}:v:0]setpts=(PTS-STARTPTS)/${rounded(rate)},fps=${fps},tpad=stop_mode=clone:stop=-1,trim=start_frame=${skip}:end_frame=${skip + span.duration},setpts=N/(${fps}*TB),${view}${fx?','+fx:''},setsar=1,format=yuv420p[v${index}]`;
+  const interpolate=interpolation&&['blend','flow'].includes(interpolation);
+  // Padding the original end lets the motion estimator see its look-ahead frames.
+  // A fine time base is needed here so a fractional speed retains subframe phase.
+  const pre=interpolate?'tpad=stop_mode=clone:stop=4,settb=AVTB,':'';
+  const rateFilter=interpolate?'minterpolate=fps='+fps+':mi_mode='+(interpolation==='blend'?'blend':'mci:mc_mode=aobmc:me_mode=bidir:vsbmc=1'):'fps='+fps;
+  const chain = `[${index}:v:0]${pre}setpts=(PTS-STARTPTS)/${rounded(rate)},${rateFilter},tpad=stop_mode=clone:stop=-1,trim=start_frame=${skip}:end_frame=${skip + span.duration},setpts=N/(${fps}*TB),${view}${fx?','+fx:''},setsar=1,format=yuv420p[v${index}]`;
   return { args, chain };
 }
 
