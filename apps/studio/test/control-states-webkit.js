@@ -286,6 +286,21 @@ try{
    truth(keyResult.qualifier.invert===true&&!keyResult.previewMatte,'实际保存没有黑白选区');
    await uncommit('撤回调色');await selectSource();
    ok('可编辑曲线、钢笔叠加、分色调色及逐项撤销');
+   {
+     document.querySelector('[data-property-mode=picture]').click();
+     document.querySelector('.clip-canvas').click();await wait(()=>editor()?.querySelector('.position-layers')?.clientWidth,'画面构图');
+     const form=editor(),stage=form.querySelector('.position-layers'),panel=stage.getBoundingClientRect();
+     form.querySelector('[data-rect=topRight]').click();
+     const ev=(event,x)=>new PointerEvent(event,{bubbles:true,pointerId:927,clientX:panel.left+x*panel.width,clientY:panel.top+.2*panel.height,button:0});
+     stage.querySelector('.layout-box').dispatchEvent(ev('pointerdown',.75));stage.dispatchEvent(ev('pointermove',.56));stage.dispatchEvent(ev('pointerup',.56));
+     form.querySelector('[data-grid=my]').click();
+     await wait(()=>form.querySelector('.draw-frame img').naturalWidth,'构图预览',15000);
+     const final=await committed(()=>form.querySelector('button.primary').click(),'应用窗口位置');
+     const row=final.timeline.clips.find(x=>x.id==='monitor-source');
+     truth(row.fit==='cover'&&row.viewport.width===.32&&Math.abs(row.viewport.y-.34)<.001&&Math.abs(row.viewport.x-.45)<.04,'拖动画中画并垂直居中');
+     await uncommit('撤回分屏');await selectSource();
+     ok('在画布上设置画中画、拖拽、吸附与逐帧合成');
+   }
    el('camera-switch').click();
    await wait(()=>editor()?.querySelectorAll('[data-camera]').length===2,'打开多机位');
    const form=editor(),cam=n=>form.querySelector('[data-camera="'+n+'"]');

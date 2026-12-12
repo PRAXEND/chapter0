@@ -10,6 +10,7 @@ import {maskEditor} from './mask-editor.js';
 import {envelopeEditor} from './envelope-editor.js';
 import {precisionEditor} from './precision.js';
 import {displayOptions} from './workspace.js';
+import {canvasRoom} from './canvas-room.js';
 import {graphicRoom} from './graphic-room.js';
 import {lanesOf,laneOf,groupsOf,activeClips,isLocked,targetLane,linkedIds,groupSelection,timelineRows,dropLane} from './tracks.js';
 import {laneHead,laneEditor,markerEditor,groupEditor} from './track-panel.js';
@@ -457,6 +458,10 @@ export function timelineView({record,root,p,view,title,seek,select,commit,action
   }
   function command(id,detail){
     if(buttons[id]?.disabled||dead)return;
+    if(id==='canvas'){
+      const c=byId.get(selected);player()?.pause();
+      return canvasRoom(context,c?.track==='video'?c:null,format);
+    }
     if(id==='graphics'||id==='editGraphic'){
       const layer=byId.get(selected);
       if(id==='editGraphic'&&(!layer||layer.track!=='graphic'||layer.adjustment||layer.motion))return;
@@ -644,7 +649,7 @@ export function timelineView({record,root,p,view,title,seek,select,commit,action
     const groupItems=group&&group.members.every(k=>ids.has(k))||group&&view.isolated===group.id?
       [['isolate',view.isolated===group.id?'完成组内编辑':'展开编辑成员'],['group-settings','组属性…'],['unlink','解除关联']]:
       ids.size>1?[['link','关联片段'],['compound','创建复合片段']]:[];
-    for(const [key,label] of [...groupItems,['split','在播放头分割'],['copy','复制'],['paste','粘贴到播放头'],['keyframes','编辑关键帧…'],['styleCopy','复制片段属性'],['stylePaste','粘贴属性到所选'],['detach','分离音频'],['ripple','同轨波纹删除'],['remove','删除']]){
+    for(const [key,label] of [...groupItems,...(byId.get(id).track==='video'?[['canvas','构图与分屏…']]:[]),['split','在播放头分割'],['copy','复制'],['paste','粘贴到播放头'],['keyframes','编辑关键帧…'],['styleCopy','复制片段属性'],['stylePaste','粘贴属性到所选'],['detach','分离音频'],['ripple','同轨波纹删除'],['remove','删除']]){
       const b=document.createElement('button');b.type='button';b.textContent=label;b.disabled=key==='styleCopy'?!!(byId.get(id).motion||byId.get(id).shape):key==='stylePaste'?!selectedClips().every(canPasteStyle):buttons[key]?.disabled??(key!=='isolate'&&selectedClips().some(locked));
       b.onclick=guard(()=>{closeMenu();return command(key);});menu.append(b);
     }

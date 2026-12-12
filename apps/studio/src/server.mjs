@@ -26,6 +26,7 @@ import {planeImage,followPoint} from './source-plane.mjs';
 import {validFraming} from './framing.mjs';
 import {deriveClip} from './derived-media.mjs';
 import {validateAdjustments} from '../www/adjustments.js';
+import {canvasChanges} from '../www/canvas-tools.js';
 import {compileGraphic} from '../www/graphic-layer.js';
 import {createStore,defaultRoot,fault,sortClips,validateClip} from './project.mjs';
 import {createQueue} from './jobs.mjs';
@@ -140,7 +141,7 @@ export async function startStudio({root=defaultRoot(),port=0,legacyRoot,dependen
       }
       if(parts[0]!=='api'){
         const name=url.pathname==='/'?'index.html':url.pathname.slice(1);
-        const pageFiles=['index.html','app.js','motion-clock.js','timeline-player.js','timeline.js','studio.css','timeline.css','workbench.css','guide.js','guide-data.js','guide-controls.js','control-state.js','clip-automation.js','advanced-inspector.js','advanced-inspector.css','adjustments.js','desk.js','splice.js','workspace.js','tracks.js','track-panel.js','precision.js','monitor-tools.js','monitor-guides.js','plane-editor.js','voice-room.js','voice-input.js','punch-processor.js','envelopes.js','envelope-editor.js','mask-editor.js','frame-tools.js','color-grade.js','color-room.js','caption-room.js','captions.js','library-tools.js','library-room.js','export-model.js','export-room.js','audio-meter.js','clip-rhythm.js','rhythm-room.js','style-desk.js','settings-desk.js','media-page.js','angles.js','graphic-layer.js','graphic-room.js','camera-room.js','glass.css'];
+        const pageFiles=['index.html','app.js','motion-clock.js','timeline-player.js','timeline.js','studio.css','timeline.css','workbench.css','guide.js','guide-data.js','guide-controls.js','control-state.js','clip-automation.js','advanced-inspector.js','advanced-inspector.css','adjustments.js','desk.js','splice.js','workspace.js','tracks.js','track-panel.js','precision.js','monitor-tools.js','monitor-guides.js','plane-editor.js','voice-room.js','voice-input.js','punch-processor.js','envelopes.js','envelope-editor.js','mask-editor.js','frame-tools.js','color-grade.js','color-room.js','caption-room.js','captions.js','library-tools.js','library-room.js','export-model.js','export-room.js','audio-meter.js','clip-rhythm.js','rhythm-room.js','style-desk.js','settings-desk.js','media-page.js','angles.js','graphic-layer.js','graphic-room.js','canvas-tools.js','canvas-room.js','camera-room.js','glass.css'];
         const helpImage=/^guide\/(new|edit|inspector|advanced|assets|style|settings|deliver|tools|blind)\.jpg$/.test(name);
         if((!pageFiles.includes(name)&&!helpImage)||method!=='GET')throw fault('页面不存在。',404);
         res.setHeader('Content-Type',helpImage?'image/jpeg':name.endsWith('.css')?'text/css; charset=utf-8':name.endsWith('.js')?'text/javascript; charset=utf-8':'text/html; charset=utf-8');
@@ -309,7 +310,7 @@ export async function startStudio({root=defaultRoot(),port=0,legacyRoot,dependen
             return json(res,await playback.describe(p,{revision:integer('revision'),frame:integer('frame'),mode:url.searchParams.get('mode'),quality:url.searchParams.get('quality'),signal:cancel.signal}));
           }finally{res.off('close',aborted);}
         }
-        if(['derive','adjust-frame','graphic-frame','plane-image','track-point'].includes(action)&&!part&&method==='POST'){
+        if(['derive','adjust-frame','graphic-frame','canvas-frame','plane-image','track-point'].includes(action)&&!part&&method==='POST'){
           const b=await readJson(req),controller=new AbortController(),signal=controller.signal;
           const abort=()=>{if(!res.writableEnded)controller.abort();};
           res.once('close',abort);
@@ -319,7 +320,15 @@ export async function startStudio({root=defaultRoot(),port=0,legacyRoot,dependen
               const result=await deriveClip(store,p,b,signal);
               return json(res,{project:disclose(result.project),clipId:result.id});
             }
-            if(action==='graphic-frame'){
+            if(action==='canvas-frame'){
+              try{
+                const from=new Map(p.timeline.clips.map(c=>[c.id,c]));
+                for(const change of canvasChanges(p,b.frame,b.windows)){
+                  const layer=from.get(change.id);
+                  Object.assign(layer,change.changes);validateClip(layer,p);
+                }
+              }catch(e){throw fault(e.message);}
+            }else if(action==='graphic-frame'){
               try{
                 const {clip}=compileGraphic(p,b.graphic);
                 validateClip(clip,p);

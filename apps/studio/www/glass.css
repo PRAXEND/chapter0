@@ -1524,3 +1524,65 @@ dialog.editor-sheet.export-room {width:890px;max-width:95vw;max-height:94dvh}
  .pref-index .pref-format,.pref-index .pref-review {display:none}
  .page.settings-page .pref-content {max-height:none}
 }
+
+.plane-entry .clip-canvas {flex:1 0 100%}
+.editor-sheet:has(.canvas-room){width:1050px;max-width:96vw;max-height:97dvh;padding:16px 19px}
+.canvas-room {display:grid;gap:16px;height:clamp(342px,96dvh - 145px,589px);grid-template-columns:minmax(0,1fr) 274px}
+.layout-stage,.layout-fields {min-height:0;min-width:0}
+.layout-stage {display:grid;grid-template-rows:auto minmax(140px,1fr) auto;gap:9px}
+.canvas-room header {display:flex;align-items:center;gap:6px}
+.canvas-room header span {margin-right:auto;color:var(--muted);font:11px ui-monospace,monospace}
+.canvas-room button,.canvas-room select {min-height:28px;padding:4px 8px;border-radius:9px;min-width:0;font-size:12px}
+.canvas-room button[aria-pressed=true]{background:var(--highlight);color:var(--glow);border-color:color-mix(in srgb,var(--glow) 43%,transparent)}
+.layout-stage .draw-frame {overflow:visible}
+.layout-stage .draw-bed {padding:0;overflow:visible}
+.layout-stage header span:before {content:'·  '}
+.layout-stage small {font-size:11px}
+.position-layers {position:absolute;left:0;width:100%;touch-action:none;user-select:none;cursor:crosshair}
+.position-layers:focus-visible {outline:1px solid var(--glow);outline-offset:3px}
+.position-layers.grid-on {background:linear-gradient(90deg,transparent calc(100% - .85px),#fff6 100%) 0 0/33.33333% 100%,linear-gradient(0deg,transparent calc(100% - .85px),#fff6 100%) 0 0/100% 33.33333%;box-shadow:0 0 0 1px #fffa}
+.layout-box {position:absolute;cursor:move;outline:1.5px solid #a6f7d5;box-shadow:0 0 3px 1.6px #08171666}
+.layout-box i {position:absolute;border-radius:3px;transform:translate(-50%,-50%);width:11px;height:11px;box-shadow:0 0 0 1px #142c2eb0,0 1px 3px #0005;background:#f7fffa}
+.layout-box i:hover {background:#89ffcf}
+.layout-box i[data-size*=n] {top:0}
+.layout-box i[data-size*=s] {top:100%}
+.layout-box i[data-size*=w] {left:0}
+.layout-box i[data-size*=e] {left:100%}
+.layout-box :is([data-size=n],[data-size=s]) {left:50%;cursor:ns-resize;height:8px;width:17px}
+.layout-box :is([data-size=w],[data-size=e]) {top:50%;cursor:ew-resize;height:17px;width:8px}
+.layout-box :is([data-size=nw],[data-size=se]) {cursor:nwse-resize}
+.layout-box :is([data-size=ne],[data-size=sw]) {cursor:nesw-resize}
+.layout-picks {display:grid;grid-template-columns:repeat(9,minmax(0,1fr));gap:4px}
+.layout-picks button {padding:10px 0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:6px;font-size:11px;color:var(--subtle);border-color:var(--line)}
+.layout-picks span {display:block;align-self:center;margin:auto;width:30px;height:20px;border:1px solid var(--muted);border-radius:4px;position:relative;overflow:hidden}
+.layout-picks i {position:absolute;background:var(--glow);opacity:.72;border-radius:1px}
+.layout-fields {border-radius:15px;display:flex;flex-direction:column;gap:12px;overflow:auto;background:var(--well);padding:13px}
+.layout-fields>* {flex:none}
+.layout-fields b {font-size:13px}
+.layout-fields small {color:var(--muted)}
+.pane-stack {display:grid;align-content:start;gap:4px;max-height:165px;overflow:auto}
+.pane-stack button {display:flex;align-items:center;gap:7px;text-align:left;justify-content:flex-start;padding:7px 8px;font-weight:400}
+.pane-stack button strong {font-size:12px;font-weight:480;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;margin-right:auto}
+.pane-stack button small {flex:none;text-overflow:ellipsis;max-width:36%;white-space:nowrap;overflow:hidden}
+.pane-stack button span {font:11px ui-monospace,monospace;opacity:.74}
+.pane-controls,.pane-layouts {display:grid;gap:9px;border-top:1px solid var(--edge);padding-top:12px}
+.pane-controls .draw-row {gap:5px;align-items:end}
+.pane-controls button {min-height:32px}
+.pane-controls .draw-row label {flex:1.6}
+.pane-controls [data-grid=restore] {flex:.75}
+.pane-dimensions {display:grid;grid-template-columns:1fr 1fr;gap:9px}
+.pane-dimensions :is(label,input) {min-width:0}
+.pane-stack:has(:nth-child(3)) {max-height:clamp(82px,100dvh - 565px,158px)}
+@media(max-height:685px){
+ .canvas-room .layout-fields {gap:7px;padding:10px}
+ .canvas-room .pane-dimensions {gap:5px}
+ .canvas-room :is(.pane-controls,.pane-layouts){gap:6px;padding-top:7px}
+}
+.pane-dimensions input {min-height:29px;padding:5px 8px}
+@media(max-width:900px),(max-height:630px){
+  .canvas-room {grid-template-columns:minmax(0,1fr) 246px;gap:12px}
+  .canvas-room header :is(span,small){font-size:10px}
+  .canvas-room button {font-size:11px;padding:4px 3px}
+  .layout-picks span {width:23px;height:16px}
+  .layout-fields {padding:10px;gap:8px}
+}

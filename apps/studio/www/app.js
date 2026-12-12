@@ -412,6 +412,7 @@ document.addEventListener('click',e=>{
   if(e.target.closest('.open-library'))timeline?.command('library',{reload});
   if(e.target.closest('.open-presets'))timeline?.command('presets');
   if(e.target.closest('.open-captions'))timeline?.command('captions');
+  if(e.target.closest('.clip-canvas'))timeline?.command('canvas');
   if(e.target.closest('.clip-grade'))timeline?.command('grade');
   const plane=e.target.closest('[data-plane]');
   if(plane)timeline?.command(plane.dataset.plane);
@@ -682,6 +683,7 @@ function inspector(c){
   ${c.track==='video'&&asset?.kind==='video'?`<div class="actions clip-special">${btn('freeze','定格…','',c.id)}${btn('reverse','片段倒放','',c.id)}${asset.hasAudio?btn('detach','分离音频','',c.id):''}</div>`:''}
   <div class="actions">${!c.motion?btn('split-clip','在播放头处分割','',c.id):''}${c.assetId?btn('clip-source','查看原片区间','',c.id):''}${btn('remove','移除片段','',c.id)}${c.motion?btn('save-preview-cue','保存并预览落点','',c.id):''}</div>`)}
   ${section('picture',video?`<div class="plane-entry">
+    <button type="button" class="clip-canvas">${icon('picture')}构图与分屏</button>
     <button type="button" data-plane="perspective">透视校正</button>
     <button type="button" data-plane="chroma">吸管抠色</button>
     ${asset?.kind==='video'?'<button type="button" data-plane="follow">跟随主体</button>'+btn('process-motion','防抖与补帧…','',c.id):''}
