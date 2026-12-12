@@ -80,3 +80,17 @@ test('master compositing keeps 10-bit video outside a v8 motion title',{skip:pro
   assert.equal(new Set(shadow).size,shadow.length);
   assert.ok(values.some((value,i)=>Math.abs(value-64-i)>24));
 });
+
+test('a 10-bit wipe retains each source luma step on both sides of the moving cut',async t=>{
+  const {base,samples,exportClips}=await stairs(t);
+  const mov=await exportClips([{...base,duration:8},{...base,id:'flipped',start:4,sourceIn:4,layer:1,
+    duration:8,pictureAdjust:{mirrorX:true},transition:{type:'wipe-right',duration:4}}]);
+  for(const frame of [4,5,6]){
+    const values=samples(mov,frame);
+    for(let i=0;i<864;i++){
+      const x=i%32;
+      const expected=x<8*(frame-3)?64+i+31-2*x:64+i;
+      assert.equal(values[i],expected,'frame '+frame+' at staircase '+i);
+    }
+  }
+});

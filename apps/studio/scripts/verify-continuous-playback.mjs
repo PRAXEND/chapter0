@@ -8,7 +8,7 @@ import {editorMonitor} from '../test/editor-playback-webkit.js';
 import {execFile,execFileSync} from 'node:child_process';
 import assert from 'node:assert/strict';
 import path from 'node:path';
-import {mkdtemp,rm,writeFile} from 'node:fs/promises';
+import {mkdtemp,rm,stat,writeFile} from 'node:fs/promises';
 import os from 'node:os';
 import * as media from '../src/media.mjs';
 import {ffBase,requiredTool} from '../src/media-runtime.mjs';
@@ -79,10 +79,30 @@ try{
      assert.equal(store.get(id).revision,p.revision);
    });
  }
+ let firstWindow,lastWindow;
  if(!cold)for(let frame=0;frame<1800;frame+=180){
    const d=await run('prepare-'+frame,()=>player.describe(p,{revision:p.revision,frame,mode:'append',quality,signal}));
    if(uhd&&quality==='auto')assert.equal(d.proxyCount,n);
    assert.deepEqual([d.fromFrame,d.toFrame],[frame,frame+180]);
+   firstWindow??=d;
+   lastWindow=d;
+ }
+ if(!cold&&!uhd){
+   // A tail-only subtitle edit used to rebuild the entire head. Test the
+   // actual file identity and payload, not just the descriptor name.
+   const file=d=>path.join(store.paths(p.id).cache,'drafts',d.name);
+   const receipt=async d=>{
+     const s=await stat(file(d),{bigint:true});
+     return [s.dev,s.ino,s.mtimeNs,await media.fileHash(file(d))];
+   };
+   const before=await receipt(firstWindow);
+   p=store.apply(id,p.revision,[{op:'update',id:'text9',changes:{text:'片尾字幕换字'}}]);
+   const again=await run('reopen-head-after-54s-edit',()=>player.describe(p,{revision:p.revision,frame:0,mode:'play',quality,signal}));
+   assert.equal(again.name,firstWindow.name);
+   assert.notEqual(again.url,firstWindow.url);
+   assert.deepEqual(await receipt(again),before);
+   const tail=await run('update-tail-only',()=>player.describe(p,{revision:p.revision,frame:1620,mode:'append',quality,signal}));
+   assert.notEqual(tail.name,lastWindow.name);
  }
  const json=JSON.stringify({id:p.id,timeline:p.timeline,profile:p.profile,revision:p.revision,assets:p.assets.map(({path,...a})=>a)});
  const scriptFile=path.join(dir,'check.js'),helper=path.join(dir,'probe');

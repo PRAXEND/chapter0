@@ -1,7 +1,7 @@
 import path from 'node:path';
 import {mkdir,statfs,lstat,readFile,writeFile,rename,unlink,realpath} from 'node:fs/promises';
 import {createHash} from 'node:crypto';
-import {ffBase,run,requiredTool,inputArgs,scratch} from './media-runtime.mjs';
+import {ffBase,run,requiredTool,inputArgs,scratch,backgroundMedia} from './media-runtime.mjs';
 import {activeClips} from '../www/tracks.js';
 import {fault} from './project.mjs';
 
@@ -91,7 +91,7 @@ export function createProxyStore(store,media){
         const project=store.get(p.id);
         if(!project?.assets.some(x=>x.id===a.id&&x.sha256===a.sha256)||
           !activeClips(project).some(c=>c.track==='video'&&!c.hidden&&c.enabled!==false&&c.assetId===a.id))return;
-        await prepare(p,a,controller.signal);
+        await backgroundMedia(()=>prepare(p,a,controller.signal));
       })();
       active.set(file,{controller,task,auto:true});
       try{await task;}catch{if(!controller.signal.aborted)suppressed.add(file);}

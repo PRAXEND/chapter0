@@ -1,4 +1,4 @@
-import {ffBase,run,requiredTool,inputArgs,scratch} from './media-runtime.mjs';
+import {ffBase,run,requiredTool,inputArgs,scratch,backgroundMedia} from './media-runtime.mjs';
 import {rename,lstat} from 'node:fs/promises';
 import path from 'node:path';
 import {stat,readFile,readdir,unlink} from 'node:fs/promises';
@@ -41,7 +41,7 @@ export function draftPreviews(store,media){
     if(still)stillQueue=next.catch(()=>{});else windowQueue=next.catch(()=>{});
     return next;
   }
-  async function share(file,producer,signal){
+  async function share(file,producer,signal,background=false){
     signal?.throwIfAborted();
     if(closed)throw fault('预览服务已关闭。',503);
     // Publish the in-flight entry before the first asynchronous filesystem
@@ -53,11 +53,12 @@ export function draftPreviews(store,media){
       entry.work=valid(file,controller.signal).then(ready=>{
         if(ready)return;
         controller.signal.throwIfAborted();
-        return schedule(async()=>{
+        const produce=async()=>{
           controller.signal.throwIfAborted();
           const result=await producer(controller.signal);
           await seal(file,result?.sha256,controller.signal);
-        },file.endsWith('.jpg'));
+        };
+        return schedule(background?()=>backgroundMedia(produce):produce,file.endsWith('.jpg'));
       })
         .finally(()=>{if(active.get(file)===entry)active.delete(file);});
       active.set(file,entry);
@@ -152,7 +153,7 @@ export function draftPreviews(store,media){
         await fragment(output,signal).catch(()=>signal?.throwIfAborted());
       }
       return result;
-    },signal);
+    },signal,options.align);
     signal?.throwIfAborted();await trim(folder);
     return {name,revision:project.revision,fromFrame,toFrame};
   }

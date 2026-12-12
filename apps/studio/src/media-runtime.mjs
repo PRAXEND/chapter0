@@ -2,6 +2,7 @@ import { spawn } from 'node:child_process';
 import { constants } from 'node:fs';
 import { access, mkdir, mkdtemp, rm, stat } from 'node:fs/promises';
 import os from 'node:os';
+import {AsyncLocalStorage} from 'node:async_hooks';
 import path from 'node:path';
 
 export const mediaCache = () => process.env.VIDEO_STUDIO_MEDIA_HOME ||
@@ -93,11 +94,21 @@ export function mediaSlot(task, signal) {
   });
 }
 
+// Only speculative media work runs below the user's current edit. The
+// priority travels down this asynchronous call chain, never to other jobs
+// in the same Node service or to the host WebView.
+const futureMedia=new AsyncLocalStorage();
+export const backgroundMedia=task=>futureMedia.run(true,task);
+
 export function run(exe, args, { cwd, signal, env, progress, maxOutput = 16 * 1024 * 1024 } = {}) {
   signal?.throwIfAborted();
   return new Promise((resolve, reject) => {
     const group = process.platform !== 'win32';
     const child = spawn(exe, args, { cwd, env: { ...process.env, ...env }, detached: group, stdio: ['ignore', 'pipe', 'pipe'] });
+    if(group&&futureMedia.getStore()&&child.pid>0){
+      try{os.setPriority(child.pid,os.constants.priority.PRIORITY_BELOW_NORMAL);}
+      catch{ /* The process can finish first or the host can disallow renicing. */ }
+    }
     let stdout = '';
     let stderr = '';
     let timer;

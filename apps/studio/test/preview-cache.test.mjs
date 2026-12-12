@@ -5,11 +5,23 @@ import path from 'node:path';
 import os from 'node:os';
 import {execFileSync} from 'node:child_process';
 import {createStore} from '../src/project.mjs';
-import {ffBase,requiredTool} from '../src/media-runtime.mjs';
+import {ffBase,requiredTool,backgroundMedia,run} from '../src/media-runtime.mjs';
 import * as media from '../src/media.mjs';
 import {draftPreviews} from '../src/draft-preview.mjs';
 import {timelinePlayback} from '../src/timeline-playback.mjs';
 import {windowIdentity} from '../src/playback-identity.mjs';
+
+test('speculative native workers yield without changing an overlapping user job or the service',{skip:process.platform!=='darwin'},async()=>{
+  const before=os.getPriority();
+  const probe=async()=>{
+    await new Promise(resolve=>setImmediate(resolve));
+    return Number(await run(process.execPath,['-e',"console.log(require('node:os').getPriority())"]));
+  };
+  const [background,interactive]=await Promise.all([backgroundMedia(probe),probe()]);
+  assert.equal(background,Math.max(before,os.constants.priority.PRIORITY_BELOW_NORMAL));
+  assert.equal(interactive,before);
+  assert.equal(os.getPriority(),before);
+});
 
 test('incremental keys track actual picture, title, pre-roll, lookahead, master and proxies',()=>{
   const p={profile:{width:432,height:768,fps:30},style:{id:'henry-technical-explainer',version:8},
