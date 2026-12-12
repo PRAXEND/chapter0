@@ -1,0 +1,104 @@
+/* Personal Library shares the workbench's adaptive material and focus ring. */
+.workspace .bin-head .open-creative {color:var(--glow)}
+.workspace .bin-head .bin-tabs{flex-shrink:0}
+@container media-shelf (max-width:337px){
+  .workspace .bin-head .bin-tabs small,.workspace .bin-head .import-pick span{display:none}
+  .workspace .bin-head .bin-tabs button{padding-inline:5px}
+  .workspace .bin-head{gap:3px}
+}
+@container media-shelf (max-width:267px){
+  .workspace .bin-head{flex-wrap:wrap;justify-content:flex-end}
+  .workspace .bin-head .bin-tabs{width:100%;margin-bottom:3px}
+  .workspace .bin-head #camera-switch{margin-left:0}
+  .workspace .bin-head .import-pick{flex:auto}
+  .workspace .bin-head .import-pick span{display:inline}
+}
+.kit-style-bar{display:flex;gap:10px;align-items:center;margin-bottom:14px;color:var(--subtle);font-size:12px;overflow-wrap:anywhere}
+dialog.editor-sheet.kit-lab{
+  width:min(896px,94vw);max-width:94vw;max-height:94dvh;padding:20px 22px 16px;overflow:hidden;
+  background:radial-gradient(ellipse at 0 2%,#75d4cf16,transparent 47%),radial-gradient(ellipse at 100% 55%,#f6b38e0c,transparent 50%),
+    var(--enamel),color-mix(in srgb,var(--solid) 91%,transparent);
+  -webkit-backdrop-filter:blur(36px) saturate(1.44);backdrop-filter:blur(36px) saturate(1.44);
+  box-shadow:var(--polished),0 24px 85px #0006;border-radius:26px
+}
+.editor-sheet.kit-lab form{height:min(736px,calc(94dvh - 36px));grid-template-rows:auto auto minmax(0,1fr) auto auto;
+  gap:9px;grid-template-columns:minmax(0,1fr)}
+.kit-lab [hidden]{display:none!important}
+.kit-lab [role=alert]{overflow:auto;max-height:56px;overflow-wrap:anywhere}
+.kit-lab :is(.kit-line,.kit-tabs,.kit-pages,.kit-head,.kit-actions){display:flex;align-items:center;gap:8px;min-width:0}
+.kit-lab :is(.kit-line,.kit-head,.kit-pages){justify-content:space-between}
+.kit-lab :is(input:not([type=checkbox]),select,textarea){width:100%;min-width:0;max-width:100%;font-size:13px}
+.kit-lab textarea{resize:vertical}
+.kit-lab :is(button,.desk-toggle,.kit-import){font-size:12px;white-space:nowrap}
+.kit-lab :is(button,select,input[type=search]){min-height:30px}
+.kit-lab .kit-tabs{justify-self:start;gap:3px;padding:3px;background:var(--well);border-radius:14px;box-shadow:inset 0 0 0 1px var(--line)}
+.kit-lab .kit-tabs button{border:0;padding:6px 16px;color:var(--subtle);background:none;box-shadow:none}
+.kit-lab .kit-tabs [aria-pressed=true]{color:var(--ink);background:var(--enamel),var(--selected);box-shadow:var(--rim);border-radius:11px}
+.kit-columns{display:grid;grid-template-columns:minmax(206px,.48fr) minmax(0,1fr);min-height:0;gap:14px;margin-top:4px}
+.kit-lab .kit-shelf{display:flex;flex-direction:column;min-height:0;overflow:hidden;gap:11px;padding:3px;background:none;color:inherit;border:none;border-radius:0}
+.kit-lab .kit-import{cursor:pointer;color:var(--glow);padding:4px 2px}
+.kit-lab .kit-index,.kit-lab .kit-entry,.kit-lab .kit-checks{overflow:auto;overscroll-behavior:contain;scrollbar-width:thin}
+.kit-lab .kit-index{flex:1;display:flex;flex-direction:column;gap:4px}
+.kit-lab button.kit-card{min-height:56px;justify-content:start;text-align:left;display:grid;grid-template-columns:35px minmax(0,1fr);gap:9px;
+  align-items:center;flex:none;background:transparent;border:1px solid transparent;padding:8px;box-shadow:none;border-radius:15px}
+.kit-lab .kit-card:hover{background:var(--film)}
+.kit-lab .kit-card[aria-current=true]{background:var(--enamel),var(--selected);border-color:var(--edge);box-shadow:var(--rim)}
+.kit-lab .kit-card :is(strong,small){display:block;overflow:hidden;text-overflow:ellipsis;line-height:1.6}
+.kit-lab .kit-card strong{color:var(--ink);font-size:13px;font-weight:550}
+.kit-lab :is(.kit-emblem,.kit-sigil){display:grid;place-items:center;height:35px;aspect-ratio:1;background:linear-gradient(150deg,#96e5d331,#51ac990d);color:var(--glow);border-radius:11px;box-shadow:var(--rim)}
+.kit-lab .kit-emblem[data-tone=media],.kit-lab .kit-emblem[data-tone=effect]{color:var(--attention);background:linear-gradient(150deg,#e9bf8445,#d5a8750b)}
+.kit-lab .kit-card .glyph{width:18px;height:18px}
+.kit-lab small,.kit-lab .kit-help{color:var(--subtle);font:12px/1.55 var(--ui);white-space:normal;overflow-wrap:anywhere;margin:0}
+.kit-lab .kit-entry{position:relative;display:grid;align-content:start;gap:13px;grid-template-columns:minmax(0,1fr);
+  background:var(--well);box-shadow:inset 0 0 0 1px var(--line);padding:18px 19px 0;border-radius:20px;scroll-padding:10px 0 64px}
+.kit-lab .kit-entry :is(label,.kit-fields>*),.kit-lab .kit-line>select{min-width:0}
+.kit-lab .kit-entry h3{font-size:15px;font-weight:560;margin:0;overflow-wrap:anywhere}
+.kit-lab .kit-head small{flex:none}
+.kit-lab .kit-line button{flex:none}
+.kit-lab .kit-entry :is(.kit-choose,.kit-proof label:not(.desk-toggle)){display:flex;align-items:center;white-space:nowrap;gap:8px;flex:auto}
+.kit-lab .kit-start{padding:9vh 8px 30px;display:grid;justify-items:center;gap:16px;text-align:center}
+.kit-lab .kit-start .kit-sigil{height:60px;border-radius:19px}
+.kit-lab .kit-start .glyph{width:28px;height:28px}
+.kit-lab .kit-start p{max-width:270px}
+.kit-lab :is(.kit-canvas,.kit-proof,[data-workarea]){display:grid;gap:10px;grid-template-columns:minmax(0,1fr)}
+.kit-lab .kit-preview{display:grid;place-items:center;border-radius:12px;background:#090b0d;overflow:hidden}
+.kit-lab .kit-board{position:relative;width:min(100%,calc(min(29vh,268px) * var(--ratio)));aspect-ratio:var(--ratio);overflow:hidden}
+.kit-board.can-drag{cursor:crosshair;touch-action:none;user-select:none;-webkit-user-select:none}
+.kit-lab .kit-board img{display:block;width:100%;height:100%;pointer-events:none;object-fit:contain;font-size:0;color:transparent}
+.kit-lab .kit-board i{position:absolute;transform:translate(-50%,-50%);width:17px;height:17px;border-radius:50%;border:1px solid #ffe2a0;box-shadow:0 0 0 1px #0006;pointer-events:none}
+.kit-lab .kit-board i::before{content:"";position:absolute;inset:5px;background:#ffdf93;box-shadow:0 1px 5px #000b;border-radius:50%}
+.kit-lab .kit-line output{white-space:nowrap;font:11px ui-monospace,monospace;color:var(--glow)}
+.kit-lab .kit-fields,.kit-lab .kit-pair{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
+.kit-lab .kit-pair:empty{display:none}
+.kit-lab .kit-pair img{display:block;width:100%;height:clamp(88px,15vh,188px);object-fit:contain;background:#0a0c0e;border-radius:10px}
+.kit-lab .kit-pair input{grid-column:1/-1}
+.kit-lab .kit-checks{max-height:36vh;display:grid;gap:3px}
+.kit-lab .kit-choice{display:flex;align-items:center;gap:10px;padding:9px;border:1px solid transparent;border-radius:12px;cursor:pointer;overflow-wrap:anywhere}
+.kit-lab .kit-choice small{display:block;font-size:11px}
+.kit-lab .kit-choice:has(:checked){color:var(--ink);background:var(--film);border-color:var(--line)}
+.kit-lab dl{display:grid;grid-template-columns:6em minmax(0,1fr);font-size:13px;gap:12px 6px;margin:0}
+.kit-lab dt{color:var(--subtle)}
+.kit-lab dd{margin:0;overflow-wrap:anywhere;white-space:pre-wrap}
+.kit-lab .kit-actions{flex-wrap:wrap;position:sticky;bottom:0;z-index:2;margin:0 -12px;padding:11px 12px;gap:6px;border-radius:16px;
+  background:color-mix(in srgb,var(--solid) 92%,transparent);-webkit-backdrop-filter:blur(24px);backdrop-filter:blur(24px)}
+.kit-lab .kit-actions button{padding-inline:10px}
+.kit-lab .kit-actions [data-kit=archive]{color:var(--subtle);background:none;box-shadow:none;border-color:transparent}
+@media(max-width:720px){
+  .editor-sheet.kit-lab{padding:14px}
+  .kit-columns{grid-template-columns:minmax(0,1fr);grid-template-rows:minmax(118px,26%) minmax(0,1fr)}
+  .kit-shelf>.kit-help{display:none}
+  .kit-lab .kit-shelf{gap:4px;display:grid;grid-template-columns:minmax(0,1fr) auto;grid-template-rows:auto 1fr auto}
+  .kit-lab :is(.kit-index,.kit-pages){grid-column:1/-1;flex-direction:row}
+  .kit-lab button.kit-card{width:180px}
+  .kit-lab .kit-tabs button{padding-inline:9px}
+  .kit-lab .kit-entry{padding:12px 13px 0}
+}
+
+
+.kit-detail{display:grid;grid-template-rows:minmax(0,1fr) auto;gap:5px;min-height:0;min-width:0}
+.kit-lab .kit-entry{padding-bottom:15px;scroll-padding-bottom:16px}
+.kit-lab .kit-actions{position:static;margin:0;padding:5px 0 0;background:none}
+.kit-lab .kit-board.kit-cropped img{position:absolute;height:calc(100% * var(--full));top:50%;transform:translateY(-50%)}
+.kit-lab .kit-fields input[type=color]{height:34px;padding:3px;appearance:auto}
+.kit-lab .kit-fields input[type=color]::-webkit-color-swatch{border:0;border-radius:7px}
+.kit-lab .kit-fields input[type=color]::-webkit-color-swatch-wrapper{padding:2px}

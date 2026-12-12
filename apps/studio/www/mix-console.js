@@ -82,7 +82,9 @@ export function mixConsole({p,view,commit,signal},selected=[]){
         }
       }
       function stop(){
-        job?.abort();job=null;audio.pause();cancelAnimationFrame(meterTick);
+        job?.abort();job=null;audio.pause();audio.hidden=true;
+        if(audio.hasAttribute('src')){audio.removeAttribute('src');audio.load();}
+        cancelAnimationFrame(meterTick);
         for(const {src} of sources){src.onended=null;try{src.stop();}catch{}src.disconnect();}
         sources=[];playing=false;listening=null;marks.hidden=true;
         deck.querySelectorAll('meter').forEach(m=>m.value=0);
@@ -124,8 +126,16 @@ export function mixConsole({p,view,commit,signal},selected=[]){
         meter();playing=true;
         status('推子监听中 · '+s.fromFrame+'–'+s.toFrame+' 帧，自动避让按准备时的人声计算。请用 B 确认完整混音。');
       }
+      function heardHere(){
+        if(!listening||audio.hidden||audio.seeking||!audio.readyState||audio.muted||audio.volume<=0)return false;
+        for(let i=0;i<audio.played.length;i++){
+          const t=audio.currentTime;
+          if(t>=audio.played.start(i)&&t<=audio.played.end(i)+1/fps&&audio.played.end(i)>audio.played.start(i))return true;
+        }
+        return false;
+      }
       async function request(key){
-        const previous=audio.paused?0:audio.currentTime;stop();
+        const previous=listening?audio.currentTime:0;stop();
         const req=job=new AbortController(),realtime=key==='live';
         const begin=el.range.value==='full'?0:from;
         const finish=realtime?Math.min(to>begin?to:end,begin+Math.floor(fps*24)):
@@ -183,7 +193,7 @@ export function mixConsole({p,view,commit,signal},selected=[]){
             request(action).catch(e=>{if(e.name!=='AbortError'&&!disposed){stop();status(e.message);}});return;
           }
           if(action==='mark'){
-            if(!listening||!audio.played.length)return;
+            if(!heardHere()){status('请先试听当前位置。');return;}
             const frame=Math.max(listening.fromFrame,Math.min(listening.toFrame-1,listening.fromFrame+Math.floor(audio.currentTime*fps)));
             fetch(url+'/'+listening.key,{method:'POST',headers:{'Content-Type':'application/json'},
               body:JSON.stringify({frame,verdict:el.verdict.value})}).then(async r=>{
@@ -205,7 +215,7 @@ export function mixConsole({p,view,commit,signal},selected=[]){
           changed();draw();
         }catch(e){status(e.message);}
       });
-      audio.ontimeupdate=()=>{marks.hidden=!(listening&&audio.played.length);};
+      audio.ontimeupdate=audio.onseeking=audio.onvolumechange=()=>{marks.hidden=!heardHere();};
       audio.hidden=true;audio.onended=()=>{stop();intro();};
       signal.addEventListener('abort',()=>{stop();close();},{once:true});
       f.closest('dialog').addEventListener('close',()=>{stop();audio.removeAttribute('src');audio.load();close();},{once:true});

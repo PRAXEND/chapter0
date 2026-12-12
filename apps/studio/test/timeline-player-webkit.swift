@@ -4,7 +4,7 @@ import WebKit
 // Local integration probe. The caller supplies an isolated Studio URL and a JS test body.
 // Only the browser owned by this process can receive the click.
 final class Probe: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
-    let window=NSWindow(contentRect:NSRect(x:0,y:0,width:800,height:540),styleMask:[.titled],backing:.buffered,defer:false)
+    let window=NSWindow(contentRect:NSRect(x:0,y:0,width: Int(CommandLine.arguments.dropFirst(3).first ?? "") ?? 800,height: Int(CommandLine.arguments.dropFirst(4).first ?? "") ?? 540),styleMask:[.titled],backing:.buffered,defer:false)
     let config=WKWebViewConfiguration()
     var page:WKWebView!
     var started=false

@@ -52,7 +52,7 @@ export function captionType({p,signal,view},clip,apply){
       el.fontFamily.value=style.fontFamily||'PingFang SC';
       el.fontSize.value=style.fontSize??Math.round(Math.min(p.profile.width*1.5,h)*.049);
       el.color.value=(style.color||'#ffffff').slice(0,7);el.bold.checked=style.bold!==false;
-      el.letterSpacing.value=style.letterSpacing||0;el.outlineWidth.value=style.outlineWidth??Math.max(1,h/380);
+      el.letterSpacing.value=style.letterSpacing||0;el.outlineWidth.value=Number((style.outlineWidth??Math.max(1,h/380)).toFixed(2));
       surface=draftSurface({p,clip,frame:at,image:f.querySelector('img'),status,signal,route:'caption-frame'});
       function paint(){
         try{surface.show({frame:el.at.valueAsNumber,caption:{...resolve(),text:clip.text,start:clip.start,duration:clip.duration,laneId:clip.laneId}});}

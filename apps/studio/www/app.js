@@ -1,3 +1,4 @@
+import {creativePanel} from './kit-lab.js';
 import {settingsDesk,bindSettings,settingsState} from './settings-desk.js';
 import {activeClips,lanesOf,laneOf,groupOf,targetLane,isLocked} from './tracks.js';
 import {monitorTools,bindMonitorTools} from './monitor-tools.js';
@@ -274,7 +275,8 @@ document.addEventListener('change', e=>{
   const key={'new-share-frames':'shareFrames','new-auto-review':'autoReview','new-final-review':'finalReview'}[e.target.id];
   if(key){s.form[key]=e.target.checked;reviewMode();sync();}
 });
-function styleOptions(){return s.styles.map(item=>[item.id+'@'+item.version,item.name+' · v'+item.version+(item.available===false?'（资源待恢复）':''),item.available===false]);}
+async function updatePersonalDefaults(){s.styles=await api('/api/styles');}
+function styleOptions(){return s.styles.map(item=>[item.id+'@'+item.version,item.name+' · v'+item.version+(item.personal?' · '+item.personal.name+' v'+item.personal.version:'')+(item.available===false?'（资源待恢复）':''),item.available===false]);}
 function styleSelector(value){
   const item=s.styles.find(st=>st.id+'@'+st.version===value);
   if(!item||item.available===false)throw Error('所选风格尚未载入，请查看风格库或重新打开工作台。');
@@ -458,6 +460,11 @@ document.addEventListener('click',e=>{
     return exportRoom(s.p,editorProject===s.p.id&&editorView||{},s.clip,projectApi);
   }
   if(e.target.closest('#camera-switch'))timeline?.command('cameras');
+  if(e.target.closest('.open-creative'))timeline?.command('creative',{
+    components:s.components,onDefaults:updatePersonalDefaults,reload:async info=>{
+      if(info?.ids?.[0])s.clip=info.ids[0];
+      await reload();
+    }});
   if(e.target.closest('.open-library'))timeline?.command('library',{reload});
   if(e.target.closest('.open-presets'))timeline?.command('presets');
   if(e.target.closest('.open-captions'))timeline?.command('captions');
@@ -593,7 +600,7 @@ function drawEdit(){
   <aside class="media-bin glass" aria-label="工程素材">
   <div class="bin-head"><div class="bin-tabs" role="group" aria-label="素材与效果">
     <button type="button" data-bin-tab="media">素材<small id="media-count"></small></button>
-    <button type="button" data-bin-tab="effects">效果</button></div><button type="button" id="camera-switch" aria-label="多机位剪辑">${icon("cameras")}</button><button type="button" class="open-library" title="分箱、收藏与素材重连" aria-label="素材管理">${icon('assets')}</button><label class="import-pick" title="导入素材">${icon('plus')}<span>导入</span>${fileInput('asset-upload')}</label></div>
+    <button type="button" data-bin-tab="effects">效果</button><button type="button" class="open-creative" title="动效模板、效果、素材集与偏好" aria-label="个人创作库">个人库</button></div><button type="button" id="camera-switch" aria-label="多机位剪辑">${icon("cameras")}</button><button type="button" class="open-library" title="分箱、收藏与素材重连" aria-label="素材管理">${icon('assets')}</button><label class="import-pick" title="导入素材">${icon('plus')}<span>导入</span>${fileInput('asset-upload')}</label></div>
   <div class="bin-search">${icon('search')}<input type="search" id="media-query" placeholder="搜索素材" aria-label="搜索工程素材">
   ${select('media-filter',[['','全部'],['video','视频'],['image','图片'],['audio','音频']],'','筛选素材类型')}</div>
   <div id="media-list"></div>
@@ -1012,8 +1019,9 @@ async function loadStyle(selector=styleSelection.get(s.p.id)||s.p.style){
  styleSelection.set(selected,{id:st.id,version:st.version});s.style=st;const ref=(st.references||[]).filter(r=>r.available!==false&&r.locator&&r.sha256);
  const body=styleDesk({p:s.p,st,styles:s.styles,available,refs:ref,selected:s.clip,frame:editorProject===s.p.id?playhead():0,clock,field,select,input,check,btn});
  unbindStyles?.();
- el('view').innerHTML=`<section class="page style-page">${pageHeading('风格库','浏览参考片，按动作帧试排文字。应用前不会改动时间线。','style')}${body}</section>`;
- mounted();unbindStyles=mountStyles({p:s.p,st,timecode,sync});
+ el('view').innerHTML=`<section class="page style-page">${pageHeading('风格库','浏览参考片，按动作帧试排文字。应用前不会改动时间线。','style')}<div class="kit-style-bar">${btn('personal-style','风格偏好')}<span>${s.p.creativeProfile?'本片固定 · '+esc(s.p.creativeProfile.name)+' v'+s.p.creativeProfile.version:'只在确认后沿用到后续创作'}</span></div>${body}</section>`;
+ mounted();const owner=new AbortController(),dispose=mountStyles({p:s.p,st,timecode,sync});
+ unbindStyles=()=>{owner.abort();dispose?.();};s.styleSignal=owner.signal;
 
 }
 function pictureEvidence(qa){
@@ -1455,6 +1463,12 @@ async function runAction(act,id){
  case 'transcribe':notice('正在本地转录');await proj('/transcript',{assetId:id});return again();
  case 'play-line':{const u=s.utterances[Number(id)];modal('原句试听',`<audio id="line-audio" controls src="${aid(u.assetId)}"></audio><p>${esc(u.text)}</p>`);const a=el('line-audio');a.addEventListener('loadedmetadata',()=>{a.currentTime=u.start;a.play().catch(()=>{});},{once:true});a.ontimeupdate=()=>{if(a.currentTime>=u.end)a.pause();};return;}
  case 'restore-line':{const u=s.utterances[Number(id)];await proj('/restore-sentence',{assetId:u.assetId,utteranceId:u.id,baseRevision:p.revision});notice('已将原句恢复到时间线');return again();}
+ case 'personal-style':{
+   const selected=p.timeline.clips.filter(c=>c.id===s.clip);
+   creativePanel({p,view:{frame:editorProject===p.id?playhead():0},signal:s.styleSignal},selected,{
+     kind:'style',components:s.components,onDefaults:updatePersonalDefaults,reload});
+   return;
+ }
  case 'pin-style':{const applied=await proj('/configure',{baseRevision:p.revision,changes:{style:{id:s.style.id,version:s.style.version}}});if(storeResult(applied))notice('已固定到该风格版本');return;}
  case 'style-ref':{
    const ref=(s.style.references||[]).find(r=>r.id===id);if(!ref)throw Error('找不到这份参考。');

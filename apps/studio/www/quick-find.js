@@ -51,6 +51,12 @@ function catalog({p,id,view,editing,command,jump,open,edit,project,projects,help
     tool('声音','crossfade','声音交叉淡化','sound','音频 淡入淡出 等功率 接缝 crossfade',!['music','narration'].includes(c?.track)?'请先选择独立音轨的声音':sound);
     tool('声音','rhythm','节拍与停顿','sound','卡点 音乐 静音 空白 节奏 beat rhythm',sound);
     tool('声音','voice','录制旁白','sound','麦克风 录音 配音 microphone voice');
+    tool('声音','bus-mixer','四路混音与试听','sound','降噪 均衡 压缩 监听 试听 旁白 避让 bus mix',p.assets.some(a=>a.hasAudio)?'':'请先加入声音');
+    tool('声音','fit-music','配乐自动裁切','music','节拍 音乐 收尾 裁切 bpm',c?.track==='music'&&c.role!=='sfx'?sound:'请先选中配乐');
+    tool('画面','lens','镜头特效','fx','光晕 粒子 光扫 模糊 扫描线 lens',video);
+    tool('图文','follow-layer','图文跟随主体','eye','运动路径 跟踪 文字 跟随 标注',c&&!c.adjustment&&['caption','graphic'].includes(c.track)?locked:'请先选择图文或字幕');
+    tool('图文','parent','跟随父图层','layers','绑定 解除 子层 动画',c&&!c.adjustment&&['video','caption','graphic'].includes(c.track)?locked:'请先选择画面、图文或字幕');
+    tool('剪点','splitAudio','J / L 错位剪辑','cut','声画分离 同期声 提前 延后',video);
     tool('画面','follow','运动跟踪','eye','定位 跟随 纹理 追踪 tracking',video);
     tool('画面','chroma','色度抠像','grade','色键 绿幕 吸管 去背景 抠图 chroma',video);
     tool('画面','perspective','四角透视','picture','校正 屏幕 变形 perspective',video);
@@ -59,6 +65,7 @@ function catalog({p,id,view,editing,command,jump,open,edit,project,projects,help
     tool('精剪','slide','滑动片段','edit','滑动剪辑 slide',cut);
     tool('剪辑','cameras','多机位剪辑','cameras','切换镜头 同期声对齐 multicam',document.querySelector('#camera-switch')?.disabled?'至少需要两段可用录像':'');
     tool('效果','presets','片段预设','style','存储 样式 应用 preset',cut);
+    add('素材','个人创作库','style','动效模板 效果预设 素材集 风格偏好 个人库',click('.open-creative'));
     add('素材','分箱与素材管理','assets','离线 重连 标签 收藏 文件夹 素材库 library',click('.open-library'));
     add('播放','管理代理','preview','播放精度 生成 清理 代理文件 proxy',click('#manage-proxies'));
     add('播放','放大预览','expand','全屏 监看 播放器 fullscreen',click('#monitor-size'));

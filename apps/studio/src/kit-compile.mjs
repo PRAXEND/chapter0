@@ -1,4 +1,4 @@
-
+import {slotsFor} from '../www/kit-layout.js';
 import {contentStage} from '../www/motion-clock.js';
 import {isLocked} from '../www/tracks.js';
 import {validateMask} from '../www/clip-automation.js';
@@ -74,20 +74,7 @@ export function captureArt(p,{ids,kind,cue,channel}){
   });
   return {stage,duration,cue:cue??0,layers};
 }
-export function templateSlots(spec){
-  const slots=[];
-  for(const [i,k] of spec.layers.entries()){
-    const slot=(key,label,type,value)=>slots.push({name:i+'.'+key,label,type,value,layer:i});
-    if(k.motion){
-      for(const field of component(k.motion.componentId)?.fields||[])slot('props.'+field.key,field.label,field.type,
-        k.motion.props?.[field.key]??field.defaultValue);
-    }else{
-      if(k.text)slot('text','文案','text',k.text);
-      slot('color','颜色','color',k.style?.color||'#ffffff');
-    }
-  }
-  return slots;
-}
+export const templateSlots=spec=>slotsFor(spec,motionCatalog);
 export function validateArtwork(kind,s){
   const {stage}=s;
   ok(fields(stage,['fps','width','height','timecodeStart','dropFrame','startTimecode','colorSpace'])&&

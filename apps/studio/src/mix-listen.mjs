@@ -59,6 +59,8 @@ export function listeningDeck(store){
       const taps=mode==='live'?{keys:[],directory:dir}:null;
       const output=path.join(dir,'mix.wav');
       const {samples}=await renderSoundFile(preview,{directory:cache,output,taps,window:{fromFrame,toFrame},signal});
+      const feedback=mode==='mix'?{digest:await fileHash(output,{signal}),fromFrame,toFrame,
+        identity:windowIdentity(preview,fromFrame,toFrame).sound}:null;
       if(store.get(id).revision!==revision)throw fault('工程已经更新，请重新试听。',409);
       signal?.throwIfAborted();
       const streams={};
@@ -67,10 +69,8 @@ export function listeningDeck(store){
         streams[name]=token;
       }
       const timer=setTimeout(()=>discard(key,id).catch(()=>{}),Math.max(20*60*1000,samples/48+300000));timer.unref();
-      const feedback=mode==='mix'?{digest:await fileHash(output,{signal}),fromFrame,toFrame,
-        identity:windowIdentity(preview,fromFrame,toFrame).sound}:null;
       sessions.set(key,{id,dir,tokens,timer,feedback,revision});
-      for(const old of [...sessions.keys()].slice(0,-14))await discard(old,sessions.get(old).id);
+      for(const [old,value] of [...sessions].slice(0,-14))await discard(old,value.id).catch(()=>{});
       return {revision,key,streams,fromFrame,toFrame,samples};
     }catch(e){await rm(dir,{recursive:true,force:true});throw e;}
   }
@@ -81,7 +81,7 @@ export function listeningDeck(store){
   }
   function mark(p,key,data){
     const current=sessions.get(key);
-    if(!current?.feedback||current.id!==p.id||current.revision!==p.revision)throw fault('试听已过期。',409);
+    if(!current?.feedback||current.id!==p.id||current.revision!==p.revision||store.get(p.id).revision!==p.revision)throw fault('试听已过期。',409);
     try{return listenMark(store,p,current.feedback,data);}catch(e){throw fault(e.message,422);}
   }
   return {generate,discard,file,mark,async close(){await Promise.all([...sessions].map(([key,v])=>discard(key,v.id)));}};

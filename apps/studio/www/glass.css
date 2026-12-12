@@ -1935,12 +1935,16 @@ html .control-highlight {outline:2px solid var(--glow)!important;outline-offset:
 .env-graph svg .env-knob{fill:var(--glow);stroke:#163830;stroke-width:1.5;cursor:grab}
 .env-graph svg .env-knob:hover{stroke-width:3}
 
+dialog.editor-sheet:is(.fx-sheet,.bus-sheet,.mask-sheet,.follow-sheet,:has(.trim-frames)){max-width:94vw;max-height:96dvh;overflow:auto}
+.editor-sheet .sheet-head h2:focus{outline:none}
 dialog.fx-sheet {width:min(880px,94vw)}
 .fx-grid {display:grid;grid-template-columns:minmax(0,1.5fr) minmax(224px,1fr);gap:24px;align-items:start}
 .fx-screen,.fx-stack {display:grid;gap:12px;min-width:0}
 .fx-screen img {width:100%;height:clamp(140px,40vh,470px);object-fit:contain;background:#080909;border-radius:14px}
 .fx-screen small {color:var(--muted);font-variant-numeric:tabular-nums}
 .fx-screen button[aria-pressed=true] {color:var(--glow)}
+.fx-grid .draw-row :is(select,input:not([type=checkbox])){width:100%;min-width:0}
+.fx-grid .draw-row .desk-toggle{flex:.8;white-space:nowrap}
 .fx-bounds {display:grid;grid-template-columns:1fr 1fr;gap:9px}
 .fx-grid .fx-knob:not([hidden]) {display:grid;grid-template-columns:1fr auto;align-items:center;gap:3px}
 .fx-grid .fx-knob[hidden] {display:none}
@@ -1962,7 +1966,9 @@ dialog.bus-sheet {width:min(1050px,96vw);max-height:95vh}
 .bus-sheet .mix-control {display:grid;grid-template-columns:auto 1fr;align-items:center;gap:1px;font-size:11px;white-space:nowrap}
 .bus-sheet output {text-align:right;font-size:11px;font-variant-numeric:tabular-nums;color:var(--glow)}
 .bus-sheet .mix-control input {width:100%;height:17px;min-height:17px;padding:0;accent-color:var(--glow);grid-column:1/-1}
-.bus-work {grid-template-columns:1fr 1fr}
+.bus-work {grid-template-columns:minmax(0,1fr) minmax(0,1fr)}
+.bus-sheet :is(.bus-card, .bus-work>div) {min-width:0}
+.bus-sheet :is(.bus-card,.bus-work) button{white-space:nowrap}
 .bus-knobs {grid-template-columns:repeat(3,minmax(0,1fr));column-gap:16px;row-gap:6px}
 .bus-ride {grid-template-columns:minmax(70px,1fr) minmax(70px,1fr) auto auto auto;align-items:end;gap:5px}
 .bus-ride input {min-width:0;font-size:12px;min-height:28px;height:28px}
@@ -1973,9 +1979,14 @@ dialog.bus-sheet {width:min(1050px,96vw);max-height:95vh}
 .bus-sheet audio {width:100%;height:36px}
 .bus-sheet small,.type-cues {font-size:12px;color:var(--muted)}
 .type-cues label {padding-top:6px}
-@media(max-width:900px){.bus-deck {grid-template-columns:repeat(2,minmax(0,1fr))}.bus-work {grid-template-columns:1fr}}
+@media(max-width:935px){.bus-deck {grid-template-columns:repeat(2,minmax(0,1fr))}.bus-work {grid-template-columns:1fr}}
 @media(max-height:800px){.bus-sheet form {gap:8px}.bus-card,.bus-work>div {padding:10px;gap:6px}}
 
+@media(max-width:570px){
+  .bus-sheet .bus-deck,.bus-sheet .bus-knobs{grid-template-columns:repeat(2,minmax(0,1fr))}
+  .bus-sheet .bus-ride{grid-template-columns:repeat(3,minmax(0,1fr))}
+  .bus-sheet .bus-card>div{flex-wrap:wrap}
+}
 dialog.follow-sheet {width:min(710px,92vw)}
 .follow-frame {position:relative;display:grid;place-items:center;background:#07090a;border-radius:11px;justify-self:center;max-width:100%;min-height:60px}
 .follow-frame img {max-height:42vh;max-width:100%;display:block;cursor:crosshair}
