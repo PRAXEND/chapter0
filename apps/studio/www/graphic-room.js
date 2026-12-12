@@ -54,7 +54,7 @@ function content(p,existing,lanes){
   </div>`;
 }
 
-export function graphicRoom({p,view,commit,signal},prior,format,select){
+export function graphicRoom({p,view,commit,signal},prior,format,select,template){
   const lanes=lanesOf(p).filter(l=>l.role==='graphic'&&!l.hidden&&!l.locked);
   if(!lanes.length||prior&&(isLocked(p,prior)||prior.hidden||prior.enabled===false||!lanes.some(l=>l.id===laneOf(prior))))
     throw Error('请先显示并解锁动效轨和图层。');
@@ -133,7 +133,7 @@ export function graphicRoom({p,view,commit,signal},prior,format,select){
         const duration=prior?.duration??Math.max(1,Math.min(fps*3,fps*86400-start));
         spec={id,start,duration,edit:!!prior,angle:0,scale:1,opacity:1,
           laneId:prior?laneOf(prior):lanes.find(l=>l.id===target)?.id||lanes[0].id,
-          values:prior?layerValues(p,prior):graphicDefaults(p),animation:'none'};
+          values:prior?layerValues(p,prior):graphicDefaults(p,template),animation:'none'};
         if(prior?.keyframes?.length){
           spec.animation='hand';spec.waypoints=editableKeys(prior);
         }

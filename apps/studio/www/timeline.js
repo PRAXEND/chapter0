@@ -5,6 +5,8 @@ import {planeEditor} from './plane-editor.js';
 import {rhythmRoom} from './rhythm-room.js';
 import {cameraRoom} from './camera-room.js';
 import {captionRoom} from './caption-room.js';
+import {effectTarget,effectMime} from './effect-gallery.js';
+import {layerPlan,layerRange} from './effect-plans.js';
 import {colorRoom} from './color-room.js';
 import {maskEditor} from './mask-editor.js';
 import {envelopeEditor} from './envelope-editor.js';
@@ -460,6 +462,21 @@ export function timelineView({record,root,p,view,title,seek,select,commit,action
   }
   function command(id,detail){
     if(buttons[id]?.disabled||dead)return;
+    if(id==='effect'){
+      const {clip,edge,frame}=effectTarget(p,view,detail);
+      const {family,key,drop}=detail;
+      player()?.pause();
+      if(family==='graphic')return graphicRoom({...context,view:{...view,frame}},null,format,select,key);
+      if(clip&&clip.id!==selected){choose(clip.id,true);select(clip.id,false);}
+      if(family==='color')return colorRoom(context,clip,key);
+      if(family==='speed')return speedRoom(context,clip,format,key);
+      if(family==='transition')return precisionEditor(context,clip.id,'transition',format,{edge,type:key});
+      if(family==='local'){
+        const spec=layerRange(drop?{}:view,clip,key);
+        const ops=layerPlan(p,spec);
+        return maskEditor(context,ops[1].clip,format,spec);
+      }
+    }
     if(id==='speed-graph'){
       const c=byId.get(selected);
       if(!c||locked(c))throw Error('请选择未锁定的录像或声音。');
@@ -606,7 +623,18 @@ export function timelineView({record,root,p,view,title,seek,select,commit,action
   function clearDrop(){hovered?.classList.remove('drop-hover');hovered=null;if(!gesture)guide.hidden=true;}
   function dropTarget(e){
     const lane=e.target.closest('.tl-lane');
-    if(!lane||lanes.find(l=>l.id===lane.dataset.lane)?.locked||!Array.from(e.dataTransfer?.types||[]).includes(assetMime)||gesture)return;
+    if(!lane||gesture)return;
+    const types=Array.from(e.dataTransfer?.types||[]);
+    if(types.includes(effectMime)){
+      const node=e.target.closest('[data-clip]'),clip=byId.get(node?.dataset.clip);
+      if(clip&&(locked(clip)||display.get(clip.id)?.folded))return;
+      e.preventDefault();e.dataTransfer.dropEffect='copy';
+      if(hovered!==(node||lane)){clearDrop();hovered=node||lane;hovered.classList.add('drop-hover');}
+      const frame=clamp(coordinate(e.clientX),0,86400*fps-1);
+      guide.hidden=false;guide.style.transform='translateX('+frame*scale+'px)';
+      return {fx:true,id:clip?.id,edge:clip&&frame<clip.start+clip.duration/2?'start':'end',frame};
+    }
+    if(lanes.find(l=>l.id===lane.dataset.lane)?.locked||!types.includes(assetMime))return;
     const position=clamp(coordinate(e.clientX),0,86400*fps-1);
     const targets=view.snap&&!e.altKey?[0,view.frame,...marks(),...cuts,end]:[];
     const {value}=snapPosition(position,[0],targets,8/scale,0,86400*fps-1);
@@ -619,6 +647,16 @@ export function timelineView({record,root,p,view,title,seek,select,commit,action
   listen(scroll,'dragleave',e=>{if(!scroll.contains(e.relatedTarget))clearDrop();});
   listen(scroll,'drop',e=>{
     const target=dropTarget(e);clearDrop();if(!target)return;
+    if(target.fx){
+      const raw=e.dataTransfer.getData(effectMime);
+      guard(()=>{
+        let spec;try{spec=JSON.parse(raw);}catch{}
+        if(!spec||spec.project!==p.id||spec.revision!==p.revision)throw Error('工程已改变，请重新拖入效果。');
+        if(!target.id&&spec.family!=='graphic')throw Error('请把效果拖到具体的片段上。');
+        return command('effect',{...target,family:spec.family,key:spec.key,drop:true});
+      })();
+      return;
+    }
     const raw=e.dataTransfer.getData(assetMime);
     guard(async()=>{
       const {project,id}=JSON.parse(raw);if(project!==p.id||!assets.has(id))throw Error('请拖入本工程素材。');

@@ -9,7 +9,7 @@ const num=n=>Number(n.toFixed(3));
 const rate=(a,b)=>(b.sourceFrame-a.sourceFrame)/(b.frame-a.frame);
 const button=(key,label)=>`<button type="button" data-ramp="${key}">${label}</button>`;
 const x0=24,y0=16,w=592,h=275;
-export function speedRoom({p,view,commit,signal},c,format){
+export function speedRoom({p,view,commit,signal},c,format,initial){
   const asset=p.assets.find(a=>a.id===c?.assetId);
   if(!canRemap(c,asset)||c.duration<6||c.hidden||c.enabled===false)
     throw Error('请先选择一段至少 6 帧的可用录像或声音。');
@@ -34,6 +34,9 @@ export function speedRoom({p,view,commit,signal},c,format){
     dirty=false;
   }
   reset();
+  if(initial){
+    knots=[{...original[0],curve:presetEase(initial,span/duration)},original.at(-1)];section=0;dirty=true;
+  }
   const content=`<div class="speed-desk">
     <div class="ramp-desk"><div class="hrow space"><b>原片位置</b><output data-rate></output></div>
       <svg viewBox="0 0 640 366" class="ramp-graph" aria-label="时间重映射曲线，向右推进工程时间，向上推进原片时间"></svg>

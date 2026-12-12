@@ -80,9 +80,15 @@ function plot(canvas,image,mode){
   ctx.globalCompositeOperation='source-over';
 }
 
-export function colorRoom({p,view,commit,signal},clip){
+export function colorRoom({p,view,commit,signal},clip,initial){
   const frame=Math.max(clip.start,Math.min(clip.start+clip.duration-1,view.frame));
   let look=structuredClone(clip.pictureAdjust?.look||{}),surface,compare=false;
+  function withPreset(name){
+    const {qualifier}=look;
+    look=structuredClone(looks[name][1]);
+    if(qualifier&&name!=='clean')look.qualifier=qualifier;
+  }
+  if(initial)withPreset(initial);
   const content=`<div class="color-split"><section class="scope-desk">
     <div class="color-frame"><img alt="当前调色合成帧"><small></small></div>
     <div class="hrow space"><select name="scope" aria-label="示波器">
@@ -124,7 +130,7 @@ export function colorRoom({p,view,commit,signal},clip){
       const scopes=()=>plot(canvas,image,fields.scope.value);
       let picking=false,ready=false,matte=false;
       const hsl=['hue','sat','light'];
-      let band='red',anchor=0,tab='curve',preset=null;
+      let band='red',anchor=0,tab='curve',preset=initial??null;
       const curveKey=()=>fields.channel.value,zone=()=>fields.zone.value;
       const curves=()=>look.curves?.[curveKey()]||identity;
       const cast=()=>look.wheels?.[zone()]||[0,0,0];
@@ -216,9 +222,7 @@ export function colorRoom({p,view,commit,signal},clip){
         const box=e.target.closest('button');if(!box)return;
         const {look:name,grade,band:chosen,neutral}=box.dataset;
         if(name){
-          const {qualifier}=look;
-          preset=name;look=structuredClone(looks[name][1]);
-          if(qualifier&&name!=='clean')look.qualifier=qualifier;
+          preset=name;withPreset(name);
           compare=picking=matte=false;paint();show();
         }else if(chosen){band=chosen;paint();}
         else if(grade){

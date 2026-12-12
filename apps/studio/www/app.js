@@ -8,6 +8,7 @@ import {displayOptions,changeDisplay,workspaceMenu,initDisplay} from './workspac
 import {switchAngle} from './angles.js';
 import {presetType} from './library-tools.js';
 import {parseCaptions} from './captions.js';
+import {effectShelf} from './effect-gallery.js';
 import {icon,adjustmentPanel,readAdjustments,refreshAdjustments,bindWorkspace,showPane,mediaShelf,addMedia,placeMedia,detachPlan} from './desk.js';
 import {actionGate,activeJob,formDrafts,syncControls,musicOrderReason,submitMusic} from './control-state.js';
 import {motionCues,defaultMotionGeometry,motionGeometry,hasMotionText,contentStage} from './motion-clock.js';
@@ -497,6 +498,9 @@ function bindMonitor(){
     }
   };
 }
+function bindEffects(){
+  effectShelf(s.p,editorView,s.clip,spec=>timeline?.command('effect',spec));
+}
 function drawEdit(){
   const p=s.p,clips=p.timeline.clips,fps=p.profile.fps;
   const active=s.jobs.find(j=>['running','queued','pausing'].includes(j.status));
@@ -505,7 +509,9 @@ function drawEdit(){
   editorView.selected=s.clip;
   el('view').innerHTML=`<div class="edit-layout workspace">
   <aside class="media-bin glass" aria-label="工程素材">
-  <div class="bin-head"><h2>素材 <small id="media-count"></small></h2><button type="button" id="camera-switch" aria-label="多机位剪辑">${icon("cameras")}</button><button type="button" class="open-library" title="分箱、收藏与素材重连" aria-label="素材管理">${icon('assets')}</button><label class="import-pick" title="导入素材">${icon('plus')}<span>导入</span>${fileInput('asset-upload')}</label></div>
+  <div class="bin-head"><div class="bin-tabs" role="group" aria-label="素材与效果">
+    <button type="button" data-bin-tab="media">素材<small id="media-count"></small></button>
+    <button type="button" data-bin-tab="effects">效果</button></div><button type="button" id="camera-switch" aria-label="多机位剪辑">${icon("cameras")}</button><button type="button" class="open-library" title="分箱、收藏与素材重连" aria-label="素材管理">${icon('assets')}</button><label class="import-pick" title="导入素材">${icon('plus')}<span>导入</span>${fileInput('asset-upload')}</label></div>
   <div class="bin-search">${icon('search')}<input type="search" id="media-query" placeholder="搜索素材" aria-label="搜索工程素材">
   ${select('media-filter',[['','全部'],['video','视频'],['image','图片'],['audio','音频']],'','筛选素材类型')}</div>
   <div id="media-list"></div>
@@ -516,7 +522,7 @@ function drawEdit(){
       <label class="import-pick" title="导入 SRT、VTT、ASS 或 SSA">${icon('plus')}导入字幕<input id="subtitle-import" type="file" accept=".srt,.vtt,.ass,.ssa"></label></div>
     ${btn('insert-adjustment','调节层')}</div>
   <div class="placement"><label for="placement">放入方式</label>${select('placement',[['overlay','叠加'],['insert','插入并后移同轨'],['insertAll','插入并后移全轨'],['overwrite','覆盖同轨']],editorView.placement||'overlay')}</div>
-  <div class="insert-tools">${insertTools(p)}</div></aside>
+  <div class="insert-tools">${insertTools(p)}</div><div class="effect-shelf" hidden></div></aside>
   <div class="monitor" id="project-monitor" role="region" aria-label="工程预览"><div class="monitor-viewport"><div class="screen"><video id="player" playsinline preload="metadata"></video>
   ${!clips.length?'<div class="empty"><p>时间线为空</p>'+btn('tab','添加素材','','assets')+'</div>':''}</div>
   </div><div class="monitor-foot"><span id="monitor-status" role="status"></span><span class="mono" id="monitor-format"></span>
@@ -534,7 +540,7 @@ function drawEdit(){
   <div id="mixer" data-panel="mixer"></div><div id="inspect" data-id="${esc(chosen?.id)}" data-panel="properties">${inspector(chosen)}</div></aside>
   <div id="deck-grip" tabindex="0" role="separator" aria-label="调整时间线高度，双击还原" aria-orientation="horizontal"></div>
   <section class="timeline" aria-label="工程时间线"></section></div>`;
-  unbindDesk=bindWorkspace(editorView);mediaShelf(p,editorView,esc);
+  unbindDesk=bindWorkspace(editorView);mediaShelf(p,editorView,esc);bindEffects();
   setMonitorProfile(p.profile);bindMonitor();updateActivity(active||s.jobs[0]);
   const cueMenu=el('cue-options'),cueButton=document.querySelector('[popovertarget=cue-options]');
   cueMenu.addEventListener('beforetoggle',e=>{
@@ -721,6 +727,7 @@ async function pickClip(id,seek=true){
   clearTrial();drafts.capture();s.clip=id;
   timeline?.choose(id);
   if(el('inspect')){
+    bindEffects();
     if(c)showPane(editorView,'properties');
     if(el('inspect').dataset.id!==(id||'')){
       advanced?.dispose();advanced=null;el('inspect').dataset.id=id||'';el('inspect').innerHTML=inspector(c);
@@ -1444,6 +1451,7 @@ function updateEditingProject(project){
   else if(!screen.querySelector('.empty'))screen.insertAdjacentHTML('beforeend','<div class="empty"><p>时间线为空</p>'+btn('tab','添加素材','','assets')+'</div>');
   tools.innerHTML=insertTools(project);[...tools.querySelectorAll('details')].forEach((d,i)=>d.open=insertOpen[i]);mounted(tools);
   if(editorView.kind==='unused'||JSON.stringify(previous.timeline.catalog)!==JSON.stringify(project.timeline.catalog)||JSON.stringify(previous.assets)!==JSON.stringify(project.assets))mediaShelf(project,editorView,esc);
+  bindEffects();
   if(inspectChanged){
     advanced?.dispose();advanced=null;inspect.dataset.id=after?.id||'';inspect.innerHTML=inspector(after);
     mountAdvanced(project,after);

@@ -252,6 +252,65 @@ try{
    const editor=()=>document.querySelector('dialog.editor-sheet[open] form');
    const selectSource=async()=>{input('clip-picker','monitor-source');await wait(()=>document.querySelector('.clip-envelope')&&!tool('keyframes').disabled,'音画曲线入口');};
    await selectSource();
+   {
+     const q=s=>document.querySelector(s);
+     const open=key=>q('[data-fx-tab="'+key+'"]').click();
+     const card=k=>q('[data-effect="'+k+'"]');
+     const dismiss=()=>editor().querySelector('[data-close]').click();
+     const panel=k=>q('[data-bin-tab="'+k+'"]').click();
+     panel('effects');
+     await wait(()=>q('.fx-cards canvas.ready'),'效果缩略图');
+     truth(!el('media-list').offsetWidth&&!!card('coast').offsetWidth,'效果和素材只占一栏');
+     const count={color:6,local:2,speed:5,graphic:16,transition:9};
+     for(const [group,n] of Object.entries(count)){
+       open(group);truth(document.querySelectorAll('.fx-cards button').length===n,'效果类别 '+group);
+     }
+     const before=version();
+     open('graphic');
+     truth(card('tag').getBoundingClientRect().top>card('bold').querySelector('span').getBoundingClientRect().bottom,'效果预设不能遮挡上一行标签');
+     card('star').click();
+     await wait(()=>editor()?.querySelector('.graphic-room'),'星形图文');dismiss();
+     open('speed');card('rise').click();
+     await wait(()=>editor()?.querySelector('.speed-desk'),'加速曲线');
+     truth(!editor().querySelector('.primary').disabled,'从效果库载入全段变速');dismiss();
+     open('color');
+     const dt=new DataTransfer();
+     function drag(node,kind){
+       const r=node.getBoundingClientRect();
+       const evt=new MouseEvent(kind,{bubbles:true,cancelable:true,clientX:r.left+8,clientY:r.top+8});
+       Object.defineProperty(evt,'dataTransfer',{value:dt});node.dispatchEvent(evt);
+     }
+     const target=q('[data-clip="monitor-source"]');
+     drag(card('silver'),'dragstart');drag(target,'dragover');drag(target,'drop');
+     await wait(()=>editor()?.querySelector('[data-look=silver][aria-pressed=true]'),'拖入银盐预设');
+     dismiss();
+     open('local');card('blur').click();
+     await wait(()=>editor()?.querySelector('.mask-board img')?.naturalWidth,'未保存的局部模糊预览',18000);
+     dismiss();
+     truth(version()===before,'退出多个效果窗口不修改工程');
+     card('mosaic').click();await wait(editor,'局部调节');
+     const applied=await committed(()=>editor().querySelector('.primary').click(),'添加局部效果');
+     const layer=applied.timeline.clips.find(c=>c.adjustment);
+     truth(layer?.duration===115&&layer?.pictureAdjust?.mosaic===36&&!!layer?.mask,'按选择的画面时长只加一层');
+     await uncommit('撤销局部效果');await selectSource();
+     panel('media');await wait(()=>!!el('media-list').offsetWidth,'切回素材');
+     ok('效果库分类、拖放、取消、应用可编辑局部效果与撤销');
+     seekDesk(46);await wait(()=>!tool('split').disabled,'分割按钮');
+     await committed(()=>tool('split').click(),'准备转场剪点');await selectSource();
+     panel('effects');open('transition');card('iris').click();
+     await wait(()=>editor()?.elements.type?.value==='iris','转场预设');
+     const f=editor(),video=f.querySelector('.trim-playback'),hold=version();
+     truth(!f.elements.watch.disabled,'试播按钮 · '+f.querySelector('[data-measure]').textContent);
+     f.elements.watch.click();
+     await wait(()=>video.readyState>=2&&!video.hidden||f.elements.watch.textContent==='循环试播','调整后剪点试播',20000);
+     truth(!video.hidden,'试播结果 · '+f.querySelector('[data-measure]').textContent);
+     truth(video.loop&&video.duration>1&&version()===hold,'循环试播未提交转场');
+     f.elements.type.value='fade';f.elements.type.dispatchEvent(new Event('change'));
+     truth(video.hidden&&!video.hasAttribute('src'),'切换效果已释放试播');
+     dismiss();panel('media');await uncommit('撤销转场测试剪点');await selectSource();
+     seekDesk(9);
+     ok('实际剪点试播、切换转场与释放旧预览');
+   }
    document.querySelector('.clip-envelope').click();await wait(editor,'关键帧编辑器');
    const curve=editor(),rows=curve.elements;
    curve.querySelector('[data-node=add]').click();

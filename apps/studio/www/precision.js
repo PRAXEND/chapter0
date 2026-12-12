@@ -82,7 +82,7 @@ export function precisionPlan(p,id,kind,edge='end'){
   }
   if(kind==='transition'){
     check(a.track==='video'&&b.track==='video','双镜头转场需要同轨画面。');
-    check((a.layer||0)<=(b.layer||0)&&!b.stackOrigin?.offsetFrames,'请先将后一镜设为同层或更上层的独立镜头。');
+    check((a.layer||0)<=(b.layer||0),'请先将后一镜设为同层或更上层的镜头。');
     check(!a.viewport&&!b.viewport,'分屏画面请分别调整入场效果。');
     const pre=Math.max(0,Math.min(head,a.duration-1-(a.transition?.duration||0)));
     const post=Math.max(0,Math.min(tail,b.duration-1));
@@ -94,7 +94,9 @@ export function precisionPlan(p,id,kind,edge='end'){
       const ops=[];
       if(after)ops.push(trim(a,'end',at+after));
       if(before)ops.push(trim(b,'start',at-before));
-      ops.push(update(b,{transition:{type,duration:n}}));
+      // A split normally preserves a shared stacking key. An explicit transition
+      // needs a new foreground origin at the incoming shot, including after trims.
+      ops.push(update(b,{transition:{type,duration:n},...b.stackOrigin?.offsetFrames&&{stackOrigin:null}}));
       return {samples:[sample(a,at+after-1,'左镜末帧'),sample(b,at-before,'右镜首帧')],ops,cut:at,overlap:[before,after]};
     }};
   }
