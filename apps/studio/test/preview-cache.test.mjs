@@ -74,6 +74,16 @@ test('local window survives unrelated edits, stale receipts fail, audio and pict
   const mixes=await list('mix-');assert.equal(mixes.length,2);
   p=store.apply(id,p.revision,[{op:'add',clip:{id:'t',track:'caption',start:0,duration:50,text:'局部'}}]);
   const caption=await read();
+  // Re-encoding after subtitle composition must not lose short seek groups.
+  const ffprobe=await requiredTool('ffprobe');
+  for(const {name} of [first,caption]){
+    const {packets}=JSON.parse(execFileSync(ffprobe,['-v','error','-select_streams','v:0','-show_entries','packet=flags',
+      '-of','json',path.join(folder,name)],{encoding:'utf8'}));
+    const keys=packets.flatMap(({flags},i)=>flags.includes('K')?[i]:[]);
+    assert.equal(keys[0],0);
+    assert.equal(packets.length,180);
+    assert.ok(keys.every((k,i)=>(keys[i+1]??packets.length)-k<=8));
+  }
   assert.notEqual(caption.video,quieter.video);assert.equal(caption.audio,quieter.audio);
   assert.deepEqual(await list('mix-'),mixes);
   await writeFile(a.path,'corrupt');

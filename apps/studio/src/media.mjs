@@ -163,6 +163,10 @@ function pictureSpans(clips, length, fromFrame, toFrame, profile) {
 
 const rounded = n => String(Number(n.toFixed(7)));
 const muxClock=fps=>Number.isInteger(fps)?[]:['-movie_timescale','120000','-video_track_timescale','120000'];
+// A far seek into an ultrafast x264 window otherwise decodes as many as
+// 180 preceding frames. Bound the work only on interactive preview files.
+const seekInterval=fps=>Math.min(12,Math.max(1,Math.round(fps/4)));
+const seekArgs=fps=>['-g',String(seekInterval(fps))];
 const videoEncode = ['-an', '-c:v', 'libx264', '-pix_fmt', 'yuv420p', '-preset', 'ultrafast', '-crf', '16', '-threads', '2'];
 
 // ProRes masters must never round-trip through the 8-bit playback intermediate.
@@ -340,7 +344,7 @@ async function renderSpan(span, media, profile, ffmpeg, target, signal, still=fa
     inputs[inputs.length-1]='[decorated]';
   }
   const out=finish?.jpeg?finish.jpeg:still?['-frames:v','1','-threads','1','-c:v','png',target]:
-    ['-frames:v',String(span.duration),...(profile.master10?mezzanine:videoEncode),...muxClock(fps),target];
+    ['-frames:v',String(span.duration),...(profile.master10?mezzanine:videoEncode),...(profile.interactive?seekArgs(fps):[]),...muxClock(fps),target];
   const args=[...ffBase,...inputs,...out];
   if(profile.interactive&&process.platform==='darwin'&&process.env.VIDEO_STUDIO_DISABLE_VT!=='1'){
     const files=new Set([...media.values()].filter(a=>a.kind==='video'&&Math.max(a.width,a.height)>=2560&&
@@ -364,7 +368,7 @@ async function assemblePicture(spans, work, profile, ffmpeg, melt, signal) {
     const producers = spans.map((_, i) => `<producer id="v${i}"><property name="resource">span-${i}.mp4</property><property name="mlt_service">avformat</property><property name="set.test_audio">1</property></producer>`).join('');
     const entries = spans.map((s, i) => `<entry producer="v${i}" in="0" out="${s.duration - 1}"/>`).join('');
     await writeFile(path.join(work, 'picture.mlt'), `<mlt producer="sequence"><profile ${profileXml}/>${producers}<playlist id="sequence">${entries}</playlist></mlt>`);
-    await run(melt, ['-silent', '-profile', path.join(work, 'profile'), path.join(work, 'picture.mlt'), '-consumer', 'avformat:' + out, 'vcodec=libx264', 'pix_fmt=yuv420p', 'an=1', 'threads=2', 'real_time=-1', 'terminate_on_pause=1', 'preset=ultrafast', 'crf=16'], { cwd: work, signal, env: { QT_QPA_PLATFORM: 'offscreen' } });
+    await run(melt, ['-silent', '-profile', path.join(work, 'profile'), path.join(work, 'picture.mlt'), '-consumer', 'avformat:' + out, 'vcodec=libx264', 'pix_fmt=yuv420p', 'an=1', 'threads=2', 'real_time=-1', 'terminate_on_pause=1', 'preset=ultrafast', 'crf=16', ...(profile.interactive?['g='+seekInterval(fps)]:[])], { cwd: work, signal, env: { QT_QPA_PLATFORM: 'offscreen' } });
   } else {
     await writeFile(path.join(work, 'picture.concat'), spans.map((_, i) => `file 'span-${i}.mp4'`).join('\n') + '\n');
     await run(ffmpeg, [...ffBase, '-f', 'concat', '-safe', '1', '-protocol_whitelist', 'file', '-i', 'picture.concat', '-an', '-c:v', 'copy',...muxClock(fps), out], { cwd: work, signal });
@@ -570,7 +574,7 @@ async function render(project, { directory, output, preview = false, format='h26
       if(!gpu)await renderSpan(span,pictures,{...profile,interactive:!!parts},ffmpeg,file,signal);
     }
     onProgress(0.45);
-    const picture = cachedPicture || frozenPicture || await assemblePicture(spans, work, profile, ffmpeg, melt, signal);
+    const picture = cachedPicture || frozenPicture || await assemblePicture(spans, work, {...profile,interactive:!!parts}, ffmpeg, melt, signal);
     onProgress(0.6);
     const mix = cachedMix || await renderMix(audible, media, work, fps, mixStart, mixEnd, ffmpeg, signal, layout && portraitEnding(projectLength,fps),project.timeline.master);
     // A verified frozen picture may supply only video. Always rebuild the mix and its ducking
@@ -585,7 +589,7 @@ async function render(project, { directory, output, preview = false, format='h26
     const quality=mbps?['-b:v',mbps+'M']:['-crf',preview?'22':'18'];
     const encoding = cachedPicture?['-c:v','copy']:prores?['-c:v','prores_ks','-profile:v','2','-pix_fmt','yuv422p10le','-threads','2']
       :hevc?['-c:v','libx265','-pix_fmt','yuv420p','-tag:v','hvc1','-preset','veryfast','-threads','2','-x265-params','pools=2:log-level=error',...quality]
-      :mbps || frozenPicture || layout || layers.length ? ['-c:v', 'libx264', '-pix_fmt', 'yuv420p', '-preset', preview ? 'ultrafast' : 'veryfast', ...quality, '-threads', '2'] : ['-c:v', 'copy'];
+      :mbps || frozenPicture || layout || layers.length ? ['-c:v', 'libx264', '-pix_fmt', 'yuv420p', '-preset', preview ? 'ultrafast' : 'veryfast', ...quality, '-threads', '2', ...(parts?seekArgs(fps):[])] : ['-c:v', 'copy'];
     const colorSources=[...new Set(clips.filter(c=>c.track==='video'&&c.start<toFrame&&c.start+c.duration>fromFrame).map(c=>c.assetId))].map(id=>media.get(id)).filter(a=>a?.kind==='video');
     // Only propagate an unambiguous SDR matrix. Do not invent HDR metadata for composites.
     const colorTags=colorSources.length&&colorSources.every(a=>a.colorMatrix==='bt709'&&a.colorPrimaries==='bt709'&&a.colorTransfer==='bt709')

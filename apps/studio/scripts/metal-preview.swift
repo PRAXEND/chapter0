@@ -181,7 +181,7 @@ func renderSequence(_ r:Request,_ gpu:GPU,_ sources:[Source]) throws{
     let settings:[String:Any]=[AVVideoCodecKey:AVVideoCodecType.h264,AVVideoWidthKey:r.width,AVVideoHeightKey:r.height,
        AVVideoEncoderSpecificationKey:[kVTVideoEncoderSpecification_RequireHardwareAcceleratedVideoEncoder as String:true],
        AVVideoCompressionPropertiesKey:[AVVideoAverageBitRateKey:max(1600000,Int(Double(r.width*r.height)*fps*0.42)),
-            AVVideoMaxKeyFrameIntervalKey:15,AVVideoAllowFrameReorderingKey:false,
+            AVVideoMaxKeyFrameIntervalKey:min(12,max(1,Int((fps/4).rounded()))),AVVideoAllowFrameReorderingKey:false,
             AVVideoExpectedSourceFrameRateKey:fps,AVVideoProfileLevelKey:AVVideoProfileLevelH264HighAutoLevel]]
     let input=AVAssetWriterInput(mediaType:.video,outputSettings:settings)
     input.mediaTimeScale=Int32(r.numerator)
