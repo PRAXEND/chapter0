@@ -80,7 +80,19 @@ test('ready dated source collections keep a pinned fingerprint, actual post date
   };
   const [r]=await dailySources('机器人',{kind:'video',readJson});assert.equal(r.date,'2026-09-10');assert.equal(r.eventDate,'');assert.ok(r.downloadUrl.includes(sha));assert.equal(r.expectedBytes,24);
   assert.equal(youtubeId('https://youtube.com/watch?v=12345678901'),'12345678901');
-  await assert.rejects(acquireYoutube({url:'https://youtube.com/watch?v=12345678901',youtubeId:'12345678901'},'/tmp',{start:0,end:10},{resolve:async()=>'/mock',execute:async()=>JSON.stringify({id:'12345678901',license:'Standard YouTube License'})}),/授权/);
+  await assert.rejects(acquireYoutube({url:'https://youtube.com/watch?v=12345678901',youtubeId:'12345678901'},'/tmp',{start:0,end:10},{resolve:async()=>'/mock',execute:async()=>JSON.stringify({id:'11111111111'})}),/不可获取/);
+});
+test('public video imports keep the provider licence without checking a permission box or accessing browser cookies',async t=>{
+  const temp=await mkdtemp(path.join(os.tmpdir(),'studio-public-'));t.after(()=>rm(temp,{recursive:true,force:true}));
+  const calls=[],execute=async(_bin,args)=>{
+    calls.push(args);if(args.includes('--skip-download'))return JSON.stringify({id:'12345678901',license:'Standard YouTube License'});
+    await writeFile(args[args.indexOf('-o')+1],'sample');
+  };
+  const row=await acquireYoutube({url:'https://youtube.com/watch?v=12345678901',youtubeId:'12345678901'},temp,{start:2,end:12},
+    {resolve:async()=>'/mock',execute,probe:async()=>({kind:'video',duration:10})});
+  assert.equal(row.source.license,'Standard YouTube License');assert.equal(row.source.sourceOffsetSeconds,2);
+  assert.ok(calls.every(args=>args.includes('--ignore-config')&&!args.some(x=>/cookie/.test(x))));
+  assert.ok(calls[1].includes('*2-12'));assert.equal(row.source.userAuthorized,undefined);
 });
 test('manual material choices stay in their project and selected-only mode forbids discovery',async()=>{
   const p={id:'p',settings:{sourceScope:'search'}}, seen=[];

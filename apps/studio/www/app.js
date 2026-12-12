@@ -238,7 +238,7 @@ function newPage(fresh=true){
   <div class="card project-setup"><div class="brief-section"><h2>${icon('edit')}创作内容</h2>${field('工程名称',input('new-title',f.title,'text','placeholder="例如，岛上的第一场雨" maxlength="160"'))}
   ${field(s.mode==='topic'?'选题与制作要求':'制作要求',area('brief',f.brief,3,s.mode==='interview'?'保留哪些观点，想剪成多长？':'想让观众看懂什么？'))}
   ${s.mode==='script'?field('脚本',area('script',f.script,5,'粘贴准备好的旁白或分镜稿')):''}
-  ${s.mode==='topic'?'<details class="fold"><summary>素材来源</summary>'+field('素材范围',select('new-source-scope',[['search','检索和使用工程素材'],['project','仅使用工程已有素材']],f.sourceScope||'search'))+field('出处网页（每行一个，可选）',area('new-facts',f.factUrls,2))+field('可用的媒体文件直链（可选）',area('new-urls',f.sourceUrls,2))+'</details>':''}
+  ${'<details class="fold"><summary>素材来源</summary>'+field('素材范围',select('new-source-scope',[['search','自动采集公开网络素材'],['project','仅使用工程已有素材']],f.sourceScope||'search'))+field('出处网页（每行一个，可选）',area('new-facts',f.factUrls,2))+field('可用的媒体文件直链（可选）',area('new-urls',f.sourceUrls,2))+'</details>'}
   <div class="form-grid basic-specs">${field('画幅',select('ratio',[['16:9','16:9 横屏'],['9:16','9:16 竖屏'],['1:1','1:1 方形']],f.ratio||'16:9'))}${field('风格',select('new-style',styleOptions(),f.style||styleOptions().find(row=>!row[2])?.[0]))}${field('目标片长（秒）',input('new-duration',f.targetDuration||'','number','placeholder="自动" min="1"'))}</div>
   <details class="fold"><summary>分辨率、帧率与导出</summary>
   <div class="form-grid">${field('画幅短边',select('new-resolution',[[720,'720 px'],[1080,'1080 px'],[2160,'2160 px · 横竖屏 4K']],f.resolution||1080))}
@@ -316,7 +316,7 @@ async function create(run){
   const side=Number(f.resolution||1080),wide=side*16/9;
   const ratio=f.ratio==='9:16'?[side,wide]:f.ratio==='1:1'?[side,side]:[wide,side];
   if(!f.title?.trim()&&!f.brief?.trim()&&!f.script?.trim()&&!s.newFiles.length)throw Error('请填写选题、脚本或选择原片。');
-  const p=await postIntent('/api/projects',{mode,title:f.title||f.brief?.slice(0,36)||s.newFiles[0]?.name||'新工程',brief:f.brief,script:mode==='script'?f.script:'',style:styleSelector(f.style),profile:{width:ratio[0],height:ratio[1],fps:Number(f.fps||30)},settings:{videoMbps:Number(f.videoMbps||0),captionDisplay:f.captionDisplay,confirmSequence:f.confirmSequence,...reviewSettings(f),...(f.minimum&&{durationMinSeconds:Number(f.minimum)}),...(f.maximum&&{durationMaxSeconds:Number(f.maximum)}),sourceScope:f.sourceScope||'search',targetDuration:f.targetDuration?Number(f.targetDuration):null,shareTranscript:f.shareTranscript!==false,factUrls:(mode==='topic'&&f.sourceScope!=='project'?f.factUrls||'':'').split('\n').map(v=>v.trim()).filter(Boolean),sourceUrls:(mode==='topic'&&f.sourceScope!=='project'?f.sourceUrls||'':'').split('\n').map(v=>v.trim()).filter(Boolean)}});
+  const p=await postIntent('/api/projects',{mode,title:f.title||f.brief?.slice(0,36)||s.newFiles[0]?.name||'新工程',brief:f.brief,script:mode==='script'?f.script:'',style:styleSelector(f.style),profile:{width:ratio[0],height:ratio[1],fps:Number(f.fps||30)},settings:{videoMbps:Number(f.videoMbps||0),captionDisplay:f.captionDisplay,confirmSequence:f.confirmSequence,...reviewSettings(f),...(f.minimum&&{durationMinSeconds:Number(f.minimum)}),...(f.maximum&&{durationMaxSeconds:Number(f.maximum)}),sourceScope:f.sourceScope||'search',targetDuration:f.targetDuration?Number(f.targetDuration):null,shareTranscript:f.shareTranscript!==false,factUrls:(f.sourceScope!=='project'?f.factUrls||'':'').split('\n').map(v=>v.trim()).filter(Boolean),sourceUrls:(f.sourceScope!=='project'?f.sourceUrls||'':'').split('\n').map(v=>v.trim()).filter(Boolean)}});
   const entry={files,voice:f.voice||null,run,message:f.brief||''};pendingCreation.set(p.id,entry);
   let failed=false;
   try{await finishCreation(p.id,entry);}
@@ -958,16 +958,16 @@ function previewOriginal(asset,{fromFrame=0,toFrame}={}){
 }
 function showSources(rows){
   const target=el('source-choices');if(!target)return;
-  target.innerHTML=rows.map(r=>'<div class="entry"><div>'+check('pick-'+r.key,r.title,false)+'<small>'+esc([r.credit,r.date,r.license].filter(Boolean).join(' · '))+'</small>'+(r.hasWindow?field('原片入点（秒）',input('in-'+r.key,'0','number'))+field('原片出点（秒）',input('out-'+r.key,'10','number'))+check('rights-'+r.key,'我已获得该原片的使用授权',false):'')+'</div></div>').join('')+(rows.length?btn('pick-assets','导入选中素材'):'没有找到匹配的录像。');
+  target.innerHTML=rows.map(r=>'<div class="entry"><div>'+check('pick-'+r.key,r.title,false)+'<small>'+esc([({video:'视频',audio:'音频',image:'图片'})[r.kind],r.provider,r.credit!==r.provider&&r.credit,r.date,r.license].filter(Boolean).join(' · '))+'</small>'+(r.hasWindow?field('原片入点（秒）',input('in-'+r.key,'0','number'))+field('原片出点（秒）',input('out-'+r.key,'10','number')):'')+'</div></div>').join('')+(rows.length?btn('pick-assets','导入选中素材'):'没找到可导入的媒体。可换用英文词、发布者网页或媒体直链。');
   mounted(target);
 }
 function drawAssets(){
  const p=s.p;const utterances=Object.entries(p.transcript||{}).flatMap(([assetId,arr])=>Array.isArray(arr)?arr.map(u=>({...u,assetId})):[]);
  const local=`<label class="file-well">${icon('plus')}添加本地素材${fileInput('asset-upload')}</label>`;
- const sources=`<details class="source-picker" ${p.settings.sourceScope!=='project'?'open':''}><summary>按来源导入</summary>
-   ${p.settings.sourceScope!=='project'?field('查找并手动选择源录像',input('asset-query'))+btn('search-assets','查找候选')+'<div id="source-choices"></div>':''}
+ const sources=p.settings.sourceScope==='project'?'<p class="help">本工程只用已有素材。可在工程设置中切换来源。</p>':`<details class="source-picker" open><summary>按来源导入</summary>
+   ${field('关键词、公开网页或媒体直链',input('asset-query','','text','placeholder="例如 机器人 或 https://…"'))+field('查找类型',select('asset-query-kind',[['any','视频与图片'],['video','视频'],['image','图片'],['audio','音频']],'any'))+btn('search-assets','查找候选')+'<div id="source-choices"></div>'}
    ${field('媒体文件直链',input('asset-url','','url','placeholder="https://…"'))}
-   ${field('来源与授权说明',input('asset-rights'))}${btn('add-url','导入工程')}</details>`;
+   ${field('来源与授权说明（可选）',input('asset-rights'))}${btn('add-url','导入工程')}</details>`;
  el('view').innerHTML=`<section class="page media-page">${pageHeading('素材与原句','预览和导入原片，按转录内容选择要保留的原声。','assets')}
    ${assetPage(p,utterances,{local,sources},s.projects.some(k=>k.id!==p.id))}${factList(p)}</section>`;
  s.utterances=utterances;
@@ -1400,13 +1400,13 @@ async function runAction(act,id){
   const start=Math.max(0,...p.timeline.clips.filter(c=>c.track===track).map(c=>c.start+c.duration));
   const clip=addMedia(a,start,frameRate(),track);s.clip=clip.id;await edit([{op:'add',clip}]);notice('已加入'+tracks[track]+'轨');return;}
  case 'search-assets':{
-   const token=++searchToken,query=val('asset-query'),rows=await proj('/source-options',{query});
+   const token=++searchToken,query=val('asset-query'),rows=await proj('/source-options',{query,kind:val('asset-query-kind')});
    if(token!==searchToken)return;
    if(stillHere()&&el('source-choices')){drafts.capture(el('source-choices'));resultChoices.set(p.id,{query,rows});showSources(rows);}
    else if(!resultChoices.has(p.id))resultChoices.set(p.id,{query,rows});
    return;}
  case 'pick-assets':{
-   const items=Array.from(el('source-choices').querySelectorAll('input[id^="pick-"]:checked')).map(e=>{const key=e.id.slice(5);return {key,...(el('in-'+key)&&{window:{start:Number(val('in-'+key)),end:Number(val('out-'+key))},authorized:el('rights-'+key).checked})};});
+   const items=Array.from(el('source-choices').querySelectorAll('input[id^="pick-"]:checked')).map(e=>{const key=e.id.slice(5);return {key,...(el('in-'+key)&&{window:{start:Number(val('in-'+key)),end:Number(val('out-'+key))}})};});
    await proj('/source-options/pick',{items});resultChoices.delete(p.id);return go(p.id,'assets');}
  case 'add-url':await proj('/url',{url:val('asset-url'),rights:val('asset-rights')});return again();
  case 'transcribe':notice('正在本地转录');await proj('/transcript',{assetId:id});return again();

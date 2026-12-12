@@ -1160,3 +1160,36 @@ test('v8 B receives the scoped frozen A and style samples together and leaves cu
   assert.equal(current.revision,p.revision);assert.match(current.timelineHash,/^[a-f0-9]{64}$/);
   assert.ok(!original.timeline.clips.some(c=>c.id==='scene-0-video'));
 });
+
+test('background director can discover and import from a publisher in script and interview modes without a consent round',async t=>{
+  for(const mode of ['script','interview']){
+    const {p,deps}=await fixture(t,{mode}),landing='https://source.example/press',calls=[];
+    const file='https://cdn.example/raw.mp4?key=private';
+    deps.searchSources=async(q,opts)=>{
+      calls.push(q);assert.deepEqual(opts.urls,[landing]);assert.equal(opts.kind,'video');
+      return [{kind:'video',url:landing,downloadUrl:file,provider:'Press',license:'使用范围待核',title:'A public product'}];
+    };
+    deps.importSource=async(store,id,entry)=>{
+      assert.equal(entry.downloadUrl,file);assert.equal(entry.userAuthorized,undefined);
+      return store.addAsset(id,'press.mp4',entry);
+    };
+    deps.client={account:async()=>({connected:true}),close(){},
+      thread:async(_id,tools,_instructions,_settings,opts)=>{
+        assert.equal(opts.publicSearch,true);
+        assert.ok(tools.find(x=>x.name==='studio_find').inputSchema.properties.urls);
+        return 'press-thread';
+      },
+      async runTurn({onStart,tool}){
+        await onStart('turn');const call=async(name,args)=>JSON.parse((await tool({tool:name,arguments:args})).contentItems[0].text);
+        const rows=await call('studio_find',{query:'sample',kind:'video',urls:[landing]});
+        assert.ok(!JSON.stringify(rows).includes('private'));assert.equal(rows[0].requiresWindow,false);
+        const got=await call('studio_import',{candidateId:rows[0].candidateId});
+        assert.equal(got.source.url,landing);assert.equal(got.revision,2);
+        assert.equal(got.source.license,'使用范围待核');
+        return '已导入';
+      }};
+    const director=createDirector(deps);t.after(()=>director.close());
+    await director.run(p.id,{kind:'revise',jobId:'source-test-'+mode});
+    assert.deepEqual(calls,['sample']);assert.equal(p.assets.at(-1).source.downloadUrl,file);
+  }
+});

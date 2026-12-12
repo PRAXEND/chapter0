@@ -26,12 +26,14 @@ function offlineLaunch(binary,desktopOrigin=false){
   };
 }
 
-async function endpoint(t) {
+async function endpoint(t,inspect) {
   let calls=0;
   const server=http.createServer(async(req,res)=>{
-    for await(const _part of req){} // Consume synthetic requests without recording their payloads.
+    const chunks=[];
+    for await(const part of req)if(inspect)chunks.push(part);
     if(req.method!=='POST'||req.url!=='/v1/responses'){res.writeHead(404).end();return;}
     calls++;
+    if(inspect)inspect(JSON.parse(Buffer.concat(chunks)).tools||[]);
     const item={type:'message',id:'msg_'+calls,role:'assistant',status:'completed',content:[{type:'output_text',text:'offline fixture',annotations:[]}]};
     const response={id:'resp_'+calls,object:'response',created_at:1,model:'gpt-5.4',status:'completed',output:[item],usage:{input_tokens:2,output_tokens:2,total_tokens:4}};
     res.writeHead(200,{'Content-Type':'text/event-stream','Cache-Control':'no-cache'});
@@ -127,4 +129,22 @@ test('official account/read shares the signed-in file identity and the connect b
   const status=await c.login();assert.equal(status.connected,true);assert.equal(status.authUrl,undefined);
   assert.equal(await hash(auth),before);
   const {data}=await c.request('thread/list',{limit:10});assert.ok(!data.length);
+});
+
+test('bundled App Server offers live web search only to a sourcing editor and clears it between projects',optional,async t=>{
+  const dir=await realpath(await mkdtemp(path.join(os.tmpdir(),'studio-web-scope-')));
+  t.after(()=>rm(dir,{recursive:true,force:true}));
+  const desk=path.join(dir,'desktop'),studio=path.join(dir,'studio'),runs=[];
+  const origin=await endpoint(t,tools=>runs.push(tools.map(x=>[x.type,x.external_web_access])));
+  const config='model="gpt-5.4"\nmodel_provider="test"\n[model_providers.test]\nname="offline"\nbase_url="'+origin.url+'"\nwire_api="responses"\nsupports_websockets=false\n';
+  for(const folder of [desk,studio]){await mkdir(folder,{mode:0o700});await writeFile(path.join(folder,'config.toml'),config);}
+  await writeFile(path.join(desk,'auth.json'),JSON.stringify({OPENAI_API_KEY:'synthetic-offline-test-identity'}),{mode:0o600});
+  const c=new CodexClient({home:studio,desktopHome:desk,launch:offlineLaunch(binary)});
+  t.after(()=>c.close());
+  for(const [sourceScope,publicSearch] of [['search',true],['project',true],['search',false]]){
+    const id=await c.thread(null,[],'Respond once in the local test.',{model:'gpt-5.4',sourceScope},{publicSearch});
+    assert.equal(await c.runTurn({threadId:id,prompt:'Synthetic scope test.',tool:()=>assert.fail('no tools'),signal:AbortSignal.timeout(10000)}),'offline fixture');
+  }
+  assert.deepEqual(runs.map(list=>list.filter(([t])=>t==='web_search')),[ [['web_search',true]], [], [] ]);
+  assert.ok(runs.every(list=>list.every(([t])=>!/shell|computer/.test(t))));
 });

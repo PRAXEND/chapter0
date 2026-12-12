@@ -225,13 +225,17 @@ export function createStore(root=defaultRoot(),{probeMedia,onRevision}={}) {
       list.push({name:text(path.basename(name||'调色表.cube'),128),sha256,path:file,size});
     });
   }
-  async function addAsset(id,file,source={},guard) {
+  async function addAsset(id,file,source={},guard,publicTransfer) {
+    const checkSource=p=>{
+      publicTransfer?.signal?.throwIfAborted();
+      if(publicTransfer&&p.settings?.sourceScope==='project')throw fault('工程已切换为仅使用已有素材。');
+    };
     const registered=(p,hash)=>{
       const match=p.assets.find(a=>a.sha256===hash);
       return guard?{asset:match,revision:p.revision}:match;
     };
     guard?.signal?.throwIfAborted();
-    get(id);
+    checkSource(get(id));
     const info=await stat(file);
     if(!info.isFile()||!info.size)throw fault('素材文件为空或不可读取。');
     const dirs=paths(id), temp=path.join(dirs.assets,'.incoming-'+randomUUID()+path.extname(file));
@@ -240,6 +244,7 @@ export function createStore(root=defaultRoot(),{probeMedia,onRevision}={}) {
       const hash=createHash('sha256'); for await(const block of createReadStream(temp))hash.update(block);
       const sha256=hash.digest('hex');
       const existing=get(id);
+      checkSource(existing);
       if(guard&&existing.revision!==guard.baseRevision)throw conflicts();
       const match=existing.assets.find(a=>a.sha256===sha256);
       if(guard?.relink&&match?.id!==guard.relink)throw fault('所选文件与原素材指纹不同，未替换素材。',422);
@@ -259,6 +264,7 @@ export function createStore(root=defaultRoot(),{probeMedia,onRevision}={}) {
         guard?.signal?.throwIfAborted();
         if(valid)return registered(existing,sha256);
         return registered(mutate(id,guard?.baseRevision,()=>{
+          checkSource(get(id));
           restoreRegistered(id,temp,match.path,guard?.relink===match.id);
         }),sha256);
       }
@@ -270,6 +276,7 @@ export function createStore(root=defaultRoot(),{probeMedia,onRevision}={}) {
       if(!['video','audio','image'].includes(asset.kind))throw fault('文件中没有可用的音视频流。');
       guard?.signal?.throwIfAborted();
       return registered(mutate(id,guard?.baseRevision,p=>{
+        checkSource(p);
         if(p.assets.some(a=>a.sha256===sha256))return false;
         p.assets.push(asset);
       }),sha256);

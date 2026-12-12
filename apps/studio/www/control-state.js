@@ -229,7 +229,7 @@ export function syncControls({doc,project:p,jobs=[],selected,gate,scope,files=[]
     'audition':changedVoice==='clone'&&!cloneReady?needClone:changedVoice==='import'&&!v('narration')?'选择导入的录音。':changedVoice==='original'&&!p?.assets.some(a=>a.hasAudio||a.kind==='audio')?'工程需要可试听的原录音。':'',
     'compose-music':musicOrderReason(p,doc,system,drafts),
     'add-url':!/^https?:\/\/[^\s/]+/i.test(v('asset-url'))?'填写公开的 HTTP 或 HTTPS 文件直链。':'',
-    'search-assets':!v('asset-query')?'输入要查找的录像。':'',
+    'search-assets':!v('asset-query')?'输入关键词、公开网页或媒体直链。':'',
     'pick-assets':!by('source-choices')?.querySelector('input[id^="pick-"]:checked')?'先勾选要导入的素材。':'',
     'pin-style':p?.style?.id===style?.id&&p?.style?.version===style?.version?'工程已采用此版本。':'',
     'add-scene':!p||!style||style.id!==p.style?.id||style.version!==p.style.version?'先将这个风格版本用于工程。':
@@ -286,7 +286,7 @@ export function syncControls({doc,project:p,jobs=[],selected,gate,scope,files=[]
     if(act==='pick-assets'&&!reason){
       for(const e of by('source-choices')?.querySelectorAll('input[id^="pick-"]:checked')||[]){const key=e.id.slice(5);
         const start=Number(v('in-'+key)),end=Number(v('out-'+key));
-        if(by('in-'+key)&&(!on('rights-'+key)||start<0||!(end>start))){reason='勾选授权，并为选中的视频填写有效原片区间。';break;}
+        if(by('in-'+key)&&(!v('in-'+key)||start<0||!(end>start)||end-start>300)){reason='为选中视频填写不超过 300 秒的原片区间。';break;}
       }
     }
     if(reason){if(!n.dataset.controlReason)n.dataset.defaultTitle=n.title;n.dataset.controlReason=reason;n.setAttribute('aria-disabled','true');n.title=reason;}

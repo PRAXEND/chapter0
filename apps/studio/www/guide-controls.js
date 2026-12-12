@@ -12,7 +12,7 @@ const entries={
  advanced:[
  ['画面蒙版','mode-mask rectangle ellipse'],['水平中心／','width height feather invert'],['镜头取景','mode-focus zoom'],['图层关键帧','mode-graphic scale opacity rotation'],['在播放头加关键帧','key-*'],['时间曲线','mode-curve slow fast'],['在播放头加锚点','sourceFrame'],['应用到时间线','apply discard']],
  assets:[
- ['选择文件','asset-upload legacy'],['查找并','asset-query search-assets pick-assets pick-* in-* out-* rights-*'],['媒体文件直链','asset-url asset-rights add-url'],['预览／','asset-play add-asset-clip transcribe'],['听原句','play-line restore-line'],['打开出处','fact-source fact-shot event-label mark-action source-preview']],
+ ['选择文件','asset-upload legacy'],['关键词、公开网页','asset-query asset-query-kind search-assets pick-assets pick-* in-* out-*'],['媒体文件直链','asset-url asset-rights add-url'],['预览／','asset-play add-asset-clip transcribe'],['听原句','play-line restore-line'],['打开出处','fact-source fact-shot event-label mark-action source-preview']],
  style:[
  ['浏览风格','browse-style pin-style'],['看片段','style-ref'],['模板／','scene-template scene-action scene-duration'],['强调文字','scene-text scene-sound scene-sound-asset'],['在选区','add-scene']],
  settings:[

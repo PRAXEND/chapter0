@@ -303,7 +303,9 @@ export class CodexClient {
       runtimeWorkspaceRoots: [],
       approvalPolicy: 'never',
       permissions: profile,
-      config: this.config,
+      // Live search belongs only to a sourcing director. Independent review and
+      // project-only turns stay offline even on a client reused by another project.
+      config: {...this.config,web_search:options.publicSearch===true&&settings?.sourceScope!=='project'?'live':'disabled'},
       developerInstructions: instructions,
     };
     if (settings?.model) common.model = settings.model;

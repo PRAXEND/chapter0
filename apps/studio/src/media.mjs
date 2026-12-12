@@ -28,10 +28,12 @@ export async function mediaCapabilities() {
   return { ffmpeg, ffprobe, melt, ready: Boolean(ffmpeg && ffprobe), engine: melt && process.env.VIDEO_STUDIO_RENDER_ENGINE !== 'ffmpeg' ? 'mlt' : 'ffmpeg' };
 }
 
-export async function probeMedia(file, { signal } = {}) {
+export async function probeMedia(file, { signal, publicMedia=false } = {}) {
   const location = path.resolve(file);
   if (!(await stat(location)).isFile()) throw new Error('请选择普通素材文件');
-  const json = await run(await requiredTool('ffprobe'), ['-v', 'error', '-protocol_whitelist', 'file', '-show_streams', '-show_format', '-of', 'json', location], { signal });
+  const json = await run(await requiredTool('ffprobe'), ['-v', 'error', '-protocol_whitelist', 'file',
+    ...(publicMedia?['-format_whitelist','mov,mp4,m4a,3gp,3g2,mj2,matroska,webm,mpeg,mpegvideo,ogg,wav,mp3,aac,flac,jpeg_pipe,png_pipe,webp_pipe,gif,apng,image2']:[]),
+    '-show_streams', '-show_format', '-of', 'json', location], { signal });
   const { streams, format } = JSON.parse(json);
   const video = streams.find(s => s.codec_type === 'video' && !s.disposition?.attached_pic);
   const audio = streams.find(s => s.codec_type === 'audio');

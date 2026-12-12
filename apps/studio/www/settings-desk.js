@@ -43,7 +43,7 @@ export function settingsDesk(p,voices,{btn,select,check,field,input,area,pageHea
       <div class="pref-content glass">
         <div class="pref-body">
           ${setting('script',
-            grid(field('工程名称',input('set-title',p.title)),field('素材范围',select('set-scope',[['search','允许检索其他来源'],['project','只用工程内的素材']],t.sourceScope||'search')))+
+            grid(field('工程名称',input('set-title',p.title)),field('素材范围',select('set-scope',[['search','自动采集公开网络素材'],['project','只用工程内的素材']],t.sourceScope||'search')))+
             field('制作要求',area('set-brief',p.brief,2))+field('原始脚本',area('set-script',p.script,4))+
             grid(duration('set-min','最短片长（秒）',t.durationMinSeconds),duration('target-length','目标片长（秒）',t.targetDuration),duration('set-max','最大片长（秒）',t.durationMaxSeconds))+
             check('confirm-plan','制作前由我确认分镜与台词',t.confirmSequence===true))}

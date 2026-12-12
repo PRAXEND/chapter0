@@ -19,6 +19,10 @@ function bypasses(host, exclusions) {
 
 export function githubRoute(host, env = process.env, platform = process.platform) {
   if (!hosts.has(host)) return null;
+  return publicRoute(host,env,platform);
+}
+// The caller checks each URL, redirect, and the destination of non-catalog hosts.
+export function publicRoute(host,env=process.env,platform=process.platform) {
   if (bypasses(host, env.no_proxy || env.NO_PROXY || '')) return 'direct';
   const proxy = env.https_proxy || env.HTTPS_PROXY;
   if (proxy) {

@@ -6,6 +6,7 @@ import {compositionOrder,visiblePanes} from './viewport.mjs';
 import {activeClips,isLocked} from '../www/tracks.js';
 import {sourceAt,curveEdit} from '../www/clip-automation.js';
 import {v8Readiness} from './v8-readiness.mjs';
+import {importPublicLink} from './sources.mjs';
 import {sourceSelection} from './source-selection.mjs';
 import {compareCompositions} from './composite-parity.mjs';
 import {motionCatalog} from './motion-components.mjs';
@@ -434,7 +435,7 @@ export async function startStudio({root=defaultRoot(),port=0,legacyRoot,dependen
         if(action==='v8-readiness'&&method==='GET')return json(res,v8Readiness(await styles.get(p.style.id,p.style.version)));
         if(action==='source-options'&&method==='POST'){
           const b=await readJson(req);
-          return json(res,part==='pick'?await shortlist.pick(p,b.items):await shortlist.find(p,b.query));
+          return json(res,part==='pick'?await shortlist.pick(p,b.items):await shortlist.find(p,b.query,b.kind));
         }
         if(action==='facts'&&method==='GET')return json(res,{facts:p.facts||[],notes:p.directorNotes||[],anchors:p.sourceAnchors||[]});
         if(action==='facts'&&part&&leaf==='open'&&method==='POST'){
@@ -519,7 +520,15 @@ export async function startStudio({root=defaultRoot(),port=0,legacyRoot,dependen
         }
         if((action==='assets'||action==='url')&&!part&&method==='POST'){
           let name,source={};let remote;
-          if(action==='url'){const b=await readJson(req);remote=b.url;name=path.basename(new URL(remote).pathname);source={url:remote,rights:b.rights||'用户选择的直链'};}
+          if(action==='url'){
+            if(p.settings.sourceScope==='project')throw fault('本工程仅使用已有素材。');
+            const b=await readJson(req);
+            if(new URL(b.url).protocol==='https:'){
+              const asset=await importPublicLink(store,id,b.url,b.rights);
+              return json(res,{...asset,path:undefined},201);
+            }
+            remote=b.url;name=path.basename(new URL(remote).pathname);source={url:remote,rights:b.rights||'使用范围待核'};
+          }
           else name=decodeURIComponent(req.headers['x-file-name']||'media');
           name=path.basename(name||'media').slice(0,180);
           const tmp=path.join(store.paths(id).cache,'import-'+randomUUID()+path.extname(name).replace(/[^.a-zA-Z0-9]/g,'').slice(0,10));

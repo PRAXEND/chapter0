@@ -43,7 +43,10 @@ export function youtubeId(input) {
   try{
     const url=new URL(input);
     if(url.protocol!=='https:'||url.username||url.password||url.port)return;
-    const id=url.hostname==='youtu.be'?url.pathname.slice(1):['www.youtube.com','youtube.com','m.youtube.com'].includes(url.hostname)&&url.pathname==='/watch'?url.searchParams.get('v'):'';
+    const host=url.hostname;
+    const id=host==='youtu.be'?url.pathname.slice(1):
+      ['www.youtube.com','youtube.com','m.youtube.com','www.youtube-nocookie.com','youtube-nocookie.com'].includes(host)?
+        (url.pathname==='/watch'?url.searchParams.get('v'):url.pathname.match(/^\/(?:shorts|embed|live)\/([\w-]{11})\/?$/)?.[1]):'';
     if(/^[\w-]{11}$/.test(id||''))return id;
   }catch{}
 }
@@ -70,24 +73,24 @@ export async function acquireYoutube(candidate,temp,window,{signal,resolve=media
   const exe=await resolve('yt-dlp'),ff=await resolve('ffmpeg');
   if(!exe||!ff)throw Error('此来源需要本机 yt-dlp 与 FFmpeg。');
   const [metadata]=await youtubeSources(url,{...opts,execute,resolve});
-  if(!metadata||(!/creative commons|cc[- ]by/i.test(metadata.license)&&candidate.userAuthorized!==true))throw Error('原片尚无可确认的使用授权，请选有相应许可的来源或在工程中提供已获授权的原片地址。');
+  if(!metadata||metadata.youtubeId!==id)throw Error('原片暂不可获取，请换一个公开来源。');
   const file=path.join(temp,'source.mp4');
   await execute(exe,['--ignore-config','--no-playlist','--no-progress','--retries','1','--socket-timeout','12','--max-filesize','256M','--ffmpeg-location',ff,'--download-sections','*'+window.start+'-'+window.end,'--force-keyframes-at-cuts','-f','bv*[height<=1080][ext=mp4]+ba[ext=m4a]/b[ext=mp4]','--merge-output-format','mp4','--remux-video','mp4','-o',file,'--',url],opts);
-  const actual=await probe(file,opts);
+  const actual=await probe(file,{...opts,publicMedia:true});
   if(actual.kind!=='video'||Math.abs(actual.duration-(window.end-window.start))>1||(await stat(file)).size>256*1024*1024)throw Error('取得的源片段与登记区间不一致。');
   return {file,source:{...candidate,...metadata,sourceOffsetSeconds:window.start,sourceEndSeconds:window.end,sourceWindow:window}};
 }
 
-const publishers=['bostondynamics.com','figure.ai','agilityrobotics.com','unitree.com','deepmind.google','nvidia.com','spectrum.ieee.org','1x.tech','apptronik.com','robotics.stanford.edu','csail.mit.edu','rai-inst.com'];
 export async function publisherFacts(query,readJson,signal) {
   const terms=String(query).replace(/[^\p{L}\p{N}\s-]/gu,' ').trim().slice(0,150);
   if(!terms)return [];
   const url=new URL('https://api.gdeltproject.org/api/v2/doc/doc');
-  url.search=new URLSearchParams({query:terms+' ('+publishers.map(h=>'domain:'+h).join(' OR ')+')',mode:'artlist',format:'json',maxrecords:'12',sort:'datedesc'});
-  const data=await readJson(url,signal),found=[];
+  url.search=new URLSearchParams({query:terms,mode:'artlist',format:'json',maxrecords:'12',sort:'datedesc'});
+  const timeout=AbortSignal.timeout(6000);
+  const data=await readJson(url,signal?AbortSignal.any([timeout,signal]):timeout),found=[];
   for(const a of data.articles||[]){
     let page;try{page=new URL(a.url);}catch{continue;}
-    if(page.protocol!=='https:'||!publishers.some(h=>page.hostname===h||page.hostname.endsWith('.'+h))||!a.title)continue;
+    if(page.protocol!=='https:'||page.username||page.password||page.port||!a.title)continue;
     found.push({url:page.href,title:String(a.title),excerpt:String(a.title),publisher:page.hostname,type:'indexed-page',indexedAt:a.seendate,date:'',excerptSource:'title-only'});
   }
   return found;
