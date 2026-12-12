@@ -23,3 +23,11 @@ export function editTarget(project,raw){
     fromFrame<0||fromFrame>=toFrame||toFrame>timelineFrames(project))fail('请在可播放范围内标记入点与出点。');
   return {...focus,fromFrame,toFrame};
 }
+
+// A render, an asset import or an unrelated edit may advance the project.
+// A saved clip target still has to identify exactly the same source interval.
+export function refreshTarget(p,raw){
+  if(raw==null)return;
+  if(raw.fps!=null&&raw.fps!==p.profile.fps)throw Object.assign(Error('帧率已变，请重新选择修改范围。'),{status:409});
+  return editTarget(p,{...raw,revision:p.revision});
+}

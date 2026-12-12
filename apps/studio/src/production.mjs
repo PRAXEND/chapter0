@@ -1,5 +1,5 @@
-import {youtubeId} from './robot-sources.mjs';
-import {editTarget} from './edit-target.mjs';
+import {publicText,publicField,urlForModel,localSearchTerm} from './source-privacy.mjs';
+import {editTarget,refreshTarget} from './edit-target.mjs';
 import {lanesOf,groupsOf,isLocked,outputView} from '../www/tracks.js';
 import {requestedDurationRange} from './duration.mjs';
 import {contentStage} from '../www/motion-clock.js';
@@ -273,20 +273,6 @@ const instructions = [
   '最终用中文简述这次真实完成的编辑、需要用户判断的片段，或具体缺少的素材。',
 ].join('\n');
 
-function urlForModel(value) {
-  if (!value) return null;
-  try {
-    const url = new URL(value);
-    if (!['http:', 'https:'].includes(url.protocol) || url.username || url.password) return null;
-    const video=youtubeId(value);
-    if(video)return 'https://www.youtube.com/watch?v='+video;
-    url.search = '';
-    url.hash = '';
-    return url.href;
-  } catch {
-    return null;
-  }
-}
 const trim = (s, max = 360) => (typeof s === 'string' ? s.slice(0, max) : '');
 function publicSource(source = {}) {
   source = source || {};
@@ -448,6 +434,7 @@ async function context(deps, project, selection) {
     selection: selection || project.selection || null,
     publishPackage: Boolean(project.settings?.publishPackage),
     privacy: { shareTranscript: shared, shareFrames: project.settings?.shareFrames === true },
+    sourceWarnings:project.sourceWarnings||[],
     sourceScope: project.settings?.sourceScope === 'project' ? 'project' : 'search',
     voiceMode: project.settings?.voiceMode,
     styleAudio: project.styleAudio ? {voice:project.styleAudio.voice && {status:project.styleAudio.voice.status,speed:project.styleAudio.voice.speed},music:project.styleAudio.music && {status:project.styleAudio.music.status,title:project.styleAudio.music.title,ducking:project.styleAudio.music.ducking}} : undefined,
@@ -501,7 +488,7 @@ async function context(deps, project, selection) {
 }
 const toolText = (value) => ({
   success: true,
-  contentItems: [{ type: 'inputText', text: JSON.stringify(value) }],
+  contentItems: [{ type: 'inputText', text: JSON.stringify(value,publicField) }],
 });
 function currentRevision(project, expected) {
   if (!Number.isInteger(expected) || expected !== project.revision)
@@ -681,6 +668,7 @@ export function createDirector(deps) {
     active.set(id, { jobId: options.jobId, signal: options.signal });
     try {
       let original=await store.get(id);
+      if(options.selection)options={...options,selection:refreshTarget(original,options.selection)};
       if((options.kind||'produce')==='produce'&&(options.engine||original.settings?.engine)!=='local' && original.settings?.confirmSequence){
         if(!options.jobId)options={...options,jobId:original.pendingSequence?.plan.jobId||randomUUID()};
         if(original.pendingSequence?.plan.jobId===options.jobId){
@@ -975,7 +963,7 @@ export function createDirector(deps) {
     const prompt=focus?text+'\n用户当前定位（工程帧，结束帧不含在内）。请以本次定位为准，先读取最新工程。\n'+JSON.stringify(focus):text;
     job.steering=true;
     try {
-      const receipt=await client.steer(job.threadId, job.turnId, prompt);
+      const receipt=await client.steer(job.threadId, job.turnId, publicText(prompt));
       if(focus&&active.get(id)===job&&!job.signal?.aborted)job.updateTarget?.(focus,text);
       return receipt;
     } catch (error) {
@@ -1025,18 +1013,30 @@ export function createDirector(deps) {
       kind === 'produce' &&
       (!visual || visual.stage === 'sources' || (visual.stage === 'compose' && !p.visualDirection?.rounds?.length))
     ) {
+      signal?.throwIfAborted();
       if (p.settings?.sourceScope !== 'project' && (p.settings?.factUrls?.length || p.brief?.includes('https://'))) {
         const sources = await readFacts(p, { signal });
+        signal?.throwIfAborted();
+        if((await store.get(id)).settings.sourceScope==='project')throw Error('外部检索已关闭。');
         if (sources.length) {
           const existing = new Map((p.factSources || []).map(s => [s.url,s]));
           for (const entry of sources) existing.set(entry.url,entry);
           await store.setMeta(id, { factSources: [...existing.values()] });
         }
       }
-      for (const candidate of p.settings?.sourceScope === 'project' ? [] : directSources(p)) {
+      const warnings=[];
+      for(const candidate of p.settings?.sourceScope==='project'?[]:directSources(p)){
         signal?.throwIfAborted();
-        await acquire(store, id, candidate, { signal });
+        try{await acquire(store,id,candidate,{signal});}
+        catch(e){
+          signal?.throwIfAborted();
+          if((await store.get(id)).settings.sourceScope==='project')throw e;
+          const url=urlForModel(candidate.url);
+          warnings.push({url,issue:'来源暂不可取。如果本期要求指定原片，请明确保留缺口，否则查找同一事件的替代素材。'});
+          emit('progress','一条媒体来源暂不可用，继续核对其余原片。');
+        }
       }
+      if(warnings.length||p.sourceWarnings?.length)await store.setMeta(id,{sourceWarnings:warnings});
       p = await store.get(id);
       if (p.mode === 'interview') {
         for (const asset of p.assets.filter((a) => !dedicatedVoiceReference(a) && a.kind === 'video' && a.hasAudio !== false))
@@ -1048,7 +1048,8 @@ export function createDirector(deps) {
     if (local) {
       if (kind === 'revise') throw new Error('本地模式支持时间线直接改稿。自然语言改稿需连接 Codex。');
       if (p.settings?.sourceScope !== 'project' && p.mode === 'topic' && !p.assets.some((a) => !dedicatedVoiceReference(a) && (a.kind === 'video' || a.kind === 'image'))) {
-        const found = await search(p.brief || p.title, { signal });
+        const term=localSearchTerm(p);
+        const found=term?await search(term,{signal}):[];
         for (const candidate of found.slice(0, 3)) {
           try {
             await acquire(store, id, candidate, { signal });
@@ -1091,6 +1092,7 @@ export function createDirector(deps) {
         message: '本地草稿已生成。',
       };
     }
+    signal?.throwIfAborted();
     const status = await client.account();
     if (!status.connected) throw new Error(status.message || '请登录 Codex，或选择本地草稿。');
     // App Server registers dynamic tools on thread/start only. Migrate once for
@@ -1104,8 +1106,9 @@ export function createDirector(deps) {
       await store.setMeta(id, {directorState: {...prior, dispatch:'running', turnId:ids[0]}});
       p = await store.get(id);
     }
-    const resumingJob=Boolean(jobId && p.directorState?.jobId===jobId && p.directorState?.turnId);
     const publicSearch=p.settings?.sourceScope!=='project';
+    const revoked=!publicSearch&&p.directorToolSignature?.endsWith('-live');
+    const resumingJob=Boolean(!revoked&&jobId&&p.directorState?.jobId===jobId&&p.directorState?.turnId);
     const sessionSignature=toolSignature+(publicSearch?'-live':'-local');
     const upgrade = Boolean(!resumingJob && p.threadId && p.directorToolSignature !== sessionSignature);
     if (upgrade && p.directorState?.turnId && client.findTurn) {
@@ -1126,7 +1129,7 @@ export function createDirector(deps) {
           : {}),
       });
     // If a process stopped after sending a turn, inspect it before dispatching the same job again.
-    const old = p.directorState;
+    const old = revoked?null:p.directorState;
     let existingTurnId = null;
     if (
       jobId &&
@@ -1346,6 +1349,7 @@ export function createDirector(deps) {
           if(!page?.excerpt)throw Error('此资料的网页正文暂不可读，请换能核对摘要或正文的来源。');
           entries=[{...registered,excerpt:page.excerpt,excerptSource:'page'}];
         }else entries=await research(args.query, { signal });
+        signal?.throwIfAborted();
         const live=await store.get(id);
         if(live.settings?.sourceScope==='project')throw Error('本工程已切换为仅使用已有素材。');
         const previous = live.factSources || [];
@@ -1474,7 +1478,8 @@ export function createDirector(deps) {
         if((visual?.continuous||candidate)&&current.timeline.clips.length&&!args.operation)
           throw Error('当前已有剪辑。请明确选择 append、replace-range 或 replace-all；原版本可回看。');
         if(kind==='revise'&&!candidate){
-          const selected=selection||current.selection;
+          const selected=selection?refreshTarget(current,selection):current.selection;
+          if(selected?.clipId)refreshTarget(current,selected);
           const whole=(!selected?.scope||selected.scope==='project')&&/(?:整片|整套|全片|重剪全|重新编排全|whole film|entire (?:cut|film))/i.test(targetMessage);
           if(operation==='replace-all'&&!whole)throw Error('本次改稿限于已有选段，可用 replace-range 或逐轨编辑。');
           const selectedClip=selected?.clipId&&current.timeline.clips.find(c=>c.id===selected.clipId);
@@ -1597,11 +1602,11 @@ export function createDirector(deps) {
     const prompt =
       (kind === 'produce' ? (visual?.continuous?'从实际素材出发，在当前时间线试剪或直接完成本期首版。':'完成本期首版工程并实际调用 studio_sequence。') : '按下面要求检查和编辑工程。') +
       '\n用户要求：' +
-      (message || p.brief || p.title) +
+      publicText(message || p.brief || p.title) +
       '\n当前项目摘要：' +
       JSON.stringify({
         mode: p.mode,
-        title: p.title,
+        title: publicText(p.title),
         revision: p.revision,
         assetCount: p.assets.length,
         selection: summary.selection,

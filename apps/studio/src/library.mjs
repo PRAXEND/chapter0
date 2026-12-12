@@ -1,3 +1,4 @@
+import {publicField} from './source-privacy.mjs';
 import {readCube} from './color-grade.mjs';
 import os from 'node:os';
 import path from 'node:path';
@@ -27,7 +28,7 @@ export async function portableProject(project,target,styles) {
       const {manifest:oldManifest,...pin}=out.style;
       out.style={...pin,...await styles.exportPortable(out.style,temp,{projectId:project.id})};
     }
-    await writeFile(path.join(temp,'project.vstudio.json'),JSON.stringify(out,null,2),{mode:0o600});
+    await writeFile(path.join(temp,'project.vstudio.json'),JSON.stringify(out,publicField,2),{mode:0o600});
     try{await rename(temp,target);}catch(error){if(!['ENOTEMPTY','EEXIST'].includes(error.code))throw error;}
     return path.join(target,'project.vstudio.json');
   }finally{await rm(temp,{recursive:true,force:true});}

@@ -89,3 +89,17 @@ test('scope changed during a source download stops registration and cleans up lo
   assert.equal(publicRoute('press.example',{HTTPS_PROXY:'http://localhost'},'darwin'),'environment');
   assert.equal(publicRoute('press.example',{NO_PROXY:'.example'},'darwin'),'direct');
 });
+
+test('local drafts never submit the raw brief and portable projects strip signed links throughout',async t=>{
+  const {publicText,localSearchTerm}=await import('../src/source-privacy.mjs');
+  const {portableProject}=await import('../src/library.mjs');
+  const cache=await mkdtemp(path.join(tmpdir(),'portable-links-'));t.after(()=>rm(cache,{recursive:true,force:true}));
+  const url='https://cdn.example/media.mp4?token=secret#other';
+  const p={brief:'机器人｜内部备注 private@example.org 请看 '+url,settings:{sourceUrls:[url]},assets:[],facts:[{url}]};
+  assert.equal(localSearchTerm(p),'机器人');assert.equal(localSearchTerm({brief:'联络 private@example.org'}),'');
+  const {readFile}=await import('node:fs/promises');
+  const file=await portableProject(p,path.join(cache,'copy'));
+  const data=await readFile(file,'utf8');
+  assert.ok(!data.includes('secret')&&!data.includes('other'));assert.ok(p.brief.includes('token=secret'));
+  assert.equal(publicText('a https://youtube.com/watch?v=12345678901&t=private'),'a https://www.youtube.com/watch?v=12345678901');
+});

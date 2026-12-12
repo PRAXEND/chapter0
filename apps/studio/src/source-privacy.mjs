@@ -1,0 +1,29 @@
+import {youtubeId} from './robot-sources.mjs';
+
+// Temporary delivery credentials belong to the download on this Mac. Keep the
+// public watch id, never the signatures, account credentials or fragments.
+export function urlForModel(value) {
+  if(!value)return null;
+  try{
+    const u=new URL(value);
+    if(!['http:','https:'].includes(u.protocol)||u.username||u.password)return null;
+    const video=youtubeId(value);
+    if(video)return 'https://www.youtube.com/watch?v='+video;
+    u.search='';u.hash='';return u.href;
+  }catch{return null;}
+}
+export function publicText(value){
+  if(typeof value!=='string'||!value.includes('://'))return value;
+  return value.replace(/https?:\/\/[^\s<>"'，。！？、（）【】]+/ig,url=>urlForModel(url)||'[非公开链接]');
+}
+export const publicField=(_key,value)=>publicText(value);
+
+// The local draft has no language model. Never submit an unstructured brief
+// to a catalog. Use a small public subject, or a short, explicit topic label.
+export function localSearchTerm(p){
+  const draft=[p.brief,p.title].filter(Boolean).join('\n').replace(/https?:\/\/[^\s]+/gi,' ');
+  const label=draft.match(/(?:^|\n)(?:公开选题|选题|公开检索词)\s*[：:]\s*([^，。；,;!?！？\n]{1,36})(?:[，。；,;!?！？\n]|$)/u)?.[1]?.trim();
+  if(label&&/^[\p{L}\d -]+$/u.test(label)&&!/(?:电话|客户|内部|保密|私密|联系|密码|地址|账号|密钥|项目|token|password|\d{6})/iu.test(label))return label;
+  const subjects=draft.match(/机器人|机械臂|具身智能|宇树|人形机器人|月球|月面|靴印|太空|登月|火星|航天|卫星|望远镜|太阳能|蝴蝶|动物|昆虫|植物|日食|风力发电|海洋|海浪|火山|飞机|汽车|高铁|\b(?:robotics?|humanoid|unitree|space|nasa|mars|moon|butterfly|volcano)\b/giu);
+  return [...new Set(subjects||[])].slice(0,3).join(' ');
+}

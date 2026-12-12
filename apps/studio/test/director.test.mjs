@@ -1193,3 +1193,20 @@ test('background director can discover and import from a publisher in script and
     assert.deepEqual(calls,['sample']);assert.equal(p.assets.at(-1).source.downloadUrl,file);
   }
 });
+
+test('expired direct media is reported safely, subsequent footage and the creation turn can continue',async t=>{
+  const urls=['https://files.example/expired.mp4?token=secret','https://files.example/second.mp4'];
+  const {p,deps}=await fixture(t,{settings:{sourceUrls:urls}}),seen=[];
+  deps.importSource=async(store,id,c)=>{seen.push(c.url);if(c.url===urls[0])throw Error('403');};
+  deps.client={account:async()=>({connected:true}),thread:async()=>'source-thread',close(){},
+    async runTurn({tool,onStart}){
+      await onStart('test');
+      const ctx=JSON.parse((await tool({tool:'studio_context',arguments:{}})).contentItems[0].text);
+      assert.equal(ctx.sourceWarnings[0].url,'https://files.example/expired.mp4');
+      await tool({tool:'studio_edit',arguments:{baseRevision:p.revision,commandsJson:JSON.stringify([{op:'add',clip:{track:'video',assetId:'picture',start:0,duration:50,id:'insert'}}])}});
+      return '继续剪辑';
+    }};
+  const director=createDirector(deps);t.after(()=>director.close());
+  await director.run(p.id,{jobId:'source-fallback'});assert.deepEqual(seen,urls);
+  assert.equal(p.timeline.clips[0].assetId,'picture');
+});

@@ -31,7 +31,7 @@ async function publicRecords(host,signal) {
       abort=()=>reject(signal.reason);
       signal.addEventListener('abort',abort,{once:true});
     })]):await lookup;
-    if(!records.length||records.some(r=>!publicAddress(r.address)))throw Error('素材地址不属于公开网络。');
+    if(!records.length||records.some(r=>!publicAddress(r.address)))throw Error('素材地址不属于公开网络。若代理使用虚拟地址，请改用其他公开来源。');
     return records;
   }finally{if(abort)signal.removeEventListener('abort',abort);}
 }
@@ -267,6 +267,7 @@ export async function readBriefSources(project, { signal } = {}) {
   const urls = [...new Set([...provided, ...briefUrls(project).filter((url) => !isMediaUrl(url))])];
   const known = new Map((project.factSources || []).map((f) => [f.url, f]));
   for (const url of urls.slice(0, 8)) {
+    signal?.throwIfAborted();
     if (known.has(url)) continue;
     try {
       const s = signal ? AbortSignal.any([signal, AbortSignal.timeout(9000)]) : AbortSignal.timeout(9000);
@@ -669,12 +670,12 @@ export async function searchSources(query, {
   ].slice(0, 12);
 }
 
-export async function importPublicLink(store,id,url,rights) {
+export async function importPublicLink(store,id,url,rights,signal) {
   const file=webUrl(url);
   if(!file)throw Error('请输入公开的 HTTPS 媒体直链。');
   const u=new URL(file);
   return importSource(store,id,{url:file,downloadUrl:file,provider:u.hostname,title:u.pathname.split('/').pop()||u.hostname,
-    credit:u.hostname,license:clean(rights)||'使用范围待核',rights:clean(rights),evidenceLevel:'direct-media'}, {manual:true});
+    credit:u.hostname,license:clean(rights)||'使用范围待核',rights:clean(rights),evidenceLevel:'direct-media'}, {manual:true,signal});
 }
 
 function expectedKind(entry) {

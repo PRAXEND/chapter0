@@ -1,4 +1,5 @@
-import {editTarget} from './edit-target.mjs';
+import {publicField,publicText} from './source-privacy.mjs';
+import {editTarget,refreshTarget} from './edit-target.mjs';
 import {intentHash,validRequestId} from './request-key.mjs';
 import {currentStyle} from './style-catalog.mjs';
 import {activeStyleMusicCredit} from './style-audio.mjs';
@@ -91,7 +92,9 @@ export function createQueue({store, director, media, reviewProject, finalReviewe
         }
         if(prepare)await prepare(store.get(projectId),{signal,onProgress:note,kind:j.kind,message:j.input?.message});
         note(reviewCandidate?'Codex 正在回看已导出的首版':'正在组织素材和剪辑');
-        const outcome=await director.run(projectId,{...j.input,reviewCandidate,jobId:id,kind:j.kind,signal,onEvent:note});
+        signal.throwIfAborted();
+        const selection=refreshTarget(store.get(projectId),j.input.selection);
+        const outcome=await director.run(projectId,{...j.input,...(selection&&{selection}),reviewCandidate,jobId:id,kind:j.kind,signal,onEvent:note});
         if(signal.aborted)throw signal.reason;
         if(outcome?.awaitingSequenceApproval){
           change(id,{status:'awaiting-plan',approval:outcome.awaitingSequenceApproval,input:{...j.input,approvedSequenceHash:undefined}});
@@ -154,11 +157,11 @@ export function createQueue({store, director, media, reviewProject, finalReviewe
         const lines=sources.filter(a=>a.id!==musicCredit?.assetId).map(a=>[a.name,a.source.credit||a.source.author,a.source.license||a.source.rights,a.source.url,a.source.licenseUrl].filter(Boolean).join(' · '));
         if(musicCredit)lines.push(musicCredit.line);
         const factsText=facts.map(f=>[f.text,f.url].filter(Boolean).join(' · '));
-        await writeFile(files.credits,[...lines,...factsText].join('\n')+'\n');
+        await writeFile(files.credits,publicText([...lines,...factsText].join('\n')+'\n'));
       }
       files.project=await portableProject(p,path.join(directory,'工程'),styles);
       files.review=path.join(directory,'review.json');const temp=files.review+'.tmp';
-      await writeFile(temp,JSON.stringify(qa,null,2));await rename(temp,files.review);
+      await writeFile(temp,JSON.stringify(qa,publicField,2));await rename(temp,files.review);
       const latest=store.get(projectId);
       if(latest.revision===p.revision)store.snapshot(latest);
       let published,publicationWarning;
@@ -197,7 +200,9 @@ export function createQueue({store, director, media, reviewProject, finalReviewe
     if(j.firstCutId && input.engine!==undefined && input.engine!=='codex')throw fault('自动回看须使用 Codex 续作。');
     if(store.listJobs(j.projectId).some(other=>other.id!==j.id&&activeStates.includes(other.status)))throw fault('该工程另有任务正在运行。',409);
     if(j.phase==='creative'&&j.input.engine!=='local'&&input.engine!=='local'&&!input.confirmRetry)throw fault('上次 Codex 回合可能已完成。请检查当前时间线后选择续作，或直接渲染已有剪辑。',409);
-    change(id,{status:'queued',error:null,input:{...j.input,...input}});kick();return store.getJob(id);
+    const latest=store.get(j.projectId);
+    const selection=input.selection==null?refreshTarget(latest,j.input.selection):editTarget(latest,input.selection);
+    change(id,{status:'queued',error:null,input:{...j.input,...input,...(selection&&{selection})}});kick();return store.getJob(id);
   }
   function pause(id){
     const j=store.getJob(id);if(j.status==='queued'){change(id,{status:'paused'});return store.getJob(id);}
@@ -245,5 +250,10 @@ export function createQueue({store, director, media, reviewProject, finalReviewe
     }kick();
   }
   async function close(){stopping=true;for(const ctrl of running.values())ctrl.abort(new Error('工作台已关闭'));while(running.size)await new Promise(r=>setTimeout(r,40));}
-  return {enqueue,resume,pause,redirect,recover,close};
+  async function stopPublicSearch(projectId){
+    const ids=store.listJobs(projectId).filter(j=>j.phase==='creative'&&running.has(j.id)).map(j=>j.id);
+    for(const id of ids)pause(id);
+    while(ids.some(id=>running.has(id)))await new Promise(resolve=>setTimeout(resolve,15));
+  }
+  return {enqueue,resume,pause,redirect,recover,close,stopPublicSearch};
 }

@@ -6,7 +6,6 @@ import {compositionOrder,visiblePanes} from './viewport.mjs';
 import {activeClips,isLocked} from '../www/tracks.js';
 import {sourceAt,curveEdit} from '../www/clip-automation.js';
 import {v8Readiness} from './v8-readiness.mjs';
-import {importPublicLink} from './sources.mjs';
 import {sourceSelection} from './source-selection.mjs';
 import {compareCompositions} from './composite-parity.mjs';
 import {motionCatalog} from './motion-components.mjs';
@@ -115,6 +114,7 @@ export async function startStudio({root=defaultRoot(),port=0,legacyRoot,dependen
         if(ready&&!ready.ready)throw fault('此风格尚未就绪：'+ready.problems.join('，'),409);
       }
       if(kind==='produce'&&director.prepareAudio)project=await director.prepareAudio(project.id,{signal,message});
+      if(project.settings.voiceMode==='original'&&project.mode!=='interview')return;
       const caps=await audio.audioCapabilities();
       if(project.settings.voiceMode==='preset'&&!caps.preset)throw fault('本机尚未准备 Qwen 预置中文声音。请在工作台设置中点击“准备本地预置男声”，完成后继续本工程。',409);
       const features=[];
@@ -269,7 +269,17 @@ export async function startStudio({root=defaultRoot(),port=0,legacyRoot,dependen
           res.write('data: '+p.revision+'\n\n');return;
         }
         if(!action&&method==='GET')return json(res,disclose(p));
-        if(action==='configure'&&method==='POST'){const b=await readJson(req);if('style' in b.changes)b.changes.style=await pinnedStyle(styles,b.changes.style);return json(res,disclose(store.configure(id,b.baseRevision,b.changes)));}
+        if(action==='configure'&&method==='POST'){
+          const b=await readJson(req);
+          if('style' in b.changes)b.changes.style=await pinnedStyle(styles,b.changes.style);
+          const wasOnline=store.get(id).settings.sourceScope!=='project';
+          const saved=store.configure(id,b.baseRevision,b.changes);
+          if(wasOnline&&saved.settings.sourceScope==='project'){
+            shortlist.stop(id);
+            await queue.stopPublicSearch(id);
+          }
+          return json(res,disclose(store.get(id)));
+        }
         if(action==='edits'&&method==='POST'){const b=await readJson(req);return json(res,disclose(store.apply(id,b.baseRevision,b.commands,'user')));}
         if(action==='history'&&!part&&method==='GET')return json(res,store.history(id));
         if((action==='undo'||action==='redo')&&!part&&method==='POST'){
@@ -524,7 +534,7 @@ export async function startStudio({root=defaultRoot(),port=0,legacyRoot,dependen
             if(p.settings.sourceScope==='project')throw fault('本工程仅使用已有素材。');
             const b=await readJson(req);
             if(new URL(b.url).protocol==='https:'){
-              const asset=await importPublicLink(store,id,b.url,b.rights);
+              const asset=await shortlist.direct(id,b.url,b.rights);
               return json(res,{...asset,path:undefined},201);
             }
             remote=b.url;name=path.basename(new URL(remote).pathname);source={url:remote,rights:b.rights||'使用范围待核'};
@@ -578,7 +588,7 @@ export async function startStudio({root=defaultRoot(),port=0,legacyRoot,dependen
   server.requestTimeout=0;
   await new Promise((resolve,reject)=>{server.once('error',reject);server.listen(port,'127.0.0.1',resolve);});
   authority='127.0.0.1:'+server.address().port;queue.recover();
-  return {url:'http://'+authority+'/open/'+token,store,queue,async close(){if(stopped)return;stopped=true;const done=new Promise(r=>server.close(r));for(const streams of subscribers.values())for(const stream of streams)stream.end();server.closeIdleConnections();const installer=installChild;const settled=installer?once(installer,'close').catch(()=>{}):Promise.resolve();installer?.kill('SIGTERM');
+  return {url:'http://'+authority+'/open/'+token,store,queue,async close(){if(stopped)return;stopped=true;shortlist.stop();const done=new Promise(r=>server.close(r));for(const streams of subscribers.values())for(const stream of streams)stream.end();server.closeIdleConnections();const installer=installChild;const settled=installer?once(installer,'close').catch(()=>{}):Promise.resolve();installer?.kill('SIGTERM');
     for(const controller of versionsInFlight.keys())controller.abort();
     await Promise.all([settled,...versionsInFlight.values(),artwork.close(),exportsQueue.close(),queue.close(),drafts.close(),proxies.close()]);await director.close?.();await done;store.close();await release();}};
 }
