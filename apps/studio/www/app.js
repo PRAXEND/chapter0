@@ -1,3 +1,4 @@
+import {settingsDesk,bindSettings,settingsState} from './settings-desk.js';
 import {activeClips,lanesOf,laneOf,groupOf,targetLane,isLocked} from './tracks.js';
 import {monitorTools,bindMonitorTools} from './monitor-tools.js';
 import {meterFrame} from './audio-meter.js';
@@ -89,13 +90,14 @@ const actionScope=act=>['install','login','cloud-key','cloud-disconnect'].includ
 const paidRequests=new Map(),pendingRequests=new Map(),pendingCreation=new Map(),styleSelection=new Map(),resultChoices=new Map(),voiceDrafts=new Map();
 let styleByMode={},lastList=0,searchToken=0;
 function sync(clicked){
-  const note=el('settings-review-mode');
+  const note=el('settings-review-mode');let plan;
   if(note){
-    const plan=reviewSettings({shareFrames:el('share-frames').checked,autoReview:el('auto-review').checked,finalReview:el('final-review').checked});
+    plan=reviewSettings({shareFrames:el('share-frames').checked,autoReview:el('auto-review').checked,finalReview:el('final-review').checked});
     const message='保存后生效 · '+reviewSummary(plan);
     if(note.textContent!==message)note.textContent=message;
   }
   syncControls({doc:document,project:s.p,jobs:s.p?s.jobs:[],selected:s.clip,gate,scope:actionScope,files:s.newFiles,mode:s.mode,style:s.style,system:s.system,frame:playhead(),drafts,clicked});
+  if(note)settingsState(note.closest('.settings-page'),drafts,plan);
 }
 function mounted(container=document){
   drafts.mount(container);refreshAdjustments();
@@ -763,6 +765,7 @@ document.addEventListener('change',e=>{
   }
   if(['voice-mode','voice-reference','narration'].includes(id)&&el('voice-selection')&&val('voice-selection')!=='preview')el('voice-selection').value='user';
   if(['music-mode','bgm'].includes(id)&&el('music-selection'))el('music-selection').value='user';
+  if(id==='voice-selection'&&e.target.value==='style'&&s.p?.mode!=='interview'&&Number(s.p?.style?.version)===8&&el('voice-mode'))el('voice-mode').value='preset';
   if(id==='music-selection'&&e.target.value==='style'&&el('music-mode'))el('music-mode').value='library';
   sync();
 });
@@ -940,15 +943,9 @@ function drawDeliver(){
  };
 }
 function drawSettings(){
- const p=s.p,t=p.settings,options=[['','请选择'],...p.assets.filter(a=>a.hasAudio||a.kind==='audio').map(a=>[a.id,a.name])];
- el('view').innerHTML=`<section class="page">${pageHeading('工程设置','设置本片的旁白、配乐与分享范围，调整后点击保存。','settings')}<div class="two-col"><section class="card"><h2>创作与交付</h2><details class="fold" open><summary>内容与时长</summary>${field('名称',input('set-title',p.title))}${field('制作要求',area('set-brief',p.brief))}${field('原始脚本',area('set-script',p.script,4))}${field('素材范围',select('set-scope',[['search','允许检索其他来源'],['project','只使用我已选入工程的素材']],t.sourceScope||'search'))}${videoRate('set-bitrate',t.videoMbps)}${field('字幕',select('set-captions',[['burned-in','画面字幕和 SRT'],['sidecar','只导出 SRT']],t.captionDisplay||'burned-in'))}${field('最短片长（秒）',input('set-min',t.durationMinSeconds||'','number','min=".01" step="any"'))}${field('最大片长（秒）',input('set-max',t.durationMaxSeconds||'','number','min=".01" step="any"'))}${field('目标片长（秒）',input('target-length',t.targetDuration||'','number','min="1"'))}
- </details><details class="fold"><summary>旁白与音色</summary>
- ${p.styleAudio?.voice?.status==='preview-only'?'<p class="help">本期旁白为试听候选。确认采用当前声音，或在个人音色库选择已授权音色。</p>':''}${field('本期旁白选择',select('voice-selection',[['style','跟随所选风格'],['user','使用我为本片指定的声音'],['preview','仅用于试听候选']],t.voiceSelection||p.styleAudio?.voice?.selection||(['import','clone','original'].includes(t.voiceMode)?'user':'style')))}${field('声音',select('voice-mode',[['original','保留同期声'],['system','系统中文配音'],['preset','Qwen 本地预置男声 Dylan'],['import','导入旁白'],['clone','本地克隆']],t.voiceMode))}${field('导入旁白',select('narration',options,t.narrationAssetId))}
- ${field('参考录音',select('voice-reference',options,t.voiceReferenceAssetId))}${field('参考录音的准确原文',area('reference-text',t.voiceReferenceText,2))}${check('consent','我已获准用该录音建立音色',t.voiceConsent)}${btn('audition','试听当前音色')}<details><summary>个人音色库</summary>${field('使用已登记的音色',select('saved-voice',[['','请选择'],...s.voices.map(v=>[v.id,v.name])],t.voiceLibraryId))}${btn('use-voice','用于本工程')}${field('给参考音色取名',input('voice-label'))}${btn('enroll-voice','登记参考录音')}</details>
- </details><details class="fold"><summary>配乐与音效</summary>${field('本期配乐选择',select('music-selection',[['style','跟随所选风格'],['user','使用我为本片指定的配乐设置']],t.musicSelection||p.styleAudio?.music?.selection||(['asset','original'].includes(t.musicMode)||p.mode==='interview'?'user':'style')))}${field('配乐方式',select('music-mode',[['library','本地曲库'],['asset','指定素材'],['original','原创配乐'],['none','无需配乐']],t.musicEnabled===false?'none':t.musicMode||'library'))}${field('配乐素材',select('bgm',options,t.musicAssetId))}${check('project-scene-sound','场景模板在动作发生时加落点音效',t.sceneSound??(p.mode!=='interview'))}</details><details class="fold"><summary>发布包与文案</summary>${check('pack','附两种封面和发布文案',t.publishPackage)}<details><summary>编辑发布文案</summary>${field('发布标题',input('pub-title',p.publication?.title))}${field('标题中的黄色重点',input('pub-emphasis',p.publication?.emphasis))}${field('给观众的正文',area('pub-body',p.publication?.body,3))}${field('话题',input('pub-tags',p.publication?.tags?.join(' ')))}</details></details></section>
- <section class="card"><h2>项目隐私与服务</h2>${check('confirm-plan','制作前由我确认正式分镜与台词',t.confirmSequence===true)}<p class="help">Codex 会收到本项目的要求、脚本和剪辑结构。原媒体保存在本机。</p>${check('share-text','允许把转录文字交给 Codex',t.shareTranscript)}${check('share-frames','允许分享选取的参考帧、素材帧和成片帧（含画面上的字幕）',t.shareFrames)}${check('auto-review','分享画面时自动回看首版，保留两版',t.autoReview===true)}${check('final-review','允许独立终审使用 1 个 Codex 回合',t.finalReviewMaxTurns!==0)}<p id="settings-review-mode" role="status"></p>
- ${check('cloud','启用第三方原创配乐',t.cloudEnabled)}${field('本项目云配乐总时长预算（秒）',input('budget',t.cloudBudget,'number','min="0" step="1"'))}
- <div class="actions">${btn('settings-save','保存工程设置','primary')}</div><hr><details class="fold"><summary>生成原创配乐</summary>${field('曲风与用途',area('music-prompt','',2))}${field('时长（秒）',input('music-length',15,'number','min="3" max="600"'))}${btn('compose-music','从云端生成并导入')}${(p.musicReceipts||[]).map(r=>`<div class="entry"><small>${esc(r.seconds)} 秒 · ${esc(r.status)}</small>${['sent','unknown'].includes(r.status)?btn('reconcile','核对回执','',r.id):''}</div>`).join('')}</details></section></div></section>`;
+  const host=el('view');
+  host.innerHTML=settingsDesk(s.p,s.voices,{btn,select,check,field,input,area,pageHeading,videoRate});
+  bindSettings(s.p,host.querySelector('.settings-page'));
 }
 async function openLegacy(){
  const doc=s.p?.id,ui=viewEpoch,nonce=dialogEpoch;const list=await api('/api/legacy');if(!sameView(doc,ui)||nonce!==dialogEpoch)return;s.legacy=list;

@@ -54,7 +54,22 @@ try{
  input('instruction','甲的导演草稿');click('tab','assets');input('asset-url','https://example.org/manual.mp4');
  click('tab','settings');input('set-title','甲的设置草稿');click('tab','edit');truth(el('instruction').value==='甲的导演草稿','director');
  click('tab','assets');truth(el('asset-url').value.endsWith('/manual.mp4'),'asset');click('tab','settings');truth(el('set-title').value==='甲的设置草稿','settings');
- truth(button('enroll-voice').getAttribute('aria-disabled')==='true','consent');
+ {
+   truth(!el('pref-script').querySelector('i').hidden,'未保存的设置项显示在对应分区');
+   const original=el('voice-mode').value,preference=el('voice-selection').value;
+   el('pref-voice').click();input('voice-mode','clone');
+   const group=k=>document.querySelector('[data-pref="'+k+'"]');
+   truth(!group('clone').hidden&&group('import').hidden,'按当前声音来源显示输入');
+   truth(button('enroll-voice').getAttribute('aria-disabled')==='true','consent');
+   input('voice-mode','import');
+   truth(group('clone').hidden&&!group('import').hidden,'导入音频互斥');
+   input('voice-mode',original);input('voice-selection',preference);
+   el('pref-review').click();truth(el('setting-voice').hidden&&!el('setting-review').hidden,'分区切换');
+   truth(el('set-title').value==='甲的设置草稿','跨区草稿');
+   const r=button('settings-save').getBoundingClientRect();truth(r.top>0&&r.bottom<=innerHeight,'保存按钮在小窗口内');
+   el('pref-script').click();
+   ok('设置按分区保留草稿、条件显示、状态提示和小窗口保存');
+ }
  input('cloud',true);truth(!el('budget').disabled,'budget');input('music-prompt','缓慢弦乐');truth(button('compose-music').getAttribute('aria-disabled')==='true','unsaved authorization');
  input('cloud',false);ok('三个工程分区草稿与声音、预算、云授权状态');
  const p=await request('/api/projects/'+a);
