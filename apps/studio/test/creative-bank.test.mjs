@@ -142,7 +142,15 @@ test('personal defaults use a reviewed edit and a specific style release only. A
   assert.equal(second.version,2);
   assert.equal(create().creativeProfile.version,1);
   user(chosen,{part:'default',ref:second});
-  assert.equal(create().creativeProfile.version,2);
+  const newProject=create();
+  assert.equal(newProject.creativeProfile.version,2);
+  for(const history of [false,true]){
+    assert.deepEqual(librarySearch(store,chosen,{kind:'style',history}).items.map(x=>x.version),[1]);
+    assert.deepEqual(librarySearch(store,newProject,{kind:'style',history}).items.map(x=>x.version),[2]);
+  }
+  assert.throws(()=>librarySearch(store,chosen,{ref:second}),/没有这个/);
+  assert.throws(()=>librarySearch(store,newProject,{ref}),/没有这个/);
+  assert.deepEqual(librarySearch(store,chosen,{ref}).card.rules,rules);
   user(chosen,{part:'archive',ref:second});
   assert.equal(create().creativeProfile,undefined);
   const copied=await store.fork(chosen.id,{title:'副本',requestId:'kit-test-fork-000001',revision:chosen.revision});

@@ -64,7 +64,10 @@ function current(store,p){
 const visible=(p,row,agent)=>!!row&&(!row.owner||row.owner===p.id)&&
   (!agent||!row.archived&&p.settings?.shareTranscript!==false&&
     !(row.kind==='media'&&p.settings?.sourceScope==='project')&&
-    !(row.kind==='style'&&row.id!==p.creativeProfile?.id));
+    // A subsequent personal revision must not leak through discovery, even
+    // when an agent requests history or knows another revision's handle.
+    (row.kind!=='style'||row.id===p.creativeProfile?.id&&row.version===p.creativeProfile.version&&
+      row.digest===p.creativeProfile.sha256));
 function read(db,p,ref,agent=false,history=false){
   ok(keyOk(ref?.id)&&Number.isSafeInteger(ref.version)&&ref.version>0,'请选择一个明确的库版本。');
   const row=db.prepare('SELECT * FROM creative_versions WHERE id=? AND version=?').get(ref.id,ref.version);
