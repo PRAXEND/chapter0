@@ -279,3 +279,43 @@ test('a lost seek and interrupted WebKit play recover on the same frame and cann
     assert.equal(video.paused,true);
   }finally{player.destroy();}
 });
+
+test('a window evicted during a long session falls back to the fresh still, with one retry per decoder failure',async()=>{
+  const {video,children}=testVideoHost(),states=[],requests=[];
+  let missing=false;
+  const p={id:'windows',revision:2,profile,timeline:{clips:[{id:'shot',start:0,duration:frames}]}};
+  const request=async raw=>{
+    const query=new URL(raw,'http://localhost').searchParams,frame=Number(query.get('frame'));
+    const start=Math.floor(frame/150)*150,mode=query.get('mode');
+    requests.push([frame,mode]);
+    const fallback=missing&&mode==='still'&&start===0;
+    return {ok:true,json:async()=>({source:fallback?'frame':'window',url:fallback?'/exact.jpg':'/win-'+start+'.mp4',
+      revision:2,frame,fromFrame:fallback?frame:start,toFrame:fallback?frame+1:Math.min(frames,start+150),fps,length:frames})};
+  };
+  const player=createTimelinePlayer({project:p,video,request,onState:s=>states.push(s),preload:false});
+  try{
+    for(let i=0;i<20&&player.displayedFrame!==0;i++)await delay(3);
+    assert.equal(player.displayedFrame,0);
+    for(const v of children.filter(c=>c.tag==='video')){
+      const load=v.load.bind(v);
+      v.load=()=>{
+        load();v.error=null;
+        if(!missing||v.src!=='/win-0.mp4')return;
+        v.readyState=0;v.error={code:4};queueMicrotask(()=>v.dispatchEvent(new Event('error')));
+      };
+    }
+    await player.seek(164);await player.seek(320);
+    missing=true;
+    await player.seek(12);
+    assert.equal(player.displayedFrame,12);
+    assert.equal(player.currentImage(12).src,'/exact.jpg');
+    assert.deepEqual(requests.map(r=>r[0]),[0,164,320,12]);
+    await player.play();
+    assert.equal(states.at(-1).status,'error');
+    assert.equal(requests.filter(r=>r[1]==='play').length,2);
+    missing=false;
+    await player.play();
+    assert.equal(player.playing,true);
+    assert.equal(player.displayedFrame,12);
+  }finally{player.destroy();}
+});

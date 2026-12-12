@@ -11,7 +11,7 @@ function waitFor(element,events,ready,signal,recover){
   return new Promise((resolve,reject)=>{
     const finish=err=>{clearTimeout(timer);clearInterval(poll);for(const e of events)element.removeEventListener(e,check);element.removeEventListener('error',failed);signal.removeEventListener('abort',cancel);err?reject(err):resolve();};
     const check=()=>{if(ready())finish();},cancel=()=>finish(signal.reason||aborted());
-    const failed=()=>finish(Error('这份预览暂时无法解码。'));
+    const failed=()=>finish(Object.assign(Error('这份预览暂时无法解码。'),{decoder:true}));
     const timer=setTimeout(()=>finish(Error('读取本地预览超时。')),18000);
     // WebKit can coalesce loadeddata and seeked when switching a warm buffer
     // during a scrub. Check the current media state even if no event arrives.
@@ -149,7 +149,7 @@ export function createTimelinePlayer({project:initial,jobs=[],video,onFrame=()=>
     return d;
   }
   async function loadVideo(index,d,f,paused,signal){
-    const v=videos[index],reuse=slots[index]?.url===d.url;
+    const v=videos[index],reuse=!v.error&&slots[index]?.url===d.url;
     if(!reuse){
       if(parked?.index===index)dropPark();
       v.pause();slots[index]=d;v.preload='auto';v.src=d.url;v.load();
@@ -170,6 +170,26 @@ export function createTimelinePlayer({project:initial,jobs=[],video,onFrame=()=>
     });
     return v;
   }
+  // During a long editing session the server can evict a prepared window
+  // while its descriptor is still known here. Resolve once more on a native
+  // load failure. A fresh resolution can be an image, a repaired window or
+  // the new matching export. Never retry a cancelled or superseded request.
+  async function checkedVideo(index,d,f,mode,signal){
+    const paused=mode!=='play';
+    try{await loadVideo(index,d,f,paused,signal);return d;}
+    catch(error){
+      signal.throwIfAborted();
+      if(!error.decoder)throw error;
+      if(parked?.url===d.url)dropPark();
+      if(full?.url===d.url)full=null;
+      for(const [frame,item] of known)if(item.url===d.url)known.delete(frame);
+      slots[index]=null;
+      const fresh=await describe(f,mode,signal);
+      signal.throwIfAborted();
+      if(fresh.source!=='frame')await loadVideo(index,fresh,f,paused,signal);
+      return fresh;
+    }
+  }
   function mayPresent(f,n){
     if(!alive(n))return false;
     // A same-gesture sample can catch up with the finger. A late sample from the
@@ -179,7 +199,15 @@ export function createTimelinePlayer({project:initial,jobs=[],video,onFrame=()=>
   async function showFrame(f,n){
     const signal=task.signal;lastSeekAt=Date.now();
     try{
-      const d=await describe(f,'still',signal);if(!mayPresent(f,n))return;output=d;
+      let d=await describe(f,'still',signal),index;
+      if(!mayPresent(f,n))return;
+      if(d.source!=='frame'){
+        // Seek offscreen so WebKit cannot paint a black decoder surface or an old
+        // seek while reading a different GOP or moving between windows.
+        index=slots[front]?.url===d.url&&!scrubbing?front:visible==='video'?1-front:slots[front]?.url===d.url?front:slots[1-front]?.url===d.url?1-front:front;
+        d=await checkedVideo(index,d,f,'still',signal);if(!mayPresent(f,n))return;
+      }
+      output=d;
       if(d.source==='frame'){
         const next=visible==='image'?1-imageFront:imageFront,img=images[next];
         if(img.getAttribute('src')!==d.url)img.src=d.url;
@@ -189,10 +217,6 @@ export function createTimelinePlayer({project:initial,jobs=[],video,onFrame=()=>
         imageFront=next;visible='image';
         images.forEach((x,i)=>{x.style.display=i===imageFront?'':'none';});
       }else{
-        // Seek offscreen so WebKit cannot paint a black decoder surface or an old
-        // seek while reading a different GOP or moving between windows.
-        const index=slots[front]?.url===d.url&&!scrubbing?front:visible==='video'?1-front:slots[front]?.url===d.url?front:slots[1-front]?.url===d.url?1-front:front;
-        await loadVideo(index,d,f,true,signal);if(!mayPresent(f,n))return;
         front=index;present(front);
       }
       displayedFrame=f;notify(scrubbing?'scrubbing':'paused',d.source);prime(d,f);warm();
@@ -246,8 +270,7 @@ export function createTimelinePlayer({project:initial,jobs=[],video,onFrame=()=>
     const f=d.toFrame,index=1-front,signal=task.signal;
     const next=await describe(f,'play',signal);
     if(!alive(n))return null;
-    await loadVideo(index,next,f,false,signal);
-    return {index,d:next,f};
+    return {index,d:await checkedVideo(index,next,f,'play',signal),f};
   }
   async function run(index,d,f,n){
     if(!alive(n)||!playing)return;
@@ -275,11 +298,11 @@ export function createTimelinePlayer({project:initial,jobs=[],video,onFrame=()=>
     try{
       const signal=task.signal,reuse=matches(previous,f);
       if(!reuse)notify('buffering',source);
-      const d=reuse?previous:await describe(f,'reverse',signal);
+      let d=reuse?previous:await describe(f,'reverse',signal);
       if(!alive(n))return;
       const start=performance.now();
       const i=slots[front]?.url===d.url?front:1-front;
-      await loadVideo(i,d,f,true,signal);
+      d=await checkedVideo(i,d,f,'reverse',signal);
       if(!alive(n)||!playing)return;
       front=i;present(i);displayedFrame=f;mark(f);output=d;
       if(status!=='playing')notify('playing',d.source);
@@ -324,7 +347,7 @@ export function createTimelinePlayer({project:initial,jobs=[],video,onFrame=()=>
       if(!streamError&&d.source==='window'&&d.toFrame<length&&streamSupport(videos[index])){
         const failed=e=>{
           if(!alive(n)||!playing)return;
-          streamError=e?.message||'连续解码不可用';
+          streamError=e?.message||'连续解码不可用';known.clear();
           playing=false;play(rate);
         };
         slots[index]=null;
@@ -339,8 +362,8 @@ export function createTimelinePlayer({project:initial,jobs=[],video,onFrame=()=>
           streamError=e.message;slots[index]=null;
         }
       }
-      await loadVideo(index,d,f,false,signal);
-      await run(index,{...d,streamError},f,n);
+      const loaded=await checkedVideo(index,d,f,'play',signal);
+      await run(index,{...loaded,streamError},f,n);
     }catch(e){handle(e,n);}
   }
   function pause(){
