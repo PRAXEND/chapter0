@@ -175,7 +175,8 @@ test('bundled App Server discovers, previews and commits a real graphic and reje
   const calls=[
     ['studio_context',{}],['studio_capabilities',{action:action.action}],
     ['studio_action',{...action,mode:'preview',frames:[12]}],['studio_action',{...action,mode:'apply'}],
-    ['studio_action',{...action,mode:'apply'}],['studio_context',{}]
+    ['studio_action',{...action,mode:'apply'}],['studio_context',{}],
+    ['studio_panel',{panel:'local',reason:'选择你拍摄的录像'}],['studio_panel',{panel:'shell',reason:'拒绝未登记操作'}]
   ];
   const receipts=[],revisions=[],registered=[];
   const origin=await endpoint(t,(tools,input)=>{
@@ -190,7 +191,8 @@ test('bundled App Server discovers, previews and commits a real graphic and reje
   const client=new CodexClient({home:studio,desktopHome:desk,launch:offlineLaunch(binary)});
   t.after(()=>client.close());
   const director=createDirector({store,media,client,styleLibrary:{get:async()=>({id:'test',templates:[],references:[]})}});
-  const result=await director.run(p.id,{jobId:'roundtrip',kind:'revise',message:'验证图形试剪。',signal:AbortSignal.timeout(35000)});
+  const events=[];
+  const result=await director.run(p.id,{onEvent:e=>events.push(e),jobId:'roundtrip',kind:'revise',message:'验证图形试剪。',signal:AbortSignal.timeout(35000)});
   const names=registered.map(t=>t.name);
   for(const {name} of directorTools)assert.ok(names.includes(name),'missing '+name);
   assert.ok(registered.some(t=>t.type==='web_search'&&t.external_web_access));
@@ -201,7 +203,9 @@ test('bundled App Server discovers, previews and commits a real graphic and reje
   assert.match(receipts[3],/local-title/);
   assert.match(receipts[4],/版本已变化/);
   assert.match(receipts[5],/动作验证/);
-  assert.deepEqual(revisions,[1,1,1,1,2,2,2]);
+  assert.deepEqual(revisions,[1,1,1,1,2,2,2,2,2]);
+  assert.match(receipts[6],/选择本地素材/);assert.match(receipts[7],/没有此面板/);
+  assert.deepEqual(events.filter(e=>e.type==='studio-panel'),[{type:'studio-panel',panel:'local',message:'选择你拍摄的录像'}]);
   assert.equal(result.changed,true);
   assert.deepEqual(store.get(p.id).timeline.clips.map(c=>c.id),['local-title']);
 });

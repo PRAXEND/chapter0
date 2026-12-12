@@ -42,3 +42,20 @@ test('changing only the registered reference audio never carries the previous re
   const approved=store.configure(p.id,now.revision,{settings:{voiceReferenceAssetId:'third',voiceReferenceText:'丙录音',voiceConsent:true}});
   assert.equal(approved.settings.voiceConsent,true);assert.equal(approved.settings.voiceReferenceText,'丙录音');
 });
+
+test('job progress stores only fixed links, never a supplied command or external destination',async t=>{
+  const root=await mkdtemp(path.join(os.tmpdir(),'studio-panel-links-'));
+  const store=createStore(root),project=store.create({mode:'script'});
+  const director={run:async(id,{onEvent})=>{
+    onEvent({type:'studio-panel',message:'本机操作',panel:'record',href:'https://example.org',command:'untrusted'});
+    onEvent({type:'studio-panel',message:'内容',panel:'toString'});
+    return {awaitingSequenceApproval:{hash:'fixture',beats:[]}};
+  }};
+  const q=createQueue({store,director});
+  t.after(async()=>{await q.close();store.close();await rm(root,{recursive:true,force:true});});
+  const {id}=q.enqueue(project.id,'produce',{engine:'codex'});
+  for(let i=0;i<120&&store.getJob(id).status!=='awaiting-plan';i++)await new Promise(r=>setTimeout(r,10));
+  const events=store.getJob(id).events;
+  assert.deepEqual(events.filter(e=>e.panel).map(({at,...event})=>event),[{message:'本机操作',panel:'record'}]);
+  assert.doesNotMatch(JSON.stringify(events),/example.org|untrusted|toString/);
+});

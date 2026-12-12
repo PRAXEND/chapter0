@@ -1,3 +1,4 @@
+import {panels} from '../www/workbench-links.js';
 import {publicField,publicText} from './source-privacy.mjs';
 import {editTarget,refreshTarget} from './edit-target.mjs';
 import {intentHash,validRequestId} from './request-key.mjs';
@@ -22,7 +23,8 @@ export function createQueue({store, director, media, reviewProject, finalReviewe
     const j=store.getJob(id);
     const msg=typeof message==='string'?message:message?.message||message?.text||message?.type;
     if(!msg)return;
-    change(id,{events:[...(j.events||[]),{at:stamp(),message:String(msg).slice(0,1400)}].slice(-120)});
+    const panel=message?.type==='studio-panel'&&typeof message.panel==='string'&&Object.hasOwn(panels,message.panel)?message.panel:null;
+    change(id,{events:[...(j.events||[]),{at:stamp(),message:String(msg).slice(0,1400),...(panel&&{panel})}].slice(-120)});
   }
   function kick(){
     if(stopping||scheduled)return;

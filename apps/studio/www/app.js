@@ -8,6 +8,7 @@ import {displayOptions,changeDisplay,workspaceMenu,initDisplay} from './workspac
 import {switchAngle} from './angles.js';
 import {presetType} from './library-tools.js';
 import {parseCaptions} from './captions.js';
+import {panels} from './workbench-links.js';
 import {quickFind} from './quick-find.js';
 import {projectMenu,updatePosters,versionBrowser} from './version-browser.js';
 import {effectShelf} from './effect-gallery.js';
@@ -196,12 +197,12 @@ function browseVersions(id,sequence=false,clipId){
   }:null;
   return versionBrowser(id,{api,choose,refresh:refreshList,notify:notice,target});
 }
-function findTool(){
+function findTool(query=''){
   if(document.querySelector('dialog[open]')||document.documentElement.classList.contains('preview-expanded'))return;
   toggleDrawer(false);transport?.pause();
   const {p,tab,clip}=s;
   const editing=!!(p&&tab==='edit'&&timeline);
-  quickFind({p,id:clip,editing,view:editorView,notice,
+  quickFind({p,id:clip,editing,view:editorView,notice,query:typeof query==='string'?query:'',
     length:editing?activeClips(p).reduce((n,c)=>c.hidden||c.enabled===false?n:Math.max(n,c.start+c.duration),0):0,
     command:(id,spec)=>timeline?.command(id,spec),jump:n=>timeline?.jump(n),
     open:()=>{toggleDrawer(true);requestAnimationFrame(()=>el('project-query').focus());},
@@ -753,14 +754,23 @@ function updateActivity(job){
   if(!log)return;
   const events=job.events||[],old=log.events||[];
   let shared=0;
-  while(shared<old.length&&shared<events.length&&old[shared].at===events[shared].at&&old[shared].message===events[shared].message)shared++;
+  while(shared<old.length&&shared<events.length&&old[shared].at===events[shared].at&&old[shared].message===events[shared].message&&old[shared].panel===events[shared].panel)shared++;
   if(shared===old.length&&shared===events.length&&!position)return;
   position??=logPosition(log);
   while(log.children.length>shared)log.lastElementChild.remove();
   const added=document.createDocumentFragment();
   for(const event of events.slice(shared)){
     const row=document.createElement('li');row.textContent=event.message;
-    row.eventKey=JSON.stringify([event.at,event.message]);added.append(row);
+    if(typeof event.panel==='string'&&Object.hasOwn(panels,event.panel)){
+      const project=s.p.id,button=document.createElement('button');
+      button.type='button';button.textContent=panels[event.panel];button.className='panel-link';
+      button.onclick=safeAction(async()=>{
+        if(!row.isConnected||s.p?.id!==project||host.dataset.job!==job.id)return;
+        return openStudioPanel(event.panel);
+      });
+      row.append(button);
+    }
+    row.eventKey=JSON.stringify([event.at,event.message,event.panel]);added.append(row);
   }
   log.append(added);log.events=events;restoreLogPosition(log,position);log.onscroll?.();
 }
@@ -1139,6 +1149,35 @@ function holdFrame(p,clip,frame){
     },submit:f=>{resolve({length:f.elements.lengthFrames.valueAsNumber,placement:f.elements.placement.value});}});
     d.addEventListener('close',()=>resolve(null),{once:true});
   });
+}
+function openStudioPanel(panel){
+  // These are local UI shortcuts only. No model-controlled action dispatch.
+  if(panel==='record')return timeline?.command('voice');
+  if(panel==='relink')return timeline?.command('library',{reload});
+  if(panel==='versions')return browseVersions(s.p.id);
+  if(panel==='sequence')return findTool('子序列');
+  if(panel==='lut'){
+    const input=el('lut-import')||document.createElement('input');
+    if(!input.isConnected){
+      input.type='file';input.accept='.cube';input.hidden=true;input.id='lut-import';
+      el('activity').append(input);
+    }
+    return input.click();
+  }
+  const tab=({style:'style',delivery:'deliver',local:'assets',reuse:'assets'})[panel]||'settings';
+  const pending=runAction('tab',tab);
+  const target=({local:'#asset-upload',reuse:'[data-reuse]',voice:'#voice-mode',music:'#music-mode',settings:'#share-frames'})[panel];
+  if(!target)return pending;
+  const field=document.querySelector(target);
+  if(!field)return pending;
+  if(panel==='local'||panel==='reuse'){
+    if(field.disabled)notice('当前没有可用的其他工程。');
+    else field.click();
+  }else{
+    for(const details of document.querySelectorAll('details'))if(details.contains(field))details.open=true;
+    field.scrollIntoView({block:'center'});field.focus({preventScroll:true});
+  }
+  return pending;
 }
 async function runAction(act,id){
  const p=s.p,epoch=viewEpoch,nonce=dialogEpoch,styleNonce=styleEpoch,tab=s.tab,stillHere=()=>sameView(p?.id,epoch)&&(tab!=='style'||styleNonce===styleEpoch);

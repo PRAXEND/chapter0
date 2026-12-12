@@ -126,9 +126,9 @@ try{
  const keys=[{frame:0,x:.30,y:.25,opacity:.6},{frame:24,x:.70,y:.65,rotation:48}];
  const layer={id:'moving-label',track:'graphic',text:'移动',geometry:{x:.35,y:.30},start:0,duration:48,keyframes:keys};
  await request('/api/projects/'+a+'/edits',{baseRevision:current.revision,commands:[curve,layer].map(clip=>({op:'add',clip}))});
- click('open-project',a);await wait(()=>document.querySelector('[data-clip="curve"]'));input('clip-picker','curve');await wait(()=>el('clip-gain'));
+ click('open-project',a);await wait(()=>document.querySelector('[data-clip="curve"]'),'外部写入画面片段');input('clip-picker','curve');await wait(()=>el('clip-gain'),'显示画面增益');
  truth(el('view-from-x').disabled&&el('clip-automation').querySelector('details'),'高级取景编辑器与普通字段区分');
- input('clip-gain','.55');click('save-clip','curve');await wait(()=>el('clip-gain')?.defaultValue==='0.55');
+ input('clip-gain','.55');click('save-clip','curve');await wait(()=>el('clip-gain')?.defaultValue==='0.55','重新显示已提交的画面增益');
  const getClip=async id=>(await request('/api/projects/'+a)).timeline.clips.find(c=>c.id===id);
  let savedCurve=await getClip('curve');truth(savedCurve.gain===.55&&JSON.stringify(savedCurve.framing)===JSON.stringify(framing)&&JSON.stringify(savedCurve.timeMap)===JSON.stringify(timeMap),'仅音量变化保留两条曲线');
  ok('基础音量保存后保留可视取景中点、变速曲线与高级检查器');
@@ -215,6 +215,16 @@ try{
  ok('进度轮询、消息滚动和完成状态保留阅读行，停在底部时自动跟随');
  await wait(()=>!el('activity').querySelector('.latest-event').hidden,'返回最新消息');
  el('activity').querySelector('.latest-event').click();truth(bottom(),'跳到最新消息');
+ job.events=[...job.events.slice(3),{...event(122),panel:'sequence'},{...event(123),panel:'record'},{...event(124),panel:'__proto__'}];
+ await wait(()=>log.querySelectorAll('.panel-link').length===2,'进度区工作台入口');
+ const links=[...log.querySelectorAll('.panel-link')];
+ truth(!document.querySelector('dialog[open]')&&links[0].textContent==='选择子序列','后台请求不能自行打开窗口');
+ links[0].click();await wait(()=>document.querySelector('.finder[open] input')?.value==='子序列','打开工程查找');
+ document.querySelector('.finder[open]').close();
+ links[1].click();await wait(()=>document.querySelector('.voice-room[open]'),'切到录音室');
+ truth(!document.querySelector('.voice-room .recording'),'打开面板不自动开始录音');
+ document.querySelector('.voice-room[open]').close();
+ ok('后台可将本机选择操作放进进度区，禁用任意指令和自动录音');
  job.status='running';progressFeed.sent=[];
  await wait(()=>el('activity').querySelector('.pill').textContent==='制作中','运行中指令');
  {

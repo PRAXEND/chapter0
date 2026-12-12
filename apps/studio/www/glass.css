@@ -1905,3 +1905,17 @@ html .control-highlight {outline:2px solid var(--glow)!important;outline-offset:
 
 .workspace .session-heading {container-type:inline-size}
 @container (max-width:224px) {.session-heading strong>span {display:none}}
+
+.workspace #activity .panel-link {
+  display:block;
+  padding:3px 10px;
+  margin-top:6px;
+  min-height:23px;
+  max-width:100%;
+  border-radius:14px;
+  color:var(--glow);
+  font-size:11px;
+  border-color:color-mix(in srgb,var(--glow) 30%,transparent);
+  background:color-mix(in srgb,var(--glow) 9%,transparent);
+}
+.workspace #activity .panel-link:hover {background:color-mix(in srgb,var(--glow) 18%,transparent)}

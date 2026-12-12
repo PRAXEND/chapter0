@@ -1,6 +1,7 @@
 import {actionNames,actionGroups,actionHelp,capabilities} from './action-help.mjs';
 import {studioAction} from './studio-actions.mjs';
 import {componentCommand,projectClip,allowedCommands} from './action-plans.mjs';
+import {panels,panelMessage} from '../www/workbench-links.js';
 import {publicText,publicField,urlForModel,sourceKey,registeredSource,localSearchTerm} from './source-privacy.mjs';
 import {editTarget,refreshTarget} from './edit-target.mjs';
 import {lanesOf,groupsOf,outputView} from '../www/tracks.js';
@@ -133,6 +134,9 @@ function hasPictureCut(before,after,prior){
   return current.length>0&&!!(prior||JSON.stringify(shots(before))!==JSON.stringify(current));
 }
 export const directorTools = [
+  tool('studio_panel',
+    'Attach a clickable local panel to the project conversation for device input, selecting a private file or another project, account-scoped settings or showing the result. Does not select files, record, change settings or spend money. Public sources are automatic: use studio_find and studio_import directly.',
+    {panel:{type:'string',enum:Object.keys(panels)},reason:str},['panel','reason']),
   tool('studio_capabilities',
     'Discover the full workbench. No args lists groups. Pass group or action for parameter examples and actual local presets. Query can search Chinese or English names.',
     {group:{type:'string',enum:actionGroups},action:{type:'string',enum:actionNames},query:str}),
@@ -1179,6 +1183,12 @@ export function createDirector(deps) {
         throw Error('用户选中了手动审稿。请用 studio_sequence 提交完整计划，后续改动须由用户确认新分镜。');
       if (name === 'studio_context') return toolText(await context(deps, current, selection));
       if (name === 'studio_capabilities') return toolText(capabilities(current,args,tools));
+      if(name==='studio_panel'){
+        const link=panelMessage(args.panel,publicText(args.reason));
+        if(!onEvent)throw Error('当前工程未连接工作台进度区。');
+        onEvent(link);
+        return toolText({panel:link.panel,label:panels[link.panel],attached:true,executed:false});
+      }
       if(name==='studio_style'){
         const {id:styleId,version}=current.style;
         if(!styleLibrary.readDirectorSection){

@@ -107,6 +107,7 @@ export function quickFind(options){
     <footer><span></span><small>↑ ↓ 选择　 ↵ 打开</small></footer>`;
   const input=d.querySelector('input'),list=d.querySelector('#finder-list'),summary=d.querySelector('footer span');
   const items=catalog(options);
+  if(options.query)input.value=options.query;
   let rows=[],selected=-1;
   const choose=index=>{
     list.children[selected]?.setAttribute('aria-selected','false');selected=index;
