@@ -1,3 +1,6 @@
+export async function inspectionPlate(...args){
+  return (await import('./filmstrip.mjs')).inspectionPlate(...args);
+}
 import {mixGraph} from './audio-channel.mjs';
 import {rawBus,route,busKeys} from '../www/mix-routing.js';
 import {extraFrames,lensChain,particleFiles} from './lens-effects.mjs';

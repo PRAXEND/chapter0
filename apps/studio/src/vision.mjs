@@ -27,6 +27,7 @@ export async function describeFrames(media, asset, seconds, previous, { cache, s
       seconds: t,
       averageRGB: data.averageRGB,
       objects: data.objects,
+      people: data.people||[],
       words: shareText ? data.words : undefined,
       cells: data.cells,
     };

@@ -28,7 +28,7 @@ export function checkParents(clips){
 
 // Follow motion around each layer's own anchor. Linking does not snap a
 // title to the parent or make its source in/out follow the parent's trim.
-function localMotion(c){
+function baseMotion(c){
   if(c.track==='video'||c.motion){
     const channels=['offsetX','offsetY','opacity','rotation','scale'];
     const keys=channels.map(k=>localKeys(c,k));
@@ -43,6 +43,16 @@ function localMotion(c){
     const t=clamp((f-a.frame)/Math.max(1,b.frame-a.frame),0,1);
     const out=Object.fromEntries(axes.map(k=>[k,a[k]+(b[k]-a[k])*t]));
     return {...out,x:out.x-x,y:out.y-y};
+  }};
+}
+function localMotion(c){
+  const base=baseMotion(c);
+  if(!c.followPath?.length)return base;
+  const times=c.followPath.map(k=>k.frame);
+  const x=c.followPath.map(k=>({frame:k.frame,value:k.x})),y=c.followPath.map(k=>({frame:k.frame,value:k.y}));
+  return {times:[...base.times,...times],read:f=>{
+    const v=base.read(f);
+    return {...v,x:v.x+sample(x,f),y:v.y+sample(y,f)};
   }};
 }
 function reduce(rows,limit){
@@ -67,11 +77,11 @@ function reduce(rows,limit){
 }
 
 export function linkedLayers(clips){
-  if(!clips.some(c=>c.parentId!=null))return clips;
+  if(!clips.some(c=>c.parentId!=null||c.followPath?.length))return clips;
   checkParents(clips);
   const byId=new Map(clips.map(c=>[c.id,c])),cache=new Map();
   return clips.map(c=>{
-    if(c.parentId==null)return c;
+    if(c.parentId==null&&!c.followPath?.length)return c;
     const inputs=[],edges=new Set([0,c.duration]);
     for(let item=c;item;item=byId.get(item.parentId)){
       if(!cache.has(item.id))cache.set(item.id,localMotion(item));

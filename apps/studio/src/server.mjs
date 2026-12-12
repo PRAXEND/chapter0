@@ -152,7 +152,7 @@ export async function startStudio({root=defaultRoot(),port=0,legacyRoot,dependen
       }
       if(parts[0]!=='api'){
         const name=url.pathname==='/'?'index.html':url.pathname.slice(1);
-        const pageFiles=['index.html','app.js','motion-clock.js','timeline-player.js','media-stream.js','frame-clock.js','trim-monitor.js','mask-path.js','plane-track.js','layer-links.js','lens-effects.js','lens-editor.js','type-design.js','type-panel.js','mix-routing.js','mix-console.js','music-fit.js','music-panel.js','timeline.js','studio.css','timeline.css','workbench.css','workbench-links.js','guide.js','guide-data.js','guide-controls.js','control-state.js','retime.js','speed-room.js','clip-automation.js','advanced-inspector.js','advanced-inspector.css','adjustments.js','desk.js','splice.js','workspace.js','tracks.js','track-panel.js','precision.js','paired-cut.js','monitor-tools.js','monitor-guides.js','plane-editor.js','voice-room.js','voice-input.js','punch-processor.js','envelopes.js','envelope-editor.js','mask-editor.js','effect-plans.js','effect-gallery.js','frame-tools.js','color-grade.js','color-room.js','caption-room.js','captions.js','library-tools.js','library-room.js','export-model.js','export-room.js','audio-meter.js','clip-rhythm.js','rhythm-room.js','style-desk.js','settings-desk.js','media-page.js','version-browser.js','quick-find.js','angles.js','graphic-layer.js','graphic-room.js','canvas-tools.js','canvas-room.js','camera-room.js','glass.css'];
+        const pageFiles=['index.html','app.js','motion-clock.js','timeline-player.js','media-stream.js','frame-clock.js','trim-monitor.js','mask-path.js','plane-track.js','layer-links.js','lens-effects.js','lens-editor.js','type-design.js','type-panel.js','mix-routing.js','mix-console.js','music-fit.js','music-panel.js','motion-anchor.js','follow-panel.js','timeline.js','studio.css','timeline.css','workbench.css','workbench-links.js','guide.js','guide-data.js','guide-controls.js','control-state.js','retime.js','speed-room.js','clip-automation.js','advanced-inspector.js','advanced-inspector.css','adjustments.js','desk.js','splice.js','workspace.js','tracks.js','track-panel.js','precision.js','paired-cut.js','monitor-tools.js','monitor-guides.js','plane-editor.js','voice-room.js','voice-input.js','punch-processor.js','envelopes.js','envelope-editor.js','mask-editor.js','effect-plans.js','effect-gallery.js','frame-tools.js','color-grade.js','color-room.js','caption-room.js','captions.js','library-tools.js','library-room.js','export-model.js','export-room.js','audio-meter.js','clip-rhythm.js','rhythm-room.js','style-desk.js','settings-desk.js','media-page.js','version-browser.js','quick-find.js','angles.js','graphic-layer.js','graphic-room.js','canvas-tools.js','canvas-room.js','camera-room.js','glass.css'];
         const helpImage=guideTopics.some(topic=>name==='guide/'+topic.figure+'.jpg');
         if((!pageFiles.includes(name)&&!helpImage)||method!=='GET')throw fault('页面不存在。',404);
         res.setHeader('Content-Type',helpImage?'image/jpeg':name.endsWith('.css')?'text/css; charset=utf-8':name.endsWith('.js')?'text/javascript; charset=utf-8':'text/html; charset=utf-8');
@@ -285,6 +285,7 @@ export async function startStudio({root=defaultRoot(),port=0,legacyRoot,dependen
         }
         if(action==='listen'){
           if(part&&['GET','HEAD'].includes(method))return await streamFile(req,res,deck.file(p,part));
+          if(part&&method==='POST')return json(res,deck.mark(p,part,await readJson(req)));
           if(part&&method==='DELETE'){await deck.discard(part,id);return json(res,{ok:true});}
           if(!part&&method==='POST'){
             const cancel=new AbortController(),abort=()=>{if(!res.writableEnded)cancel.abort();};
@@ -371,7 +372,7 @@ export async function startStudio({root=defaultRoot(),port=0,legacyRoot,dependen
             return json(res,await playback.describe(p,{revision:integer('revision'),frame:integer('frame'),mode:url.searchParams.get('mode'),quality:url.searchParams.get('quality'),signal:cancel.signal}));
           }finally{res.off('close',aborted);}
         }
-        if(['cut-preview','derive','adjust-frame','graphic-frame','caption-frame','canvas-frame','plane-image','track-point','track-mask'].includes(action)&&!part&&method==='POST'){
+        if(['cut-preview','derive','adjust-frame','graphic-frame','caption-frame','canvas-frame','plane-image','track-point','track-mask','follow-still'].includes(action)&&!part&&method==='POST'){
           const b=await readJson(req),controller=new AbortController(),signal=controller.signal;
           const abort=()=>{if(!res.writableEnded)controller.abort();};
           res.once('close',abort);
@@ -425,7 +426,7 @@ export async function startStudio({root=defaultRoot(),port=0,legacyRoot,dependen
               }catch(e){throw fault(e.message,422);}
             }else{
               const c=p.timeline.clips.find(c=>c.id===b.clipId);
-              if(!c||c.track!=='video'&&!c.adjustment||isLocked(p,c)||!Number.isSafeInteger(b.frame)||b.frame<c.start||b.frame>=c.start+c.duration)
+              if(!c||c.track!=='video'&&!c.adjustment||isLocked(p,c)&&!['track-mask','follow-still'].includes(action)||!Number.isSafeInteger(b.frame)||b.frame<c.start||b.frame>=c.start+c.duration)
                 throw fault('请选择未锁定的画面和片段内的帧。');
               if(action==='plane-image'||action==='track-point'||action==='track-mask'){
                 const result=await (action==='plane-image'?planeImage:action==='track-mask'?followMask:followPoint)(p,c,b,store.paths(id).cache,signal);
@@ -442,7 +443,7 @@ export async function startStudio({root=defaultRoot(),port=0,legacyRoot,dependen
                 c.framing=b.framing;
               }
               // p is a detached read. Only accept visual values, never a path or a filter expression.
-              c.pictureAdjust=b.pictureAdjust;c.layer=b.layer;
+              if(action!=='follow-still'){c.pictureAdjust=b.pictureAdjust;c.layer=b.layer;}
               if(Object.hasOwn(b,'pictureEffects')){
                 c.pictureEffects=b.pictureEffects;
                 try{validateClip(c,p);}catch(e){throw fault(e.message,422);}
@@ -452,6 +453,11 @@ export async function startStudio({root=defaultRoot(),port=0,legacyRoot,dependen
               try{validateMask(c.mask);validateAdjustments(c,p.assets.find(a=>a.id===c.assetId));}catch(e){throw fault(e.message);}
             }
             let preview=p;
+            if(action==='follow-still'){
+              preview=gradeDiagnostic(p,b.clipId,b.frame,'sample');
+              const source=p.timeline.clips.find(c=>c.id===b.clipId);
+              if(source?.pictureEffects)preview.timeline.clips[0].pictureEffects=source.pictureEffects;
+            }
             if(action==='adjust-frame'&&b.inspectGrade!=null){
               try{preview=gradeDiagnostic(p,b.clipId,b.frame,b.inspectGrade);}
               catch(e){throw fault(e.message,422);}

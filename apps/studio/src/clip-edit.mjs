@@ -53,6 +53,7 @@ function croppedEffects(effects,from,to) {
 // Local bounds may extend outside the previous trim, but only within the underlying source.
 export function section(clip,from,to,project) {
   const changes={duration:to-from};
+  if(clip.followPath)changes.followPath=clip.followPath.map(k=>({...k,frame:k.frame-from}));
   const type=sliceType(clip,from);
   if(type)changes.style=type;
   const mask=pathClock(clip.mask,from);

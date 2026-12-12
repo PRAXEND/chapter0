@@ -1,3 +1,4 @@
+import {validateFollow} from '../www/motion-anchor.js';
 import {route as checkRoute} from '../www/mix-routing.js';
 import {validateType} from '../www/type-design.js';
 import {clockRate} from '../www/frame-clock.js';
@@ -83,7 +84,7 @@ export function validateClip(clip,p) {
     if(a.kind!=='image' && (clip.sourceIn??0)+clip.duration*speed>Math.ceil(a.duration*p.profile.fps)+1) throw fault('剪辑超出原片的可用窗口。');
   } else if (!clip.motion && !clip.adjustment && (typeof clip.text!=='string'||clip.text.length>4000)) throw fault('文字图层内容无效。');
   if(clip.mixBus!=null)try{checkRoute(clip,p.assets?.find(a=>a.id===clip.assetId));}catch(e){throw fault(e.message);}
-  try{validateType(clip);}catch(e){throw fault(e.message);}
+  try{validateFollow(clip);validateType(clip);}catch(e){throw fault(e.message);}
   if(clip.pictureEffects!=null){try{validatePictureEffects(clip.pictureEffects,clip);}catch(e){throw fault(e.message);}}
   if(clip.soundDesign!=null){try{validateSoundDesign(clip.soundDesign,p);}catch(e){throw fault(e.message);}}
   if(clip.motion!=null) validateMotionClip(clip,p.profile);

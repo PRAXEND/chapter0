@@ -1,3 +1,6 @@
+import {listenMark} from './audio-audit.mjs';
+import {windowIdentity} from './playback-identity.mjs';
+import {fileHash} from './media.mjs';
 import {analyzeRhythm} from './clip-rhythm.mjs';
 import {musicFit} from '../www/music-fit.js';
 import {mkdtemp,mkdir,rm,readdir} from 'node:fs/promises';
@@ -64,7 +67,9 @@ export function listeningDeck(store){
         streams[name]=token;
       }
       const timer=setTimeout(()=>discard(key,id).catch(()=>{}),Math.max(20*60*1000,samples/48+300000));timer.unref();
-      sessions.set(key,{id,dir,tokens,timer});
+      const feedback=mode==='mix'?{digest:await fileHash(output,{signal}),fromFrame,toFrame,
+        identity:windowIdentity(preview,fromFrame,toFrame).sound}:null;
+      sessions.set(key,{id,dir,tokens,timer,feedback,revision});
       for(const old of [...sessions.keys()].slice(0,-14))await discard(old,sessions.get(old).id);
       return {revision,key,streams,fromFrame,toFrame,samples};
     }catch(e){await rm(dir,{recursive:true,force:true});throw e;}
@@ -74,5 +79,10 @@ export function listeningDeck(store){
     if(!got||got.id!==p.id||got.revision!==p.revision)throw fault('试听已经过期。',404);
     return got.file;
   }
-  return {generate,discard,file,async close(){await Promise.all([...sessions].map(([key,v])=>discard(key,v.id)));}};
+  function mark(p,key,data){
+    const current=sessions.get(key);
+    if(!current?.feedback||current.id!==p.id||current.revision!==p.revision)throw fault('试听已过期。',409);
+    try{return listenMark(store,p,current.feedback,data);}catch(e){throw fault(e.message,422);}
+  }
+  return {generate,discard,file,mark,async close(){await Promise.all([...sessions].map(([key,v])=>discard(key,v.id)));}};
 }

@@ -1,3 +1,8 @@
+import {alignAction,followLayer} from '../www/motion-anchor.js';
+import {listObservations} from './shot-evidence.mjs';
+import {reviewStrips,reviewChange,imageDelta,compareWindow} from './take-review.mjs';
+import {auditMix} from './audio-audit.mjs';
+import {sourceCompare,sourceNote,browseObservations} from './shot-evidence.mjs';
 import {musicFit,tempo} from '../www/music-fit.js';
 import {randomUUID,createHash} from 'node:crypto';
 import {copyFile,readFile} from 'node:fs/promises';
@@ -127,12 +132,31 @@ async function scenePlan(ctx,directory){
   return {ops:clips.map(clip=>({op:'add',clip})),imported:{asset}};
 }
 
+async function anchorPlan(ctx){
+  const {p,store,a,signal,mode}=ctx,c=selectedClip(p,a.clipId);
+  if(ctx.action==='motion.align'){
+    const found=a.token&&listObservations(store,p,'',c.assetId).find(row=>row.token===a.token);
+    if(a.token&&!found)throw Error('请先核对原片动作和当前镜头。');
+    return alignAction(p,c,found?found.seconds:a.seconds,a.targets);
+  }
+  const layer=selectedClip(p,a.layerId);
+  if(a.clear===true)return {ops:[{op:'update',id:layer.id,changes:{followPath:null}}]};
+  check(c.track==='video'&&a.frame>=layer.start&&a.frame<layer.start+layer.duration,'请在图文与录像重叠处定位。');
+  const info=await followMask(p,c,{frame:a.frame,size:a.size??.1,x:a.x,y:a.y,recover:a.recover!==false},cache(ctx),signal);
+  if(info.stops.length&&a.acceptPartial!==true&&mode==='apply')throw Error('跟随中断，请先查看 plan 返回的范围。');
+  return {ops:[followLayer(p,c,layer,info,a.frame)],info};
+}
 async function fitPlan(ctx){
   const {c,samples}=await rhythm(ctx);
   return musicFit(ctx.p,c,samples,ctx.a);
 }
-const clipPlans={'audio.fit':fitPlan,'picture.track':track,'motion.scene':scenePlan,'audio.rhythmEdit':rhythmPlan};
+const clipPlans={'motion.align':anchorPlan,'motion.follow':anchorPlan,'audio.fit':fitPlan,'picture.track':track,'motion.scene':scenePlan,'audio.rhythmEdit':rhythmPlan};
 const queries={
+  'review.strip':reviewStrips,
+  'review.compare':reviewChange,
+  'audio.audit':async ctx=>({data:await auditMix(ctx.p,cache(ctx),ctx.a,ctx.signal,ctx.store)}),
+  'footage.compare':sourceCompare,
+  'footage.index':browseObservations,
   'timeline.sync':async ctx=>{
     const {p,a,signal}=ctx;checkIds(p,a.ids);
     const {angles}=await alignAngles(p,cache(ctx),{baseRevision:p.revision,ids:a.ids},signal);
@@ -189,6 +213,7 @@ function exportSummary(job){
   return {id,status,progress,current:typeof current==='number'?current:undefined,completed,count,revision,reviewed};
 }
 const executions={
+  'footage.note':sourceNote,
   'timeline.step':async({p,a,history})=>{
     check(history,'没有本次创作的撤销记录。');
     const saved=history.step(p.revision,a.direction);
@@ -308,16 +333,25 @@ async function edit(ctx,directory){
     return {saved:await store.apply(p.id,p.revision,ops,'codex'),data:info};
   }
   const draft=ops.length?store.preview(p.id,p.revision,ops,directory,'codex',imported):p;
-  const images=[];
+  const images=[],compared=[];
   if(mode==='preview'){
     for(const frame of frames){
       fresh(ctx,true);
       const output=path.join(directory,'frame-'+frame+'.jpg');
       await mediaSlot(()=>renderProjectFrame(draft,{directory,output,frame,signal,maxWidth:960}),signal);
-      images.push({frame,role:'未提交试剪',bytes:await readFile(output,{signal})});
+      const bytes=await readFile(output,{signal});
+      images.push({frame,role:'未提交试剪',bytes});
+      if(frame<endFrame(p)){
+        const before=path.join(directory,'original-'+frame+'.jpg');
+        await mediaSlot(()=>renderProjectFrame(p,{directory,output:before,frame,signal,maxWidth:960}),signal);
+        const previous=await readFile(before,{signal});
+        const metrics=await imageDelta(directory,previous,bytes,signal);
+        compared.push({frame,...metrics});
+        if(action==='timeline.patch')images.splice(images.length-1,0,{frame,role:'修改前',bytes:previous});
+      }
     }
   }
-  return {data:{...info,proposal:describe(p,draft)},images};
+  return {data:{...info,proposal:describe(p,draft),...compared.length&&{comparison:{frames:compared,...compareWindow(p,draft)}}},images};
 }
 export async function studioAction(deps,p,args,{signal,restoreUtterance,history,manual=false}={}){
   const {action,frames}=args,a=parameters(action,args.paramsJson??'{}');

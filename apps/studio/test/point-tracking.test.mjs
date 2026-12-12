@@ -109,3 +109,24 @@ test('four-point perspective and degraded affine estimates produce editable pen 
   assert.ok(mask.path.length>=2);assert.deepEqual(atPath(mask,0)[0],[.425,.45]);
   assert.ok(Math.abs(atPath(mask,12)[0][0]-.5)<.007);
 });
+
+import {alignAction,followLayer} from '../www/motion-anchor.js';
+import {activeClips} from '../www/tracks.js';
+test('a measured action follows speed-ramped source time, pane scale and graphic/JSX motion',()=>{
+  const source={id:'shot',track:'video',start:7,duration:36,sourceIn:2,
+    viewport:{x:0,y:0,width:.5,height:1},
+    timeMap:{points:[{frame:0,sourceFrame:0},{frame:18,sourceFrame:12},{frame:36,sourceFrame:36}]}};
+  const label={id:'label',track:'graphic',geometry:{x:.2,y:.25},text:'label',start:7,duration:36};
+  const jsx={id:'jsx',track:'graphic',motion:{componentId:'test'},start:7,duration:36};
+  const sound={id:'ping',track:'music',start:0,duration:10};
+  const p={profile:{width:320,height:180,fps:24},timeline:{clips:[source,label,jsx,sound]}};
+  const {ops,info}=alignAction(p,source,14/24,[{id:'label',local:2},{id:'ping',offset:1}]);
+  assert.equal(info.frame,25);assert.deepEqual(ops.map(o=>o.start),[23,26]);
+  const motion={points:[{frame:0,x:.15,y:.4},{frame:18,x:.4,y:.4},{frame:35,x:.8,y:.4}]};
+  Object.assign(label,followLayer(p,source,label,motion,25).changes);
+  Object.assign(jsx,followLayer(p,source,jsx,motion,25).changes);
+  const layers=activeClips(p);
+  const keys=layers.find(c=>c.id==='label').keyframes;
+  assert.equal(keys.at(-1).x,.4);assert.equal(keys[0].x,.075);
+  assert.equal(layers.find(c=>c.id==='jsx').parentMotion.offsetX.at(-1).value,20);
+});

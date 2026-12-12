@@ -1,3 +1,5 @@
+import {focalFrames} from './take-review.mjs';
+import {listenFeedback} from './audio-audit.mjs';
 import {publicText,publicField} from './source-privacy.mjs';
 import {outputView} from '../www/tracks.js';
 import {reviewStage} from './review-stage.mjs';
@@ -179,7 +181,9 @@ function reviewPrompt(p, style, qa, plan, shareText) {
       .map((r) => ({ id: r.id, instruction: plain(r.instruction) })),
     fps: p.profile.fps,
     groups: plan.groups.map(({ id, candidateIds, sourceIds }) => ({ id, candidateIds, sourceIds })),
+    neighborhoods:plan.samples.filter(s=>s.neighborhood).map(({id,frame,neighborhood})=>({id,frame,...neighborhood})),
     audioMeasurements: {
+      userMarks:plan.userMarks,
       method: '本地文件测量，未试听',
       voice: qa.evidence.styleAudio?.voice?.status,
       music: qa.evidence.styleAudio?.music?.status,
@@ -200,6 +204,7 @@ function reviewPrompt(p, style, qa, plan, shareText) {
     }),
   };
   return (
+    '如有连续观察图，上方保留该编号的原抽帧，下方是另一个标明帧号的连续窗口，按行从左至右。请检查动作、字效与剪点前后，分别引用实际帧号。userMarks 仅为用户对相应混音片段的反馈。' +
     '以实际候选帧和基准帧评估 opening（开头可见什么）、' +
     (newsStyle(style)
       ? 'action（主体的行动发展、反应与可见结果）'
@@ -408,6 +413,15 @@ export function createFinalReviewer({
         tmp = await mkdtemp(path.join(cache, 'terminal-review-'));
         const checked = new Map();
         let bytesSent = 0;
+        const motionTargets=new Map();
+        if(media.inspectionPlate&&candidate.frames>=2){
+          for(const center of focalFrames(p,3)){
+            const target=plan.samples.filter(s=>s.kind==='candidate'&&!motionTargets.has(s.id))
+              .sort((a,b)=>Math.abs(a.frame-center)-Math.abs(b.frame-center))[0];
+            if(target&&center<candidate.frames)motionTargets.set(target.id,center);
+          }
+        }
+        plan.userMarks=listenFeedback(store,p).slice(0,10);
         for (const sample of plan.samples) {
           check();
           const asset = sample.kind === 'source' ? p.assets.find((a) => a.id === sample.assetId) : null;
@@ -416,7 +430,16 @@ export function createFinalReviewer({
           const file = sample.kind === 'candidate' ? candidate.file : asset?.path || style.baseline.path;
           const output = path.join(tmp, sample.id + '.jpg');
           await media.frameAt(file, sample.seconds, output, { maxWidth: limits.maxWidth, signal: combined });
-          const bytes = await readFile(output);
+          let bytes = await readFile(output);
+          if(motionTargets.has(sample.id)){
+            try{
+              const plate=await media.inspectionPlate(file,output,motionTargets.get(sample.id),candidate.frames,p.profile,tmp,combined);
+              if(plate.bytes.length<700000&&bytesSent+plate.bytes.length<limits.maxImageBytes-1000000){
+                sample.neighborhood={center:plate.center,frames:plate.frames,columns:plate.columns,stillSha256:digest(bytes)};
+                bytes=plate.bytes;
+              }
+            }catch{combined.throwIfAborted();sample.stripUnavailable=true;}
+          }
           bytesSent += bytes.length;
           if (!bytes.length || bytes.length > 900000 || bytesSent > limits.maxImageBytes)
             throw Error('image-budget');
@@ -426,7 +449,7 @@ export function createFinalReviewer({
             { candidate: '本期冻结成片', reference: '锁定的风格基准', source: '本期同一原片' }[sample.kind] +
             ' · ' +
             sample.seconds.toFixed(3) +
-            ' 秒';
+            ' 秒'+(sample.neighborhood?' · 下方连续帧 '+sample.neighborhood.frames.join('、'):'');
           images.push({ label, url: 'data:image/jpeg;base64,' + bytes.toString('base64') });
           sample.sha256 = digest(bytes);
         }

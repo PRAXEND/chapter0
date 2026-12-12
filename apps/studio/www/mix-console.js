@@ -43,7 +43,11 @@ export function mixConsole({p,view,commit,signal},selected=[]){
       <option value="part">选区 / 播放头</option><option value="full">整条混音</option></select></label>
       ${actions('live','推子监听')}${actions('A','A · 原混音')}${actions('B','B · 调整后')}${actions('stop','停止')}
       <label class="desk-toggle"><input type="checkbox" name="loop" checked>循环</label></div>
-    <audio controls preload="none"></audio><small role="status"></small>`;
+    <audio controls preload="none"></audio><div class="bus-transport" data-mark hidden>
+    <label>听感<select name="verdict"><option value="clear">听感满意</option><option value="voice-low">旁白不清楚</option>
+    <option value="voice-harsh">人声刺耳</option><option value="music-high">音乐太响</option><option value="music-low">音乐太轻</option>
+    <option value="effect-early">音效偏早</option><option value="effect-late">音效偏晚</option><option value="cut">声音截断</option></select></label>
+    ${actions('mark','标记给 Codex')}<small>仅分享这个时间点的评价</small></div><small role="status"></small>`;
   const close=()=>{
     if(disposed)return;
     disposed=true;job?.abort();cancelAnimationFrame(meterTick);
@@ -54,6 +58,7 @@ export function mixConsole({p,view,commit,signal},selected=[]){
     init(f){
       const q=s=>f.querySelector(s),el=f.elements,deck=q('.bus-deck'),note=q('[role=status]'),audio=q('audio');
       const setting=k=>buses[k]||{};
+      const marks=q('[data-mark]');let listening;
       function status(msg){note.textContent=msg;}
       function intro(){
         status('推子监听从选区或播放头起最多 24 秒，增益、声像和独听即时生效。A / B 包含人声避让与主输出处理。');
@@ -79,7 +84,7 @@ export function mixConsole({p,view,commit,signal},selected=[]){
       function stop(){
         job?.abort();job=null;audio.pause();cancelAnimationFrame(meterTick);
         for(const {src} of sources){src.onended=null;try{src.stop();}catch{}src.disconnect();}
-        sources=[];playing=false;
+        sources=[];playing=false;listening=null;marks.hidden=true;
         deck.querySelectorAll('meter').forEach(m=>m.value=0);
         f.querySelectorAll('.bus-transport [data-listen]').forEach(b=>b.setAttribute('aria-pressed','false'));
       }
@@ -143,7 +148,7 @@ export function mixConsole({p,view,commit,signal},selected=[]){
         }
         q('[data-listen="'+key+'"]').setAttribute('aria-pressed','true');
         if(realtime){audio.hidden=true;return live(receipt,req);}
-        audio.hidden=false;audio.loop=el.loop.checked;audio.src=url+'/'+receipt.streams.mix;
+        listening=receipt;audio.hidden=false;audio.loop=el.loop.checked;audio.src=url+'/'+receipt.streams.mix;
         audio.currentTime=Math.min(previous,Math.max(0,(finish-begin)/fps-.1));
         try{await audio.play();}catch(e){if(req===job)status('混音已准备好，请点下方播放器试听。');return;}
         if(req===job)status(key+' · '+begin+'–'+finish+' 帧 · 含主输出。播放时点另一版本可在相同位置对比。');
@@ -177,6 +182,15 @@ export function mixConsole({p,view,commit,signal},selected=[]){
           if(['live','A','B'].includes(action)){
             request(action).catch(e=>{if(e.name!=='AbortError'&&!disposed){stop();status(e.message);}});return;
           }
+          if(action==='mark'){
+            if(!listening||!audio.played.length)return;
+            const frame=Math.max(listening.fromFrame,Math.min(listening.toFrame-1,listening.fromFrame+Math.floor(audio.currentTime*fps)));
+            fetch(url+'/'+listening.key,{method:'POST',headers:{'Content-Type':'application/json'},
+              body:JSON.stringify({frame,verdict:el.verdict.value})}).then(async r=>{
+                if(!r.ok)throw Error((await r.json()).error);status('已在第 '+frame+' 帧记录试听评价。只有匹配这一版混音时才会引用。');
+              }).catch(e=>status(e.message));
+            return;
+          }
           if(action==='score'){
             const draft={...p,timeline:{...p.timeline,master:{...p.timeline.master,buses}}};
             const cmd=scorePlan(draft,{bus:chosen,ids:cues})[0];buses[chosen]=cmd.changes.buses[chosen];
@@ -191,6 +205,7 @@ export function mixConsole({p,view,commit,signal},selected=[]){
           changed();draw();
         }catch(e){status(e.message);}
       });
+      audio.ontimeupdate=()=>{marks.hidden=!(listening&&audio.played.length);};
       audio.hidden=true;audio.onended=()=>{stop();intro();};
       signal.addEventListener('abort',()=>{stop();close();},{once:true});
       f.closest('dialog').addEventListener('close',()=>{stop();audio.removeAttribute('src');audio.load();close();},{once:true});

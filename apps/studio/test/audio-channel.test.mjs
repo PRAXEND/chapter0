@@ -99,3 +99,19 @@ test('music fitting uses detected beats, retains original end and exact target a
   assert.equal(q.timeline.clips.filter(k=>k.track==='music'&&k.assetId===clip.assetId).length,2);
   assert.ok(rms(await audio(q,'music'),72*1600)<.0001);
 });
+
+import {auditMix,listenFeedback} from '../src/audio-audit.mjs';
+test('actual mix SHA and user marks are scoped to the audible version with numeric checks distinct from listening',async t=>{
+  const {p,deck,store,dir}=await setup(t);
+  const mix=await deck.generate(p,{baseRevision:p.revision});
+  const mark=deck.mark(p,mix.key,{frame:42,verdict:'music-high'});
+  assert.throws(()=>deck.mark(p,mix.key,{frame:91,verdict:'clear'}));
+  const result=await auditMix(p,dir,{},undefined,store);
+  assert.equal(result.sha256,mark.sha256);assert.equal(result.feedback[0].frame,42);
+  assert.equal(result.subjective,'user-marked-positions');
+  assert.ok(result.master.lufs> -40);
+  assert.ok(result.buses.voice.activeSeconds>=.9&&result.buses.voice.activeSeconds<=1.1);
+  assert.ok(result.windows.some(w=>w.kind==='voice-background-close'));
+  const changed=store.apply(p.id,p.revision,busPlan(p,{bus:'voice',changes:{gainDb:-4}}));
+  assert.equal(listenFeedback(store,changed).length,0);
+});

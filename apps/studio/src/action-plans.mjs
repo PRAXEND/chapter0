@@ -24,7 +24,7 @@ import {presetType,copyAttributes} from '../www/library-tools.js';
 import {effectIndex} from '../www/effect-gallery.js';
 
 export const clipFields = [
-  'id','laneId','parentId',
+  'id','laneId','parentId','followPath',
   'track',
   'assetId',
   'start',
@@ -338,7 +338,41 @@ export function componentCommand(current,args){
   return {command,clip,start,duration,componentId};
 }
 
+// Slice a specific interval before adjusting it. No ripple or track-wide
+// command is accepted here. Bound events and JSX keep their own clocks.
+function patchWindow(p,{fromFrame:a,toFrame:b,edits}){
+  requireValue(integer(a)&&integer(b,a+1)&&Array.isArray(edits)&&edits.length&&edits.length<=32,'请给出明确的局部修改区间和目标。');
+  const clips=p.timeline.clips,ops=[],seen=new Set(),targets=[];
+  for(const {clipId,changes} of edits){
+    const c=selectedClip(p,clipId),last=c.start+c.duration;
+    requireValue(!seen.has(c.id)&&!isLocked(p,c)&&c.start<b&&last>a,'请选择与修改范围相交的不同未锁定片段。');
+    seen.add(c.id);
+    const split=a>c.start||b<last;
+    requireValue(!c.soundBinding&&!c.syncTake&&!c.parentId&&!c.cutPair&&!clips.some(k=>k.parentId===c.id||k.cutPair?.left===c.id||k.soundBinding?.ownerId===c.id)&&
+      !p.timeline.groups?.some(g=>g.members?.includes(c.id))&&!(split&&(c.motion||c.speechGroup||c.track==='narration')),
+      '关联或带独立时钟的片段请整体编辑，或先解除关联。');
+    requireValue(changes&&Object.keys(changes).length&&!Object.keys(changes).some(k=>['start','duration','track','id','parentId','laneId','motion','speed','transition','cameraAngles','soundDesign'].includes(k)),
+      '局部修订仅允许改变片段内容、画面或声音处理。');
+    const cmd={op:'update',id:c.id,changes:{...changes}};
+    allowedCommands([cmd],p);
+    if(changes.assetId&&changes.assetId!==c.assetId){
+      requireValue(c.track==='video'&&!c.timeMap&&Number.isFinite(changes.sourceIn)&&changes.sourceIn>=0,
+        '换镜请指定新原片和入点，曲线变速镜头需要先还原。');
+      requireValue(c.muted||!p.assets.find(a=>a.id===c.assetId)?.hasAudio,
+        '换镜会覆盖原片同期声，请先分离或静音。');
+      Object.assign(cmd.changes,{sampleWindow:null,muted:true,anchorAssetId:null,anchorSourceFrame:null,actionFrame:null});
+    }
+    if(last>b)ops.push({op:'split',id:c.id,atFrame:b,newId:randomUUID()});
+    if(c.start<a){
+      cmd.id=randomUUID();
+      ops.push({op:'split',id:c.id,atFrame:a,newId:cmd.id});
+    }
+    ops.push(cmd);targets.push({id:cmd.id,fromFrame:Math.max(a,c.start),toFrame:Math.min(b,last)});
+  }
+  return {ops,info:{targets,fromFrame:a,toFrame:b}};
+}
 export const planners={
+  'timeline.patch':patchWindow,
   'motion.component':(p,a)=>[componentCommand(p,a).command],
   'timeline.edit':(p,a)=>{allowedCommands(a.commands,p);return a.commands;},
   'timeline.place':place,

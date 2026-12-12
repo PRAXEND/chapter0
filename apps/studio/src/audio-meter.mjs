@@ -19,21 +19,27 @@ export async function measureAudio(p,directory,{baseRevision,fromFrame=0,toFrame
   return scratch(directory,async dir=>{
     const output=path.join(dir,'measure.wav'),window={fromFrame,toFrame};
     const {samples}=await renderSoundFile(p,{directory,output,window,laneId,busId,signal});
+    const levels=await measureOutput(output,dir,samples,signal);
+    return {revision:p.revision,laneId,busId,fromFrame,toFrame,fps,...levels};
+  });
+}
+
+export async function measureOutput(output,dir,samples,signal,detailed=false){
     const filter='apad=whole_len='+Math.ceil(samples/4800)*4800+',ebur128=metadata=1:peak=true,'+
-      'astats=metadata=1:reset=1:measure_perchannel=Peak_level:measure_overall=none,ametadata=print:file=levels.txt';
+      'astats=metadata=1:reset=1:measure_perchannel=Peak_level:measure_overall=RMS_level,ametadata=print:file=levels.txt';
     await run(await requiredTool('ffmpeg'),[...ffBase,...inputArgs(output),'-af',filter,'-f','null','-'],{cwd:dir,signal});
-    const readings=[],current={};
+    const readings=[],rms=[],current={};
     const lines=createInterface({input:createReadStream(path.join(dir,'levels.txt'),{signal}),crlfDelay:Infinity});
     for await(const line of lines){
-      if(line.startsWith('frame:')){readings.push([null,null]);continue;}
+      if(line.startsWith('frame:')){readings.push([null,null]);rms.push(null);continue;}
       const [key,value]=line.split('=');
-      if(key==='lavfi.astats.1.Peak_level')readings.at(-1)[0]=db(Number(value));
+      if(key==='lavfi.astats.Overall.RMS_level')rms[rms.length-1]=db(Number(value));
+      else if(key==='lavfi.astats.1.Peak_level')readings.at(-1)[0]=db(Number(value));
       else if(key==='lavfi.astats.2.Peak_level')readings.at(-1)[1]=db(Number(value));
       else if(key.startsWith('lavfi.r128.'))current[key.slice(11)]=Number(value);
     }
     signal?.throwIfAborted();
     const loudness=samples>=19200&&current.I>-70?db(current.I):null;
-    return {revision:p.revision,laneId,busId,fromFrame,toFrame,fps,readings,loudness,
-      truePeak:db(20*Math.log10(current.true_peak)),range:samples>=144000&&loudness!=null?db(current.LRA):null};
-  });
+    return {readings,loudness,...detailed&&{rms},truePeak:db(20*Math.log10(current.true_peak)),
+      range:samples>=144000&&loudness!=null?db(current.LRA):null};
 }

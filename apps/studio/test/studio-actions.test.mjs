@@ -410,3 +410,63 @@ test('the studio meter samples both the current composite and source plane using
   store.configure(id,p.revision,{settings:{shareFrames:false}});
   await assert.rejects(call('picture.scope',{frame:22},'read'),/分享/);
 });
+
+test('source observations require the actual inspected frame and never leak through a closed sharing switch',async t=>{
+  const {id,store,files,current,call}=await setup(t,{real:true});
+  const params={windows:[{assetId:files[0],fromFrame:11,count:9},{assetId:files[1],fromFrame:0,count:6,step:3}],detect:true};
+  const comp=await call('footage.compare',params,'read');
+  const [a,b]=comp.response.result.candidates;
+  assert.deepEqual(a.frames,[11,12,13,14,15,16,17,18,19]);assert.equal(b.continuous,false);
+  assert.equal(comp.images.length,2);assert.equal(comp.images[0].inspected[2].sourceFrame,13);
+  if(process.platform==='darwin')assert.ok(Array.isArray(a.vision?.people),'expected native Vision person detector');
+  const input={token:b.token,subject:'物体',angle:'正面',action:'测试颜色',actionFrame:4};
+  await assert.rejects(call('footage.note',input),/实际查看/);
+  await call('footage.note',{...input,actionFrame:6});
+  const found=await call('footage.index',{query:'测试颜色'},'read');
+  assert.equal(found.response.result.observations[0].seconds,.25);
+  store.configure(id,current().revision,{settings:{shareFrames:false}});
+  await assert.rejects(call('footage.compare',params,'read'),/分享/);
+  await assert.rejects(call('footage.index',{},'read'),/分享/);
+});
+
+
+test('targeted revision splits only its window and exposes matched continuous frames, clocks and mix',async t=>{
+  const {call,files,current,apply}=await setup(t,{real:true});
+  apply([shot('main',files[0]),add({id:'cap',track:'caption',start:0,duration:60,text:'保留字幕'})]);
+  const before=current();
+  const patch={fromFrame:15,toFrame:36,edits:[{clipId:'main',changes:{pictureAdjust:{brightness:-54}}}]};
+  const proposed=await call('timeline.patch',patch,'preview',[20]);
+  assert.equal(proposed.images.length,2);
+  assert.ok(proposed.response.result.comparison.frames[0].changedFraction>.3);
+  assert.equal(current().revision,before.revision);
+  const result=await call('timeline.patch',patch);
+  assert.equal(result.saved.revision,before.revision+1);
+  const pictures=current().timeline.clips.filter(c=>c.track==='video').sort((a,b)=>a.start-b.start);
+  assert.deepEqual(pictures.map(c=>[c.start,c.duration,c.sourceIn,c.pictureAdjust?.brightness]),
+    [[0,15,24,undefined],[15,21,39,-54],[36,24,60,undefined]]);
+  assert.deepEqual(current().timeline.clips.find(c=>c.id==='cap'),before.timeline.clips.find(c=>c.id==='cap'));
+  const compared=await call('review.compare',{mode:'both',frame:20,count:6,revision:before.revision},'read');
+  assert.equal(compared.images.length,2);
+  const {picture,sound}=compared.response.result;
+  assert.ok(picture.metrics.meanRgbDelta>10);
+  assert.deepEqual(picture.strips[1].frames,[17,18,19,20,21,22]);
+  assert.ok(Math.abs(sound.before.master.lufs-sound.after.master.lufs)<.5);
+  const strip=await call('review.strip',{centers:[15],count:8},'read');
+  assert.equal(strip.images[0].inspected.length,8);
+  const clock=strip.response.result.strips[0].clock;
+  assert.equal(clock[4].frame,15);
+  assert.ok(clock[4].layers.some(k=>k.assetId===files[0]&&k.sourceSeconds===39/24));
+  await assert.rejects(call('timeline.patch',{...patch,edits:[{clipId:'cap',changes:{duration:3}}]}),/局部/);
+});
+
+test('terminal inspection plates preserve the signed still and show the numbered cut neighbourhood',async t=>{
+  const {root,files,current}=await setup(t,{real:true});
+  const file=current().assets.find(a=>a.id===files[0]).path;
+  const anchor=path.join(root,'hero.jpg');
+  await media.frameAt(file,.5,anchor,{maxWidth:640});
+  const bytes=await readFile(anchor);
+  const plate=await media.inspectionPlate(file,anchor,42,168,profile,root);
+  assert.deepEqual(plate.frames,[38,39,40,41,42,43,44,45]);
+  assert.ok(plate.bytes.length>bytes.length);
+  assert.ok(bytes.equals(await readFile(anchor)));
+});
