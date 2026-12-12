@@ -16,7 +16,7 @@ const danger=(label,off=false)=>`<button name="remove" type="submit" class="dang
 export function sheet({title,content,confirm='保存',submit,extra='',signal,init}){
   const d=document.createElement('dialog');
   d.className='editor-sheet';d.setAttribute('aria-label',title);
-  d.innerHTML=`<form><div class="sheet-head"><h2>${escapeText(title)}</h2><button type="button" data-close aria-label="关闭">×</button></div>
+  d.innerHTML=`<form><div class="sheet-head"><h2 tabindex="-1" autofocus>${escapeText(title)}</h2><button class="sheet-guide" type="button" data-guide="current" title="查看本工具的使用说明" aria-label="查看本工具的使用说明">?</button><button type="button" data-close aria-label="关闭">×</button></div>
     ${content}<p role="alert" hidden></p><footer>${extra}<span></span><button type="button" data-close>取消</button>
     <button type="submit" class="primary">${confirm}</button></footer></form>`;
   const f=d.firstElementChild,note=d.querySelector('[role=alert]');

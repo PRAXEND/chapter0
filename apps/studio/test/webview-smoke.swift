@@ -33,8 +33,9 @@ final class Smoke: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
             style.value='henry-technical-explainer@8';style.dispatchEvent(new Event('change',{bubbles:true}));
             const brief=document.querySelector('#brief');brief.value='一段保留同期声的本机剪辑';brief.dispatchEvent(new Event('input',{bubbles:true}));
             click('[data-guide="new"]');await wait(()=>document.querySelector('#guide-dialog').open);
-            const versions=['new','edit','inspector','advanced','assets','style','settings','deliver','tools','blind'];
-            for(const topic of versions){click('#guide-nav [data-topic="'+topic+'"]');await wait(()=>document.querySelector('#guide-body img')?.naturalWidth>0);}
+            const versions=[...document.querySelectorAll('#guide-nav [data-topic]')].map(el=>el.dataset.topic);
+            if(versions.length<28||new Set(versions).size!==versions.length)throw Error('帮助目录不完整');
+            for(const topic of versions){click('#guide-nav [data-topic="'+topic+'"]');await wait(()=>document.querySelector('#guide-body img')?.naturalWidth>0&&document.querySelector('#guide-body img').src.endsWith('/guide/'+topic+'.jpg'));}
             const search=document.querySelector('#guide-search');search.value='吸附';search.dispatchEvent(new Event('input',{bubbles:true}));click('.guide-hit');
             await wait(()=>document.querySelector('.guide-match'));
             click('.guide-inventory');await wait(()=>document.querySelector('.guide-locate'));

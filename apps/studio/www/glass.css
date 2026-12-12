@@ -1804,3 +1804,47 @@ dialog.finder[open] {display:grid;grid-template-rows:auto minmax(0,1fr) auto}
 .sequence-inspect small {display:flex;gap:7px;align-items:center;color:var(--glow)}
 .sequence-inspect span {color:var(--subtle);font-size:12px}
 @media(max-width:760px){.history-range {flex-wrap:wrap}.history-range small{margin:0}}
+
+/* In-app documentation shares the editor palette and type scale. */
+.editor-sheet .sheet-guide {width:26px;height:26px;margin-left:auto;padding:0;min-height:26px;border-radius:50%;font-size:14px;font-weight:530;color:var(--subtle)}
+.editor-sheet .sheet-guide:hover {color:var(--ink)}
+#guide-dialog {width:min(1060px,94vw);height:min(842px,92dvh);background:var(--solid);color:var(--ink);border:1px solid var(--edge);border-radius:24px;box-shadow:var(--rim),0 32px 90px #0005}
+#guide-dialog .guide-head {padding:16px 22px;background:var(--enamel),var(--film);border-color:var(--edge)}
+#guide-dialog .guide-head h1 {font-size:18px;letter-spacing:0}
+#guide-dialog .guide-search {max-width:410px;border-radius:13px;box-shadow:inset 0 0 0 1px var(--edge);border:0}
+#guide-dialog .guide-search input {padding:6px 8px;box-shadow:none;border:0;background:none}
+#guide-dialog .guide-layout {grid-template-columns:208px minmax(0,1fr)}
+#guide-nav {background:var(--film);padding:10px 12px 18px;scroll-padding:8px}
+#guide-nav h3,.guide-topic {margin:17px 10px 6px;color:var(--muted);font-weight:520;font-size:11px;letter-spacing:.1em}
+#guide-nav button {font-size:13px;line-height:1.4;min-height:32px;box-shadow:none;border-radius:10px;padding:6px 10px;margin:1px 0}
+#guide-nav button:hover {background:var(--film);color:var(--ink)}
+#guide-nav button[aria-current=page] {border-color:var(--edge);background:var(--highlight);color:var(--glow)}
+#guide-nav .guide-inventory {color:var(--ink);background:var(--well);border:1px solid var(--edge);margin:0 0 5px;padding:9px 10px}
+#guide-body {padding:24px clamp(16px,3vw,40px) 36px}
+#guide-body .guide-topic {display:block;margin:0 0 7px;color:var(--glow)}
+#guide-body h2 {font-size:24px;letter-spacing:-.02em;font-weight:585}
+#guide-body h3 {font-size:15px;font-weight:570;margin-bottom:7px}
+#guide-body p {margin:4px 0 12px;color:var(--subtle);line-height:1.65}
+#guide-body .guide-figure {background:var(--film);border-radius:15px;border-color:var(--edge)}
+#guide-body .guide-figure img {background:var(--well);max-height:328px}
+#guide-body .guide-figure.expanded img {max-height:none}
+#guide-body .guide-hit {border-radius:12px;white-space:normal;padding:9px 13px}
+#guide-body .guide-hit small {font-weight:430;line-height:1.6;color:var(--subtle)}
+#guide-body .guide-rows>div {border-color:var(--edge);line-height:1.6;grid-template-columns:minmax(110px,27%) 1fr;gap:20px;padding:13px 4px}
+#guide-body .guide-rows dt {font-weight:530}
+#guide-body .guide-rows dd {color:var(--subtle)}
+#guide-body .guide-match {border-radius:12px;box-shadow:0 0 0 6px var(--highlight)}
+#guide-body .guide-locate {padding:2px 7px;min-height:21px;border-radius:8px;color:var(--glow);background:var(--highlight);border:0;box-shadow:none}
+html .control-highlight {outline:2px solid var(--glow)!important;outline-offset:2px}
+@media(max-width:810px){
+ #guide-dialog .guide-layout {grid-template-columns:165px minmax(0,1fr)}
+ #guide-nav {padding:8px}
+ #guide-dialog .guide-head {padding:10px 13px}
+ #guide-body .guide-rows>div {grid-template-columns:1fr;gap:4px}
+}
+@media(max-width:610px){
+ #guide-dialog .guide-layout {display:grid;grid-template-columns:1fr;grid-template-rows:auto 1fr}
+ #guide-nav {display:flex;overflow-x:auto}
+ #guide-nav h3 {display:none}
+ #guide-nav button {flex:0 0 auto;width:auto;margin:0 3px}
+}

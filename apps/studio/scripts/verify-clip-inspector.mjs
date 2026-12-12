@@ -20,7 +20,7 @@ try{
   p=store.apply(p.id,p.revision,[{op:'add',clip:{id:'footage',assetId:asset.id,track:'video',start:0,duration:48}},
     {op:'add',clip:{id:'label',track:'graphic',text:'取景',start:0,duration:48,geometry:{x:.45,y:.5}}}]);
   const thumb=path.join(tmp,'source.jpg');await frameAt(asset.path,.2,thumb,{maxWidth:320});
-  const allowed=new Set(['advanced-inspector.js','clip-automation.js','motion-clock.js','advanced-inspector.css']);
+  const allowed=new Set(['advanced-inspector.js','clip-automation.js','retime.js','motion-clock.js','advanced-inspector.css']);
   service=createServer(async(req,res)=>{
     const route=new URL(req.url,'http://localhost').pathname,name=route.slice(1);
     try{

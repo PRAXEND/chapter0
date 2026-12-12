@@ -55,6 +55,7 @@ import {reviewProject} from './review.mjs';
 import {streamFile,saveUpload,downloadPublic,contained} from '../../../plugins/video-studio/workbench/media.mjs';
 
 const here=path.dirname(fileURLToPath(import.meta.url));
+import {guideTopics} from '../www/guide-data.js';
 import {sequenceView} from './sequence-source.mjs';
 import {trackArtwork} from './track-art.mjs';
 
@@ -148,7 +149,7 @@ export async function startStudio({root=defaultRoot(),port=0,legacyRoot,dependen
       if(parts[0]!=='api'){
         const name=url.pathname==='/'?'index.html':url.pathname.slice(1);
         const pageFiles=['index.html','app.js','motion-clock.js','timeline-player.js','timeline.js','studio.css','timeline.css','workbench.css','guide.js','guide-data.js','guide-controls.js','control-state.js','retime.js','speed-room.js','clip-automation.js','advanced-inspector.js','advanced-inspector.css','adjustments.js','desk.js','splice.js','workspace.js','tracks.js','track-panel.js','precision.js','paired-cut.js','monitor-tools.js','monitor-guides.js','plane-editor.js','voice-room.js','voice-input.js','punch-processor.js','envelopes.js','envelope-editor.js','mask-editor.js','effect-plans.js','effect-gallery.js','frame-tools.js','color-grade.js','color-room.js','caption-room.js','captions.js','library-tools.js','library-room.js','export-model.js','export-room.js','audio-meter.js','clip-rhythm.js','rhythm-room.js','style-desk.js','settings-desk.js','media-page.js','version-browser.js','quick-find.js','angles.js','graphic-layer.js','graphic-room.js','canvas-tools.js','canvas-room.js','camera-room.js','glass.css'];
-        const helpImage=/^guide\/(new|edit|inspector|advanced|assets|style|settings|deliver|tools|blind)\.jpg$/.test(name);
+        const helpImage=guideTopics.some(topic=>name==='guide/'+topic.figure+'.jpg');
         if((!pageFiles.includes(name)&&!helpImage)||method!=='GET')throw fault('页面不存在。',404);
         res.setHeader('Content-Type',helpImage?'image/jpeg':name.endsWith('.css')?'text/css; charset=utf-8':name.endsWith('.js')?'text/javascript; charset=utf-8':'text/html; charset=utf-8');
         res.setHeader('Cache-Control','no-store');return res.end(await readFile(path.join(web,name)));

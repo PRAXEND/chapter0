@@ -342,6 +342,17 @@ try{
    curve.querySelector('[data-node=add]').click();
    rows.amount.value='42';rows.amount.dispatchEvent(new Event('change'));
    await wait(()=>curve.querySelector('.env-preview img').naturalWidth>0,'合成帧更新',14000);
+   curve.querySelector('.sheet-guide').click();
+   const help=el('guide-dialog');
+   truth(help.open&&help.querySelector('[data-topic=envelope]').getAttribute('aria-current')==='page','打开关键帧帮助');
+   help.querySelector('.guide-inventory').click();
+   const frameDoc=[...help.querySelectorAll('dt')].find(n=>n.textContent.includes('片段内帧号'));
+   truth(frameDoc?.parentElement.textContent.includes('相邻控制点')&&help.querySelectorAll('dt').length>=7,'编辑器控件说明齐备');
+   frameDoc.querySelector('button').click();
+   await wait(()=>document.activeElement===rows.frame,'返回关键帧参数');
+   truth(rows.amount.valueAsNumber===42&&curve.isConnected,'返回后未提交的属性保留');
+   ok('工具内上下文帮助、参数定位、返回保持草稿');
+
    const afterKey=await committed(()=>curve.querySelector('button.primary').click(),'应用透明度');
    truth(afterKey.timeline.clips[0].envelope.opacity[0].value===42&&document.querySelector('.tl-anchor'),'时间线关键帧');
    await uncommit('撤回透明度');await selectSource();
