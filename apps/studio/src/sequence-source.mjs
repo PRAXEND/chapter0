@@ -12,8 +12,12 @@ function requireThat(ok,message,status=422){
 }
 const end=clips=>clips.reduce((last,c)=>Math.max(last,c.start+c.duration),0);
 const enabled=p=>activeClips(p).filter(c=>!c.hidden&&c.enabled!==false);
-const keyOf=source=>JSON.stringify([source.projectId,source.revision,source.fromFrame,source.toFrame]);
-function replacementClip(p,{from,revision,fromFrame=0,toFrame,clipId}){
+const keyOf=source=>JSON.stringify([source.projectId,source.revision,source.fromFrame,source.toFrame,source.burnCaptions!==false]);
+export function sequenceView(p,burnCaptions=true){
+  requireThat(typeof burnCaptions==='boolean','请选择是否合成字幕。');
+  return {...p,settings:{...p.settings,captionDisplay:burnCaptions?'burned-in':'sidecar'}};
+}
+function replacementClip(p,{from,revision,fromFrame=0,toFrame,clipId,burnCaptions=true}){
   requireThat(from!==p.id,'请选择另一个源工程。');
   requireThat(Number.isSafeInteger(revision)&&revision>0,'请选择源工程版本。');
   requireThat(Number.isSafeInteger(fromFrame)&&Number.isSafeInteger(toFrame)&&fromFrame>=0&&fromFrame<toFrame,
@@ -25,7 +29,7 @@ function replacementClip(p,{from,revision,fromFrame=0,toFrame,clipId}){
     requireThat(!isLocked(p,clip),'片段或轨道已锁定。',409);
     requireThat(!clip.cameraAngles&&!syncPairs(p,groupOf(p,clip.id)).some(([v])=>v===clip.id),
       '请先解除与分离原声的关联或退出多机位，再更新子序列。');
-    requireThat(keyOf(old)!==keyOf({projectId:from,revision,fromFrame,toFrame}),'已经在使用这个版本和区间。');
+    requireThat(keyOf(old)!==keyOf({projectId:from,revision,fromFrame,toFrame,burnCaptions}),'已经在使用这个版本和区间。');
     return clip;
   }
 }
@@ -35,14 +39,14 @@ function replacementClip(p,{from,revision,fromFrame=0,toFrame,clipId}){
 export function sequenceEditor({get,revision:read,paths,apply}){
   const writing=new Set();
   return async function place(id,b,signal){
-    const p=get(id),{baseRevision,from,revision,fromFrame=0,toFrame,clipId}=b;
+    const p=get(id),{baseRevision,from,revision,fromFrame=0,toFrame,clipId,burnCaptions=true}=b;
     const fresh=()=>{
       signal?.throwIfAborted();
       requireThat(get(id).revision===baseRevision,'工程已有新版本，请刷新后重试。',409);
     };
     fresh();
     const old=replacementClip(p,b);
-    const source=read(from,revision),{width,height,fps}=source.profile;
+    const source=sequenceView(read(from,revision),burnCaptions),{width,height,fps}=source.profile;
     const active=enabled(source),frames=toFrame-fromFrame;
     requireThat(toFrame<=end(active),'区间超出所选版本的时间线。');
     const used=active.filter(c=>c.start<toFrame&&c.start+c.duration>fromFrame);
@@ -55,9 +59,9 @@ export function sequenceEditor({get,revision:read,paths,apply}){
     if(old){
       requireThat(sourceAt(old,old.duration)<=duration+1e-5,'新区间短于当前使用的原片出点，请先在父工程修短，或选择更长区间。');
     }
-    const start=old?.start??(b.position==='append'?end(p.timeline.clips):b.position==='overlay'?b.start:null);
+    const start=old?.start??(b.position==='append'?end(enabled(p)):b.position==='overlay'?b.start:null);
     requireThat(Number.isSafeInteger(start)&&start>=0&&Number.isSafeInteger(start+duration),'请选择有效的放入位置。');
-    const ref={kind:'sequence',projectId:from,revision,fromFrame,toFrame,fps};
+    const ref={kind:'sequence',projectId:from,revision,fromFrame,toFrame,fps,burnCaptions};
     const cached=p.assets.find(a=>a.source?.kind==='sequence'&&keyOf(a.source)===keyOf(ref));
     const commit=(asset,added)=>{
       fresh();
@@ -89,7 +93,7 @@ export function sequenceEditor({get,revision:read,paths,apply}){
         requireThat(info.hasAudio&&info.frames===frames&&info.width===width&&info.height===height,'子序列画面或声音校验失败。');
         const credit=activeStyleMusicCredit({...source,timeline:{...source.timeline,clips:used}})?.line;
         const usedIds=new Set(used.map(c=>c.assetId)),credits=new Set();
-        if(credit)credits.add(credit);
+        if(credit){credits.add(credit);ref.musicCredit=credit;}
         for(const a of assets){
           if(!usedIds.has(a.id)||!a.source)continue;
           const {credit,license,licenseUrl,author,rights,url}=a.source;

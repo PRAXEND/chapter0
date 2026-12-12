@@ -44,12 +44,26 @@ export function audioSelection(project, channel) {
   return project.mode === 'interview' ? 'user' : 'style';
 }
 
-export function activeStyleMusicCredit(project) {
+export function attributedMusic(project){
   const m=project.styleAudio?.music;
-  if(!m?.credit || !m.url || !m.licenseUrl || !m.license) return null;
-  const asset=project.assets.find(a=>a.id===m.assetId && a.sha256===m.sha256);
-  if(!asset || !project.timeline.clips.some(c=>c.assetId===asset.id && c.track==='music' && c.enabled!==false && !c.muted && !c.hidden && (c.gain??1)>0))return null;
-  return {assetId:asset.id,line:[m.credit,m.license,m.url,m.licenseUrl].map(s=>String(s).replace(/[\r\n]/g,' ').slice(0,1000)).join(' · ')};
+  if(!m?.credit||!m.url||!m.licenseUrl||!m.license)return;
+  if(!project.assets.some(a=>a.id===m.assetId&&a.sha256===m.sha256))return;
+  const {assetId,sha256,credit,license,url,licenseUrl}=m;
+  return {assetId,sha256,credit,license,url,licenseUrl};
+}
+
+export function activeStyleMusicCredit(project) {
+  const m=attributedMusic(project),lines=new Set();
+  const live=project.timeline.clips.filter(c=>c.enabled!==false&&!c.muted&&!c.hidden&&(c.gain??1)>0);
+  const direct=m&&live.some(c=>c.assetId===m.assetId&&c.track==='music');
+  if(direct)lines.add([m.credit,m.license,m.url,m.licenseUrl].map(s=>String(s).replace(/[\r\n]/g,' ').slice(0,1000)).join(' · '));
+  const ids=new Set(live.filter(c=>['video','music','narration'].includes(c.track)).map(c=>c.assetId));
+  for(const a of project.assets){
+    if(ids.has(a.id)&&a.source?.kind==='sequence'&&typeof a.source.musicCredit==='string')
+      for(const line of a.source.musicCredit.split('\n'))if(line.trim())lines.add(line.trim().replace(/[\0\r]/g,' ').slice(0,4096));
+  }
+  if(!lines.size)return null;
+  return {...direct&&{assetId:m.assetId},line:[...lines].join('\n')};
 }
 
 export const dedicatedVoiceReference = asset => Boolean(asset?.source?.sourceVoice || asset?.source?.role === 'voice-reference');

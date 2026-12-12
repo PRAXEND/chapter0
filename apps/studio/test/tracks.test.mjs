@@ -383,6 +383,10 @@ test('matched split transition does not double the original signal at the cut',a
       next=f.apply(plan.plan);
       assert.equal(fades(next,plan.selected)?.[side==='a'?'out':'in']?.frames,8);
     }
+    if(detach==='unlink'){
+      next=f.apply(next.timeline.groups.map(g=>({op:'ungroup',id:g.id})));
+      assert.equal(next.timeline.groups.length,0);
+    }
     next.timeline.clips=next.timeline.clips.filter(c=>!c.soundBinding);
     await renderProject(next,{directory:f.dir,output:out});
     const bytes=execFileSync(tool,[...ffBase,'-i',out,'-vn','-ac','1','-ar','48000','-f','f32le','-']);
@@ -392,6 +396,7 @@ test('matched split transition does not double the original signal at the cut',a
       return Math.sqrt(sum/(high-low));
     }
     const ratio=rms(20500,27500)/rms(5300,12300);
+    if(detach==='unlink')f.undo();
     if(detach){f.undo();f.undo();}
     f.undo();return 20*Math.log10(ratio);
   };
@@ -399,7 +404,9 @@ test('matched split transition does not double the original signal at the cut',a
   t.diagnostic('Center / shoulder level at the cut, linked '+linked.toFixed(2)+' dB; bare '+bare.toFixed(2)+' dB');
   const separated=await take(true,'detached',true);
   t.diagnostic('Same overlap after detaching both sides '+separated.toFixed(2)+' dB');
-  assert.ok(Math.abs(linked)<.45&&bare>5.5&&Math.abs(separated)<.45);
+  const unlinked=await take(true,'unlinked','unlink');
+  t.diagnostic('Same overlap after unlink '+unlinked.toFixed(2)+' dB');
+  assert.ok(Math.abs(linked)<.45&&bare>5.5&&Math.abs(separated)<.45&&Math.abs(unlinked)<.45);
 });
 
 test('a separated take survives inspector trims, compound conversion and a Codex split+edit transaction',async t=>{

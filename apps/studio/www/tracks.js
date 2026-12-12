@@ -101,9 +101,14 @@ function withCutFades(p,clips){
   }
   // A picture can retain the transition while its original lives on a
   // separate audio lane. Apply the same incoming/outgoing edge to that take.
-  if(fades.size&&groupsOf(p).length){
+  if(fades.size){
     const raw=new Map(p.timeline.clips.map(c=>[c.id,c]));
-    for(const group of groupsOf(p))for(const [v,a] of syncPairs(p,group,raw)){
+    // A sync take still owns its transition after the editor unlinks it.
+    // Unlinking relaxes edit constraints without moving either source clock.
+    const takes=p.timeline.clips.filter(c=>c.syncTake).map(c=>c.id);
+    const pairs=groupsOf(p).flatMap(g=>syncPairs(p,g,raw));
+    if(takes.length)pairs.push(...syncPairs(p,{kind:'link',members:takes},raw));
+    for(const [v,a] of pairs){
       if(fades.has(v))fades.set(a,{...fades.get(v),...fades.get(a)});
     }
   }

@@ -136,3 +136,48 @@ test('a range of a version becomes a private, reversible 24→30 fps sequence wi
   await assert.rejects(store.placeSequence(id,{...request,baseRevision:locked.revision}),/改变|不匹配|变化/);
   assert.equal(store.get(id).revision,locked.revision);
 });
+
+test('nested sidecar captions are optional, append ignores hidden tails, and audible music retains its attribution',async t=>{
+  const {renderProject,probeMedia}=await import('../src/media.mjs');
+  const root=await mkdtemp(path.join(os.tmpdir(),'studio-sequence-title-'));
+  const store=createStore(root,{probeMedia});
+  t.after(async()=>{store.close();await rm(root,{recursive:true,force:true});});
+  const profile={width:320,height:180,fps:24};
+  const {id}=store.create({title:'素材',mode:'script',profile,settings:{captionDisplay:'sidecar'}});
+  const parent=store.create({title:'片尾',mode:'script',profile});
+  const tool=await requiredTool('ffmpeg'),probe=await requiredTool('ffprobe'),file=path.join(root,'blue.mov');
+  execFileSync(tool,[...ffBase,'-f','lavfi','-i','color=blue:s=320x180:r=24:d=1',
+    '-f','lavfi','-i','sine=duration=1:sample_rate=48000','-c:a','pcm_s16le','-c:v','libx264',file]);
+  const a=await store.addAsset(id,file);
+  const music={assetId:a.id,sha256:a.sha256,credit:'Example Musician',license:'attribution',
+    url:'https://example.org/track',licenseUrl:'https://example.org/license'};
+  store.setMeta(id,{styleAudio:{music:{...music,taskId:'omit-this'},voice:{referenceHash:'private'}}});
+  const video={id:'frame',track:'video',assetId:a.id,start:0,duration:24,muted:true};
+  const c=store.apply(id,store.get(id).revision,[{op:'add',clip:video},
+    {op:'add',clip:{id:'bed',assetId:a.id,track:'music',start:0,duration:12}},
+    {op:'add',clip:{id:'title',track:'caption',start:0,duration:22,text:'TEST 123'}}]);
+  const fork=await store.fork(id,{revision:c.revision,title:'副本',requestId:'new-version-untouched'});
+  assert.deepEqual(fork.styleAudio,{music});
+  const own=await store.addAsset(parent.id,file);
+  const ready=store.apply(parent.id,store.get(parent.id).revision,[{op:'add',clip:{...video,assetId:own.id,hidden:true,start:180}},
+    {op:'add',clip:{...video,assetId:own.id,id:'main',duration:3}}]);
+  const req={baseRevision:ready.revision,from:id,revision:c.revision,position:'append',fromFrame:0,toFrame:12};
+  const first=await store.placeSequence(parent.id,req);
+  const placed=first.project.timeline.clips.find(c=>c.id===first.clipId);
+  assert.equal(placed.start,3);
+  const off=await store.placeSequence(parent.id,{...req,baseRevision:first.project.revision,burnCaptions:false,clipId:placed.id});
+  const [burned,plain]=off.project.assets.filter(a=>a.source.kind==='sequence');
+  function still(file){
+    return execFileSync(tool,[...ffBase,'-i',file,'-frames:v','1','-f','rawvideo','-pix_fmt','gray','-']);
+  }
+  const delta=still(burned.path),bg=still(plain.path);
+  assert.ok(delta.filter((v,i)=>Math.abs(bg[i]-v)>65).length>50,'the default bakes external text; optional clean plate omits it');
+  const render=async(p,tag,window)=>{
+    const output=path.join(root,tag+'.mp4');
+    await renderProject(p,{directory:store.paths(p.id).directory,output,window});
+    return execFileSync(probe,['-v','error','-show_entries','format_tags=comment','-of','csv=p=0',output],{encoding:'utf8'});
+  };
+  assert.match(await render(fork,'fork'),/Example Musician/);
+  assert.match(await render(off.project,'parent'),/Example Musician/);
+  assert.doesNotMatch(await render(fork,'part',{fromFrame:12,toFrame:24}),/Example Musician/);
+});

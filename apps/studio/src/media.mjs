@@ -544,12 +544,13 @@ async function render(project, { directory, output, preview = false, format='h26
     const sampleAt = frame => Math.round(frame * 48000 / fps);
     const mixWindow = window ? ['-af', `atrim=start_sample=${sampleAt(fromFrame) - sampleAt(mixStart)}:end_sample=${sampleAt(toFrame) - sampleAt(mixStart)},asetpts=PTS-STARTPTS`] : [];
     onProgress(0.76);
-    const trackCredit=activeStyleMusicCredit(project);
+    const inWindow=clips.filter(c=>c.start<toFrame&&c.start+c.duration>fromFrame);
+    const trackCredit=activeStyleMusicCredit({...project,timeline:{...project.timeline,clips:inWindow}});
     const seek=frozenPicture&&fromFrame?['-ss',rounded(Math.max(0,fromFrame/fps-0.000001))]:[];
     await run(ffmpeg, [...ffBase, ...seek, ...inputArgs(picture), ...inputArgs(mix), ...(motion?.inputs ?? []), ...filters, '-map', map, '-map', '1:a:0', ...encoding, ...mixWindow, ...(trackCredit?['-metadata','comment='+trackCredit.line]:[]), ...(prores?['-c:a','pcm_s24le']:['-c:a','aac','-b:a','192k']),'-ar','48000','-movflags','+faststart', '-t', rounded(length / fps), final], { cwd: work, signal });
     const info = await probeMedia(final, { signal });
     if (!info.hasAudio || info.width !== width || info.height !== height || Math.abs(info.duration - length / fps) > 1 / fps || (info.frames && info.frames !== length)) throw new Error('导出结果与工程的帧数或规格不符');
-    const sha256 = await fileHash(final);
+    const sha256 = await fileHash(final,{signal});
     signal?.throwIfAborted();
     // Keep any old SRT available for rollback if replacing its partner fails.
     const backup = path.join(work, 'previous.srt');

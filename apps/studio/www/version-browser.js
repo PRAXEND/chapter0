@@ -54,7 +54,8 @@ export function versionBrowser(id,{api,refresh,choose,notify,target}){
     ${change?'<option value="swap">替换当前子序列 · 保留剪点</option>':`<option value="copy">另存为独立工程</option>
     <option value="append" ${target.sequence?'selected':''}>作为子序列 · 接在片尾</option>
     <option value="overlay">作为子序列 · 叠到播放头</option>`}
-    </select></label>`:'';
+    </select>
+    <select name="subtitles" aria-label="子序列的字幕" hidden><option value="yes">合成字幕</option><option value="no">不带字幕</option></select></label>`:'';
   const content=`<div class="history-layout">
     <div class="history-list" aria-label="选择历史版本"></div>
     <section class="history-stage">
@@ -75,7 +76,9 @@ export function versionBrowser(id,{api,refresh,choose,notify,target}){
     init(f){
       const list=f.querySelector('.history-list'),image=f.querySelector('.history-preview img');
       const status=f.querySelector('.history-preview span'),note=f.querySelector('.history-note'),save=f.querySelector('.primary');
-      const {cursor,copyName,focusChange,compare,use,setIn,setOut,full}=f.elements;
+      const {cursor,copyName,focusChange,compare,use,subtitles,setIn,setOut,full}=f.elements;
+      if(subtitles)subtitles.value=from?.burnCaptions===false?'no':'yes';
+      const capture=()=>use&&use.value!=='copy'?{burnCaptions:subtitles.value==='yes'}:{};
       const range=f.querySelector('.history-range'),cost=f.querySelector('.history-cost');
       const changeMode=()=>{
         if(!current)return;
@@ -83,9 +86,9 @@ export function versionBrowser(id,{api,refresh,choose,notify,target}){
         range.hidden=cost.hidden=!placing;
         for(const field of f.querySelectorAll('.history-copy'))field.hidden=!!placing;
         copyName.disabled=!!placing;
-        if(use)use.disabled=latest;
+        if(use){use.disabled=latest;subtitles.hidden=!placing;subtitles.disabled=latest;}
         save.textContent=placing?(change?'更新此段':'放入时间线'):'另存并打开';
-        const unchanged=from&&current.revision===from.revision&&a===from.fromFrame&&b===from.toFrame;
+        const unchanged=from&&current.revision===from.revision&&a===from.fromFrame&&b===from.toFrame&&(from.burnCaptions!==false)===(subtitles.value==='yes');
         save.disabled=latest||(placing?!current.frames||unchanged:!copyName.value.trim());
         note.textContent=latest?'对照中，请先返回所选版本':placing?(unchanged?'已在使用所选版本和区间':'仅引用所选版本，更新须手动确认'):'原工程保留在当前版本';
         if(!placing)return;
@@ -94,10 +97,10 @@ export function versionBrowser(id,{api,refresh,choose,notify,target}){
         setIn.disabled=setOut.disabled=full.disabled=latest||!current.frames;
         range.querySelector('small').textContent=current.frames?code(a)+' – '+code(b-1)+' · '+(b-a)+' 帧':'无可用区间';
         const space=Math.ceil((width*height*(b-a)*.85+(b-a)/fps*1500000)/1024**2);
-        cost.textContent='放入「'+target.p.title+'」。本地合成画面、烧录字幕和混音，首次生成约需 '+space+' MB 工作空间。'+
+        cost.textContent='放入「'+target.p.title+'」。本地合成画面和混音，'+(subtitles.value==='yes'?'把字幕印入画面':'不带字幕轨')+'，首次生成约需 '+space+' MB 工作空间。'+
           (target.p.settings.shareFrames?'目标工程允许与 Codex 分享抽帧。':'')+(change?'保留现有入点和时长。':'');
       };
-      if(use)use.onchange=changeMode;
+      if(use)use.onchange=subtitles.onchange=()=>{changeMode();preview();};
       setIn.onclick=()=>{a=+cursor.value;if(b<=a)b=current.frames;changeMode();};
       setOut.onclick=()=>{b=+cursor.value+1;if(b<=a)a=0;changeMode();};
       full.onclick=()=>{a=0;b=current.frames;changeMode();};
@@ -113,7 +116,7 @@ export function versionBrowser(id,{api,refresh,choose,notify,target}){
         if(compare.disabled)latest=false;
         compare.textContent=latest?'返回所选':'对照最新';compare.setAttribute('aria-pressed',String(latest));
         changeMode();
-        image.hidden=true;surface.show({revision:latest?newest.revision:current.revision,frame:latest?n:frame},120);
+        image.hidden=true;surface.show({...capture(),revision:latest?newest.revision:current.revision,frame:latest?n:frame},120);
       };
       cursor.oninput=preview;
       compare.onclick=()=>{latest=!latest;preview();};
@@ -179,7 +182,7 @@ export function versionBrowser(id,{api,refresh,choose,notify,target}){
       let created;
       try{
         if(placing)created=await api(url(target.p.id)+'/sequence',{baseRevision:target.p.revision,from:id,revision,fromFrame:a,toFrame:b,
-          position,start:target.frame,clipId:change?.id},{signal:controller.signal});
+          position,start:target.frame,clipId:change?.id,burnCaptions:f.elements.subtitles.value==='yes'},{signal:controller.signal});
         else created=await api(url(id)+'/fork',{title,revision,requestId:requests.get(fingerprint)},{signal:controller.signal});
       }catch(error){
         note.textContent='';

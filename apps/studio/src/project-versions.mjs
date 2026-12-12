@@ -1,6 +1,6 @@
 import {activeClips} from '../www/tracks.js';
 import {sourceAt} from '../www/clip-automation.js';
-import {dedicatedVoiceReference} from './style-audio.mjs';
+import {attributedMusic,dedicatedVoiceReference} from './style-audio.mjs';
 
 function allowed(p,a){
   return !dedicatedVoiceReference(a)&&a.id!==p.settings?.voiceReferenceAssetId&&a.sha256!==p.settings?.referenceHash;
@@ -40,7 +40,8 @@ export function forkData(p,title){
   for(const key of ['sourceAnchors','facts','storyboard']){
     if(Array.isArray(p[key]))evidence[key]=p[key].filter(row=>row&&(!row.assetId||ids.has(row.assetId)));
   }
-  return {schema,profile,mode,script,brief,style,timeline:kept,...evidence,...luts&&{luts},title,settings,
+  const music=attributedMusic({...p,assets});
+  return {schema,profile,mode,script,brief,style,timeline:kept,...music&&{styleAudio:{music}},...evidence,...luts&&{luts},title,settings,
     forkedFrom:{id:p.id,revision:p.revision},...p.publication&&{publication:p.publication},
     assets:assets.map(a=>{
       // Rights and timeline provenance remain local. Never duplicate a voice

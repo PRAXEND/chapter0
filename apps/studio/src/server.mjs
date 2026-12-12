@@ -55,6 +55,7 @@ import {reviewProject} from './review.mjs';
 import {streamFile,saveUpload,downloadPublic,contained} from '../../../plugins/video-studio/workbench/media.mjs';
 
 const here=path.dirname(fileURLToPath(import.meta.url));
+import {sequenceView} from './sequence-source.mjs';
 import {trackArtwork} from './track-art.mjs';
 
 const web=path.resolve(here,'../www');
@@ -249,7 +250,8 @@ export async function startStudio({root=defaultRoot(),port=0,legacyRoot,dependen
             if(action==='fork')return json(res,disclose(await store.fork(id,b,styles,controller.signal)),201);
             if(!Number.isSafeInteger(b.revision)||b.revision<1||!Number.isSafeInteger(b.frame)||b.frame<0)
               throw fault('请选择有效的版本和预览帧。');
-            const source=store.revision(id,b.revision);
+            const original=store.revision(id,b.revision);
+            const source=b.burnCaptions===undefined?original:sequenceView(original,b.burnCaptions);
             if(!activeClips(source).some(c=>!c.hidden&&c.enabled!==false&&b.frame<c.start+c.duration))
               throw fault('预览帧超出此版本的范围。');
             const still=await drafts.still(source,b.frame,controller.signal,null,{key:'history-960-1',quality:'proxy'});
