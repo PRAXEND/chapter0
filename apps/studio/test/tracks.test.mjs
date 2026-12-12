@@ -500,3 +500,23 @@ test('removing sync cuts also removes derived audio and isolated survivors keep 
   assert.ok(p.timeline.clips.every(c=>c.start===0&&c.duration===12));
   assert.equal(f.apply([{op:'remove',id:selected}]).timeline.clips.length,0);
 });
+
+test('J/L edits separate two originals with extended handles and preserve picture, lane mix, undo and lock',async t=>{
+  const f=await fixture(t),a=f.asset.id;
+  const before=f.apply([update('video',{gainDb:-3,pan:25}),add(a,'left',{sourceIn:10}),add(a,'right',{start:24,sourceIn:20})]);
+  const edit=precisionPlan(before,'left','splitAudio','end');
+  assert.deepEqual([edit.min,edit.max],[-20,23]);
+  assert.throws(()=>edit.build(-21));
+  for(const n of [-5,6]){
+    const p=f.apply(edit.build(n).ops),sound=p.timeline.clips.filter(c=>c.track==='narration');
+    assert.equal(pictureIdentity(before),pictureIdentity(p));
+    assert.equal(clip(p,'left').muted,true);assert.equal(clip(p,'right').muted,true);
+    assert.equal(sound.length,2);
+    assert.deepEqual(sound.map(c=>[c.start,c.sourceIn,c.duration]),[[0,10,24+n],[24+n,20+n,24-n]]);
+    const lane=lanesOf(p).find(l=>l.id===sound[0].laneId);
+    assert.equal(lane.pan,25);assert.equal(lane.gainDb,-3);
+    f.undo();
+  }
+  const locked=f.apply([{op:'lock',id:'right',locked:true}]);
+  assert.throws(()=>precisionPlan(locked,'left','splitAudio','end'),/锁/);
+});

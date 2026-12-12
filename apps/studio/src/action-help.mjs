@@ -17,7 +17,7 @@ const keyframes=[{frame:0,value:0,ease:'smooth'},{frame:12,value:100}];
 const labels=o=>Object.fromEntries(Object.entries(o).map(([k,[name]])=>[k,name]));
 const titles={looks:labels(titleLooks),shapes:labels(shapeLooks),animation:animationNames,fonts:faces};
 const componentData=motionCatalog.map(({id,name,fields,styleId,width,height,referenceCues})=>({id,name,fields,styleId,width,height,referenceCues}));
-const precisionTypes={transition:transitions,crossfade:{tri:'线性',qsin:'等功率'},slip:'滑移原片',slide:'滑动片段',roll:'滚动剪点'};
+const precisionTypes={splitAudio:'J / L 错位剪辑',transition:transitions,crossfade:{tri:'线性',qsin:'等功率'},slip:'滑移原片',slide:'滑动片段',roll:'滚动剪点'};
 const operations={
   clip:['add {clip}','update {id,changes}','move {id,start}','remove {id}','trim {id,edge,atFrame}','split {id,atFrame,newId?}','speed {id,speed}','time-map {id,ramp|points}','ripple-remove {id}'],
   lane:['lane-add {lane:{id,name,role},index?}','lane-update {id,changes:{name,hidden,muted,solo,sync,gainDb,pan,compression,color}}','lane-move {id,index}','lane-remove {id}'],
@@ -37,8 +37,8 @@ export const actionHelp={
   'timeline.place':edit('插入、覆盖、叠加和全轨插入','assetId id track laneId sourceIn start duration mode gain muted speed fit ducking',
     {assetId,track:'video',sourceIn:60,start:12,duration:90,mode:'overwrite'},'mode 用 insert、insertAll、overwrite 或 overlay。sourceIn 是原片帧。'),
   'timeline.range':edit('提升或波纹提取区间','fromFrame toFrame kind',{fromFrame:20,toFrame:35,kind:'extract'},'lift 留空，extract 合拢。'),
-  'timeline.precision':edit('滑移、滑动、滚动、双片转场和声音交叉淡化','clipId edge kind delta type withAudio',
-    {clipId,edge:'end',kind:'transition',delta:8,type:'fade',withAudio:true},'edge 为 start 或 end。delta 为移动量或重叠帧数。已有双片转场传 0 还原硬切。plan 会给原片余量。',precisionTypes),
+  'timeline.precision':edit('滑移、滑动、滚动、双片转场、J / L 错位剪辑和声音交叉淡化','clipId edge kind delta type withAudio',
+    {clipId,edge:'end',kind:'transition',delta:8,type:'fade',withAudio:true},'edge 为 start 或 end。delta 为移动量或重叠帧数。splitAudio 对相邻两段带同期声的录像分离原声，delta 负数提前下一镜声音，正数延长上一镜声音。画面不动。已有双片转场传 0 还原硬切。plan 会给原片余量。',precisionTypes),
   'timeline.group':edit('建立关联或复合片段','ids kind name',{ids,kind:'compound',name:'第一组'},'kind 用 link 或 compound。用 timeline.edit 里的 ungroup 解除关联。'),
   'timeline.detach':edit('分离画面与关联同期声','clipId laneId',{clipId,laneId:'narration'},'保留原声时钟和混音。'),
   'timeline.sync':read('用同期声对齐机位','ids',{ids:['asset-a','asset-b']},'以第一份录像为基准，返回 offset 及匹配情况。全部匹配时将 usableAngles 传给多机位剪辑。'),

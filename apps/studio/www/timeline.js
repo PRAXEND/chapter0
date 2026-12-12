@@ -531,7 +531,7 @@ export function timelineView({record,root,p,view,title,seek,select,commit,action
     if(id==='keyframes'){
       player()?.pause();return envelopeEditor(context,byId.get(selected),format);
     }
-    if(['roll','slip','slide','transition','crossfade'].includes(id)){
+    if(['roll','slip','slide','transition','crossfade','splitAudio'].includes(id)){
       if(!buttons.precision.disabled){player()?.pause();return precisionEditor(context,selected,id,format);}
       return;
     }
@@ -681,10 +681,10 @@ export function timelineView({record,root,p,view,title,seek,select,commit,action
   const closeMenu=()=>{menu?.remove();menu=null;};
   function appendPrecision(){
     const c=byId.get(selected);
-    for(const [key,label] of [['roll','滚动剪辑'],['slip','滑移原片'],['slide','滑动片段'],['transition','双镜头转场'],['crossfade','声音交叉淡化']]){
+    for(const [key,label] of [['roll','滚动剪辑'],['splitAudio','J / L 错位剪辑'],['slip','滑移原片'],['slide','滑动片段'],['transition','双镜头转场'],['crossfade','声音交叉淡化']]){
       const n=document.createElement('button');const existing=['transition','crossfade'].includes(key)&&(pairedAt(p,c,'start',key)||pairedAt(p,c,'end',key));
       n.textContent=(existing?'修改':'')+label+'…';n.type='button';n.dataset.precision=key;
-      n.disabled=buttons.precision.disabled||key==='crossfade'&&!['music','narration'].includes(c.track)||key==='transition'&&c.track!=='video'||key==='slip'&&(!c.assetId||assets.get(c.assetId)?.kind==='image');
+      n.disabled=buttons.precision.disabled||key==='crossfade'&&!['music','narration'].includes(c.track)||['transition','splitAudio'].includes(key)&&c.track!=='video'||key==='slip'&&(!c.assetId||assets.get(c.assetId)?.kind==='image');
       n.onclick=guard(()=>{closeMenu();return command(key);});menu.append(n);
     }
   }

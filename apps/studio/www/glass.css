@@ -1921,3 +1921,9 @@ html .control-highlight {outline:2px solid var(--glow)!important;outline-offset:
 .workspace #activity .panel-link:hover {background:color-mix(in srgb,var(--glow) 18%,transparent)}
 
 #new-scope-label {float:right;color:var(--mint,var(--glow));font-weight:480;font-size:12px}
+
+.editor-sheet:has(.trim-frames){width:min(730px,94vw)}
+.trim-frames figure video{display:block;width:100%;aspect-ratio:16/10;max-height:31vh;object-fit:contain;background:#08090b;border-radius:10px}
+.trim-keys{display:flex;justify-content:center;gap:4px;padding:4px;border-radius:14px;background:var(--well,rgba(122,135,141,.09))}
+.trim-keys button{min-width:42px;font-size:12px;box-shadow:none}
+.trim-keys button[aria-pressed=true]{background:var(--glow);color:#152523}

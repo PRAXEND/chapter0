@@ -14,7 +14,8 @@ import {startStudio} from "../src/server.mjs";
 import {execFile} from "node:child_process";
 import {promisify} from "node:util";
 const dir=await mkdtemp(path.join(os.tmpdir(),'studio-web-perf-'));
-const server=await startStudio({root:dir,dependencies:{director:{account:async()=>({available:true,connected:false}),close(){}}},owner:false});
+const launch=()=>startStudio({root:dir,dependencies:{director:{account:async()=>({available:true,connected:false}),close(){}}},owner:false});
+let server=await launch();
 const store=server.store;
 const proxies=createProxyStore(store,media),drafts=draftPreviews(store,media),player=timelinePlayback(store,media,drafts,proxies);
 const {signal}=new AbortController();
@@ -106,6 +107,8 @@ try{
  `);
  let ok=true;
  for(let i=0;i<rounds;i++){
+   // Each fresh WebView needs its own single-use service launch token.
+   if(i){await server.close();server=await launch();}
    const result=JSON.parse((await promisify(execFile)(helper,[server.url,scriptFile],{timeout:105000})).stdout);
    log('playback-'+(i+1),result);
    assert.equal(result.stream,true);

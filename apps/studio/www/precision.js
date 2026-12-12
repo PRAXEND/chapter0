@@ -1,14 +1,17 @@
 import {sourceAt,localAtSource} from './clip-automation.js';
 import {pairedAt,soundShape,reopenPair} from './paired-cut.js';
-import {activePair,laneOf,groupOf,isLocked} from './tracks.js';
-import {escapeText,sheet} from './track-panel.js';
+import {trimMonitor,liveTrim} from './trim-monitor.js';
+import {separateAudio} from './desk.js';
+import {activePair,laneOf,laneFor,groupOf,isLocked} from './tracks.js';
+import {sheet} from './track-panel.js';
 
 const end=c=>c.start+c.duration;
 const integer=x=>Math.floor(x+1e-7);
 const check=(ok,m)=>{if(!ok)throw Error(m);};
 const bounded=(v,min,max)=>Math.max(min,Math.min(v,max));
-const modes={crossfade:'声音交叉淡化',roll:'滚动剪辑',slip:'滑移原片',slide:'滑动片段',transition:'双镜头转场'};
+const modes={splitAudio:'J / L 错位剪辑',crossfade:'声音交叉淡化',roll:'滚动剪辑',slip:'滑移原片',slide:'滑动片段',transition:'双镜头转场'};
 const descriptions={
+  splitAudio:'只移动声音剪点。负值让下一镜声音提前进入，正值让上一镜声音延续。两边画面保持原位。',
   crossfade:'借出剪点前后的原声余量，保持整段时长。同源且同步的声音建议用线性，独立声音可用等功率。',
   roll:'移动两镜之间的剪点，保持整段长度。负值让前一镜更短。',
   slip:'保留片段位置与长度，同时调整原片的入点和出点。',
@@ -20,7 +23,7 @@ const trim=(c,edge,atFrame)=>({op:'trim',id:c.id,edge,atFrame});
 const update=(c,changes)=>({op:'update',id:c.id,changes});
 export function editHandles(p,c){
   const asset=p.assets.find(a=>a.id===c.assetId);
-  const cap=p.profile.fps*86400;
+  const cap=Math.floor(p.profile.fps*86400);
   if(!asset||asset.kind==='image')return {head:c.start,tail:cap-end(c)};
   return {head:Math.min(c.start,integer(-localAtSource(c,0))),
     tail:Math.max(0,integer(localAtSource(c,Math.ceil(asset.duration*p.profile.fps-1e-8))-c.duration))};
@@ -71,12 +74,38 @@ export function precisionPlan(p,id,kind,edge='end'){
 
   const {tail}=editHandles(p,a),{head}=editHandles(p,b),at=end(a);
   const sample=(k,f,label)=>[k,sourceAt(k,f-k.start),label];
+  if(kind==='splitAudio'){
+    const lane=laneFor(p,a);
+    check(!lane.muted&&!lane.hidden,'请先打开画面轨的原声。');
+    for(const k of [a,b]){
+      const asset=media(k);
+      check(k.track==='video'&&asset?.hasAudio&&!k.muted&&!k.hidden&&k.enabled!==false&&!k.syncTake&&!k.timeMap,
+        '请选择两段未分离、可听到原声的常速或固定速率画面。已分离后可在原声轨滚动剪辑。');
+    }
+    const min=-Math.min(a.duration-1,head),max=Math.min(b.duration-1,tail);
+    check(min<0||max>0,'相邻原声没有可用的延伸余量。');
+    return {min,max,initial:0,build(n){
+      check(Number.isInteger(n)&&n>=min&&n<=max,'声音剪点超出了原片。');
+      const ops=[],cut=at+n;
+      if(n){
+        const id=crypto.randomUUID();
+        ops.push({op:'lane-add',lane:{id,role:'narration',name:'同期声 · J / L',solo:!!lane.solo,gainDb:lane.gainDb||0,
+          pan:lane.pan||0,compression:lane.compression||0}});
+        for(const k of [a,b]){
+          const [mute,add]=separateAudio(k,media(k));
+          add.clip.laneId=id;
+          ops.push(mute,add,trim(add.clip,k===a?'end':'start',cut));
+        }
+      }
+      return {ops,cut,samples:[sample(a,cut-1,'上一镜尾音'),sample(b,cut,'下一镜起音')]};
+    }};
+  }
   if(kind==='crossfade'){
     for(const c of [a,b]){
       check(['music','narration'].includes(c.track)&&media(c)?.hasAudio,'请先分离音频，选择同一音轨的两段声音。');
       check(!c.muted&&!c.speechGroup,'请先恢复声音或解除语句绑定。');
     }
-    const pre=Math.max(0,Math.min(head,leftRoom)),post=Math.max(0,Math.min(tail,rightRoom)),max=Math.min(fps*5,pre+post);
+    const pre=Math.max(0,Math.min(head,leftRoom)),post=Math.max(0,Math.min(tail,rightRoom)),max=Math.min(Math.floor(fps*5),pre+post);
     check(max>0,'两侧原片均无余量，请先修剪原片。');
     return {min:1,max,initial:Math.min(max,Math.max(1,Math.round(.2*fps))),build(n,type='qsin'){
       check(Number.isInteger(n)&&n>0&&n<=max&&['tri','qsin'].includes(type),'交叉淡化时长或曲线无效。');
@@ -94,7 +123,7 @@ export function precisionPlan(p,id,kind,edge='end'){
     check(!a.viewport&&!b.viewport,'分屏画面请分别调整入场效果。');
     const pre=Math.max(0,Math.min(head,leftRoom,a.duration-1-(a.transition?.duration||0)));
     const post=Math.max(0,Math.min(tail,rightRoom));
-    const max=Math.min(fps*5,pre+post);
+    const max=Math.min(Math.floor(fps*5),pre+post);
     check(max>0,'剪点两边都没有余量，请先修短一侧原片。');
     const sound=soundShape(p,a,b);
     return {min:1,max,sound,initial:Math.min(max,Math.round(.4*fps)||1),build(n,type='fade',withAudio=true){
@@ -124,8 +153,8 @@ export function precisionPlan(p,id,kind,edge='end'){
 
 export function precisionEditor({p,commit,signal},id,kind,format,initial={}){
   const c=p.timeline.clips.find(k=>k.id===id);
-  const current=['roll','transition','crossfade'].includes(kind);
-  let timer,plan,discard=()=>{};
+  const current=['splitAudio','roll','transition','crossfade'].includes(kind);
+  let plan,monitor,stop=()=>{},discard=()=>{};
   const getPlan=f=>precisionPlan(p,id,kind,current?f.elements.edge.value:'end');
   const item=(key,text)=>`<option value="${key}">${text}</option>`;
   const content=`<p class="help">${descriptions[kind]}</p>
@@ -136,6 +165,13 @@ export function precisionEditor({p,commit,signal},id,kind,format,initial={}){
     <div class="trim-frames"></div>
     <video hidden class="trim-playback" playsinline loop controls aria-label="调整后循环试播"></video>
     <div class="trim-values"><input type="range" name="scrub" aria-label="调整帧数"><input type="number" name="delta" required step="1" aria-label="精确帧数"><span>帧</span></div>
+    <div class="trim-keys" aria-label="动态修剪">
+      <button type="button" data-step="-1" title="向前一帧">−1</button>
+      <button type="button" aria-pressed="false" data-dir="-1">J 回退</button>
+      <button type="button" data-dir="0">K 停止</button>
+      <button type="button" aria-pressed="false" data-dir="1">L 前进</button>
+      <button type="button" data-step="1" title="向后一帧">+1</button>
+    </div>
     <p class="help" data-measure></p>`;
   const extra=`<button type="button" name="watch" disabled>循环试播</button><button type="button" name="clearPair" hidden>还原硬切</button>
     ${!current?`<select name="side" aria-label="试播位置">${item('left','入点附近')+item('right','出点附近')}</select>`:''}`;
@@ -143,6 +179,12 @@ export function precisionEditor({p,commit,signal},id,kind,format,initial={}){
     init(f){
       const {scrub,delta,edge,type}=f.elements,figures=f.querySelector('.trim-frames'),note=f.querySelector('[data-measure]'),save=f.querySelector('.primary');
       const {side,watch,pairedAudio,clearPair}=f.elements,video=f.querySelector('.trim-playback');
+      monitor=trimMonitor(figures,p,format);
+      stop=liveTrim(f,p.profile.fps,step=>{
+        if(delta.disabled||!plan)return false;
+        const next=bounded((Number(delta.value)||0)+step,plan.min,plan.max);
+        delta.value=next;update();return next!==plan.min&&next!==plan.max;
+      });
       let controller,url,measure;
       discard=()=>{
         controller?.abort();controller=null;
@@ -150,6 +192,7 @@ export function precisionEditor({p,commit,signal},id,kind,format,initial={}){
         video.hidden=true;figures.hidden=false;watch.textContent='循环试播';note.textContent=measure||'';
       };
       watch.onclick=async()=>{
+        stop();
         if(controller){discard();return;}
         const req=controller=new AbortController();
         watch.textContent='取消试播';note.textContent='正在合成调整后的剪点…';
@@ -172,24 +215,17 @@ export function precisionEditor({p,commit,signal},id,kind,format,initial={}){
       };
       if(side)side.onchange=discard;
       function update(){
-        clearTimeout(timer);discard();
+        discard();
         try{
           if(!delta.value)throw Error('请输入帧数。');
           const {samples,ops,cut,overlap}=plan.build(Number(delta.value),type?.value,pairedAudio?.checked);
           watch.disabled=save.disabled=!ops.length;scrub.value=delta.value;
           note.textContent=measure=plan.existing&&Number(delta.value)===0?'确认后还原硬切 · '+format(cut)+(plan.reason?'　'+plan.reason:''):(cut!=null?'剪点 '+format(cut)+'　':'')+(overlap?'向前 '+overlap[0]+' 帧 · 向后 '+overlap[1]+' 帧':'范围 '+plan.min+' 至 '+plan.max+' 帧');
-          timer=setTimeout(()=>{
-            if(!f.isConnected)return;
-            figures.innerHTML=samples.map(([k,n,label])=>{
-              const asset=p.assets.find(a=>a.id===k.assetId);
-              const visual=['video','image'].includes(asset?.kind);
-              const src=visual?'/api/projects/'+encodeURIComponent(p.id)+'/assets/'+encodeURIComponent(k.assetId)+'/thumb?ms='+(asset.kind==='image'?0:Math.max(0,Math.round(n/p.profile.fps*1000))):'';
-              return `<figure>${visual?`<img src="${src}" alt="${label}">`:`<div>${escapeText(k.text||asset?.name)}</div>`}<figcaption>${label} · ${format(Math.max(0,Math.round(n)))}</figcaption></figure>`;
-            }).join('');
-          },65);
+          monitor.show(samples);
         }catch(e){watch.disabled=save.disabled=true;note.textContent=measure=e.message;}
       }
       function reset(){
+        stop();
         try{
           plan=getPlan(f);
           clearPair.hidden=!plan.existing;
@@ -202,26 +238,26 @@ export function precisionEditor({p,commit,signal},id,kind,format,initial={}){
           for(const n of [scrub,delta]){n.disabled=false;n.min=plan.min;n.max=plan.max;n.value=plan.initial;}
           update();
         }catch(e){
-          clearTimeout(timer);discard();figures.replaceChildren();note.textContent=measure=e.message;
+          stop();discard();monitor.clear();note.textContent=measure=e.message;
           clearPair.hidden=true;
           if(pairedAudio)pairedAudio.parentElement.hidden=true;
           watch.disabled=save.disabled=scrub.disabled=delta.disabled=true;
         }
       }
       if(current){
-        if(kind!=='roll'&&pairedAt(p,c,'start',kind)||!p.timeline.clips.some(k=>laneOf(k)===laneOf(c)&&k.start===end(c))&&
+        if(['crossfade','transition'].includes(kind)&&pairedAt(p,c,'start',kind)||!p.timeline.clips.some(k=>laneOf(k)===laneOf(c)&&k.start===end(c))&&
           !(kind!=='roll'&&pairedAt(p,c,'end',kind)))edge.value='start';
         if(initial.edge)edge.value=initial.edge;
         edge.onchange=reset;
       }
       if(type)type.onchange=update;
       if(pairedAudio)pairedAudio.onchange=update;
-      clearPair.onclick=()=>{delta.value=0;update();};
+      clearPair.onclick=()=>{stop();delta.value=0;update();};
       scrub.oninput=()=>{delta.value=scrub.value;update();};delta.oninput=update;reset();
     },
     submit(f){
       const {ops}=getPlan(f).build(Number(f.elements.delta.value),f.elements.type?.value,f.elements.pairedAudio?.checked);
       if(ops.length)return commit(ops,p.revision);
     }});
-  d.addEventListener('close',()=>{clearTimeout(timer);discard();},{once:true});
+  d.addEventListener('close',()=>{stop();monitor?.clear();discard();},{once:true});
 }
