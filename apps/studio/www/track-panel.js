@@ -1,3 +1,4 @@
+import {bindMeters,meterPanel} from './audio-meter.js';
 import {icon} from './desk.js';
 import {audioRole,lanesOf,laneOf,roles,stockLanes,groupBounds} from './tracks.js';
 
@@ -122,11 +123,13 @@ export function mountMixer(root,p,view,commit,report){
     return `<fieldset class="mix-channel" data-channel="${escapeText(l.id||'')}"${disabled(l.locked)}>
       <div class="channel-title"><b>${final?icon('sound')+'主输出':icon(glyph[l.role])+escapeText(l.name)}</b>
       ${final?'':status('muted','静音')+status('solo','独听')}<button type="button" data-mix-key="reset">还原</button></div>
+      ${meterPanel()}
       ${fader('gainDb','增益',l.gainDb??0,-60,12,.1,' dB')}
       ${final?fader('limiter','限幅',l.limiter??-.35,-24,0,.05,' dB'):fader('pan','声像',l.pan||0,-100,100)}
       ${fader('compression','压缩',l.compression||0,0,100,1,'%')}</fieldset>`;
   };
   root.innerHTML=controls(master,true)+lanes.map(l=>controls(l)).join('');
+  bindMeters(root,p,view);
   root.scrollTop=view.mixScroll||0;root.onscroll=()=>{view.mixScroll=root.scrollTop;};
   root.oninput=e=>{
     if(!e.target.dataset.mix)return;

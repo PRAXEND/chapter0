@@ -58,6 +58,7 @@ export function captionRoom({p,view,signal,commit},focus,format,parse,seek){
       const [left,right]=tr.querySelectorAll('input'),a=parse(left.value,p.profile.fps),b=parse(right.value,p.profile.fps);
       const ok=Number.isSafeInteger(a)&&Number.isSafeInteger(b)&&a>=0&&b>a&&b<=p.profile.fps*86400;
       if(ok){c.start=a;c.duration=b-a;issues.delete(c.id);}else issues.add(c.id);
+      field('lane').disabled=field('query').disabled=issues.size>0;
       tr.classList.toggle('cue-invalid',!ok);note.textContent=issues.size?'请先修正标红的时码。':help();
     };
     for(const type of ['keyup','pointerup','input','select','blur'])body.addEventListener(type,e=>{
@@ -74,6 +75,9 @@ export function captionRoom({p,view,signal,commit},focus,format,parse,seek){
         if(issues.size)throw Error('请先修正标红的时码。');
         const tr=button.closest('tr');if(tr)select(tr);
         const c=current(),action=button.dataset.cue,items=list();
+        if(['style','replace'].includes(action)&&(!items.includes(c)||laneOf(c)!==field('lane').value)){
+          draw('匹配结果已经改变，请确认后重新应用。');return;
+        }
         if(action==='seek'){seek(c.start);note.textContent=help();return;}
         if(action==='previous'||action==='next'){page+=action==='previous'?-1:1;active=items[page*count]?.id;draw();q('.cue-scroll').scrollTop=0;return;}
         if(action==='replace'){

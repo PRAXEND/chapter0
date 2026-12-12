@@ -68,7 +68,19 @@ export function matteChain(chains,clip,i,maskIndex){
 export function audioFilters(clip,fps,first){
   const a=clip.audioAdjust,filters=[];
   if(!a)return filters;
+  if(a.channel&&a.channel!=='stereo'){
+    const sides={mono:'c0=0.5*c0+0.5*c1|c1=0.5*c0+0.5*c1',left:'c0=c0|c1=c0',right:'c0=c1|c1=c1',swap:'c0=c1|c1=c0'};
+    filters.push('aformat=channel_layouts=stereo','pan=stereo|'+sides[a.channel]);
+  }
+  if(a.invertPhase)filters.push('volume=-1');
   if(a.lowCut)filters.push('highpass=f=85');
+  // afftdn buffers 25 ms. Pad before the filter to keep the end of the
+  // original and drop exactly that initial latency on our 48 kHz clock.
+  if(a.denoise)filters.push('apad=pad_len=1200','afftdn=nr='+Math.max(.01,a.denoise)+':nf=-35:tn=1',
+    'atrim=start_sample=1200','asetpts=PTS-STARTPTS');
+  for(const [key,hz] of [['lowMid',250],['mid',1000],['presence',4000]]){
+    if(a[key])filters.push('equalizer=f='+hz+':t=q:w=1:g='+a[key]);
+  }
   if(a.bass)filters.push('bass=g='+a.bass);
   if(a.treble)filters.push('treble=g='+a.treble);
   if(a.balance){
@@ -81,7 +93,8 @@ export function audioFilters(clip,fps,first){
     for(const [type,sec] of [['in',a.fadeIn],['out',a.fadeOut]]){
       if(!sec)continue;
       const count=Math.min(length,Math.max(1,Math.round(sec*48000)));
-      filters.push(`afade=t=${type}:ss=${type==='in'?0:length-count}:ns=${count}`);
+      const shape=type==='in'?a.fadeInShape:a.fadeOutShape;
+      filters.push(`afade=t=${type}:ss=${type==='in'?0:length-count}:ns=${count}`+(shape==='qsin'?':curve=qsin':''));
     }
     filters.push('asetpts=PTS-STARTPTS');
   }

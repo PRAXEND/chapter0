@@ -143,6 +143,9 @@ try{
  ok('空工程横屏、方形和竖屏按修订自动换画幅，均可放大和还原');
  const source=await original('/api/projects/'+b.id+'/assets',{method:'POST',headers:{'X-File-Name':'monitor.mp4'},body:bytes});
  const film=await source.json();truth(source.ok,'预览真实素材');
+ const alt=await original('/api/projects/'+b.id+'/assets',{method:'POST',headers:{'X-File-Name':'angle.mp4'},
+   body:new Blob([bytes,new Uint8Array([0,0,0,8,102,114,101,101])])});
+ const angle=await alt.json();truth(alt.ok&&angle.id!==film.id,'第二机位');
  current=await request('/api/projects/'+b.id);
  await request('/api/projects/'+b.id+'/edits',{baseRevision:current.revision,commands:[{op:'add',clip:{id:'monitor-source',track:'video',assetId:film.id,start:0,duration:115,sourceIn:0}}]});
  await wait(()=>el('monitor-seek').max==='114'&&!el('monitor-play').disabled,'导入后预览时长');
@@ -251,6 +254,23 @@ try{
    truth(afterLook.timeline.clips[0].pictureAdjust.look.bands.red[0]===12,'HSL 分色值');
    await uncommit('撤回调色');await selectSource();
    ok('可编辑曲线、钢笔叠加、分色调色及逐项撤销');
+   el('camera-switch').click();
+   await wait(()=>editor()?.querySelectorAll('[data-camera]').length===2,'打开多机位');
+   const form=editor(),cam=n=>form.querySelector('[data-camera="'+n+'"]');
+   await wait(()=>[...form.querySelectorAll('video')].every(v=>v.readyState>=2),'机位画面可解码',15000);
+   form.elements.cursor.value=23;form.elements.cursor.dispatchEvent(new Event('input'));
+   cam(1).click();form.querySelector('[data-angle=undo]').click();
+   truth(form.querySelectorAll('[data-cut]').length===1,'撤销近期切换');
+   cam(1).click();
+   const switched=await committed(()=>form.querySelector('button.primary').click(),'保存两段机位');
+   const segments=switched.timeline.clips.filter(c=>c.cameraAngles).sort((a,b)=>a.start-b.start);
+   truth(segments.length===2&&segments[0].duration===23&&segments[1].sourceIn===23,'机位切点');
+   input('clip-picker',segments[1].id);await wait(()=>el('clip-camera'),'显示换机位');
+   input('clip-camera',segments[0].assetId);
+   const edited=await committed(()=>click('save-clip',segments[1].id),'换回一号机位');
+   truth(edited.timeline.clips.find(c=>c.id===segments[1].id)?.assetId===segments[0].assetId,'更换机位保留切点');
+   await uncommit('撤回换机位');await uncommit('撤回机位轨');await selectSource();
+   ok('多机位预览、设切点、撤销、放入时间线和替换机位');
  }
  const revisionBefore=version();
  input('fx-brightness',35);input('fx-contrast',10);input('fx-rotate',90);
@@ -301,6 +321,10 @@ try{
    document.querySelector('.open-captions').click();
    const dialog=()=>document.querySelector('.cue-room[open]');await wait(dialog,'打开字幕表');
    const q=sel=>dialog().querySelector(sel),cue=a=>q('[data-cue="'+a+'"]').click();
+   const firstClock=q('[data-clock=in]'),previousClock=firstClock.value;
+   const changeClock=value=>{firstClock.value=value;firstClock.dispatchEvent(new Event('input',{bubbles:true}));};
+   changeClock('');truth(q('[name=lane]').disabled&&q('[name=query]').disabled,'时码未修好时禁止误切轨道');
+   changeClock(previousClock);truth(!q('[name=lane]').disabled&&!q('[name=query]').disabled,'修正时码后恢复筛选');
    q('[name=query]').value='一句';q('[name=query]').dispatchEvent(new Event('input',{bubbles:true}));
    q('[name=replacement]').value='一段';cue('replace');q('textarea').setSelectionRange(2,2);cue('split');
    truth(dialog().querySelectorAll('tbody tr').length===2,'光标处分句');cue('seek');cue('merge');
@@ -370,6 +394,11 @@ try{
  await committed(()=>rail('toggle',cam).click(),'还原画面轨');
  document.querySelector('button[data-pane="mixer"]').click();
  const channel=()=>document.querySelector('[data-channel="'+cam+'"]');
+ const master=()=>document.querySelector('[data-channel=""]');
+ master().querySelector('.mix-measure').click();
+ await wait(()=>master().querySelector('.reading').measured?.readings.length,'实测总线波形',18000);
+ truth(master().querySelector('.mix-note').title.includes('主输出'),'总混真峰值');
+ ok('按工程采样时钟测量混音表');
  truth(inspectPane()==='mixer'&&!el('mixer').inert,'显示独立混音面板');
  live=await committed(()=>{
    const bar=channel().querySelector('[data-mix=pan]');bar.value='40';

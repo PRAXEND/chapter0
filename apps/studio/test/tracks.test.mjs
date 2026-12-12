@@ -238,3 +238,36 @@ test('v8 portrait hides the same subtitles in burned frames, sidecar and MP4 as 
   const decoded=movie=>execFileSync(tool,[...ffBase,'-i',movie.videoPath,'-map','0:v:0','-f','framemd5','-']);
   assert.deepEqual(decoded(hidden),decoded(empty));
 });
+
+import {renderSoundFile} from '../src/media.mjs';
+import {audioFilters} from '../src/adjustments.mjs';
+test('audio crossfades borrow real handles, linear weights preserve a coherent tone and undo restores the cut',async t=>{
+  const f=await fixture(t,true),asset=f.asset.id;
+  const original=f.apply([add(asset,'in',{track:'music',start:0,duration:12}),add(asset,'out',{track:'music',start:12,sourceIn:12,duration:12})]);
+  const plan=precisionPlan(original,'in','crossfade');
+  const next=f.apply(plan.build(6,'tri').ops);
+  assert.equal(clip(next,'in').duration,15);assert.equal(clip(next,'out').sourceIn,9);
+  assert.equal(clip(next,'out').audioAdjust.fadeIn,.25);
+  const ff=await requiredTool('ffmpeg'),output=path.join(f.dir,'tone.wav');
+  async function peak(project){
+    await renderSoundFile(project,{directory:f.dir,output,laneId:'music'});
+    const buf=execFileSync(ff,[...ffBase,'-i',output,'-ac','1','-f','f32le','-']);
+    assert.equal(buf.length,48000*4);
+    return [6000,23880,41000].map(k=>Math.max(...Array.from({length:240},(_,i)=>Math.abs(buf.readFloatLE((k+i)*4)))));
+  }
+  const values=await peak(next);assert.ok(Math.max(...values)/Math.min(...values)<1.1,values.join('/'));
+  assert.deepEqual(f.undo().timeline,original.timeline);
+  const curved=await peak(f.apply(plan.build(6,'qsin').ops));
+  assert.ok(curved[1]>curved[0]*1.3&&curved[1]<curved[0]*1.54,String(curved));
+});
+test('channel routing, phase and FFT noise reduction retain impulse sample indices, including the end',async()=>{
+  const ff=await requiredTool('ffmpeg');
+  const source="aevalsrc=if(eq(n\\,4500)+eq(n\\,47800)\\,0.9\\,0)|0:s=48000:d=1";
+  const filters=audioFilters({start:0,duration:24,audioAdjust:{denoise:10,channel:'swap',invertPhase:true}},24,0);
+  const data=execFileSync(ff,[...ffBase,'-f','lavfi','-i',source,'-af',filters.join(','),'-f','f32le','-']);
+  assert.equal(data.length,48000*8);
+  for(const i of [4500,47800]){
+    assert.ok(Math.abs(data.readFloatLE(8*i))<.01);
+    assert.ok(data.readFloatLE(8*i+4)<-.7);
+  }
+});

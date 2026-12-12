@@ -60,6 +60,14 @@ test('proxies are preview-only, preserve original sound, have verified clocks, f
   assert.equal((await media.probeMedia(review)).width,1280);
   const mp4=path.join(dir,'full.mp4');
   const signed={...options,identity:new URL(proxy.url,'http://local').searchParams.get('identity')};
+  const partly=structuredClone(p);
+  const absent={...a,id:'offline',path:path.join(dir,'missing.mp4')};
+  partly.assets.push(absent);
+  const missing={...p.timeline.clips[0],id:'later',assetId:absent.id,hidden:true};
+  partly.timeline.clips.push(missing);
+  assert.equal((await proxies.sources(partly,'proxy',signal)).size,1);
+  missing.hidden=false;missing.start=500;
+  assert.equal((await proxies.sources(partly,'proxy',signal)).size,1);
   const backup=await readFile(a.path);
   await writeFile(a.path,'wrong-file');
   await assert.rejects(player.file(p,proxy.name,signed),/指纹/);

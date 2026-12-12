@@ -11,7 +11,8 @@ export const pictureRanges={
 };
 export const audioRanges={
   fadeIn:['淡入 秒',0,60,0,.01],fadeOut:['淡出 秒',0,60,0,.01],balance:['左右平衡',-100,100,0],
-  bass:['低频 dB',-12,12,0],treble:['高频 dB',-12,12,0]
+  bass:['低频 dB',-12,12,0],lowMid:['250 Hz',-12,12,0],mid:['1 kHz',-12,12,0],presence:['4 kHz',-12,12,0],
+  treble:['高频 dB',-12,12,0],denoise:['降噪 dB',0,24,0]
 };
 export const blendModes={normal:'正常',multiply:'正片叠底',screen:'滤色',overlay:'叠加',softlight:'柔光',hardlight:'强光',addition:'相加',darken:'变暗',lighten:'变亮',difference:'差值',exclusion:'排除'};
 export const hasAlpha=c=>!!(hasMotion(c)||c.pictureAdjust?.blend&&c.pictureAdjust.blend!=='normal'||c.mask||c.pictureAdjust?.keyColor||(c.pictureAdjust?.opacity??100)<100);
@@ -39,7 +40,9 @@ export function validateAdjustments(c,asset){
   }
   if(a!=null){
     if(!['video','narration','music'].includes(c.track)||!asset?.hasAudio)throw Error('此素材没有可调整的音轨。');
-    fields(a,audioRanges,{lowCut:bool,offsetFrames:clock,totalFrames:clock});
+    fields(a,audioRanges,{lowCut:bool,offsetFrames:clock,totalFrames:clock,
+      channel:v=>['stereo','mono','left','right','swap'].includes(v),invertPhase:bool,
+      fadeInShape:v=>['tri','qsin'].includes(v),fadeOutShape:v=>['tri','qsin'].includes(v)});
     if((a.offsetFrames??0)+c.duration>(a.totalFrames??c.duration))throw Error('淡入淡出时钟超出范围。');
   }
 }

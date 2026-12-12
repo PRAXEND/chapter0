@@ -1,6 +1,7 @@
 import {channels,localKeys,editEnvelope,moveAnchor} from './envelopes.js';
 import {libraryRoom,presetRoom} from './library-room.js';
 import {copyAttributes} from './library-tools.js';
+import {cameraRoom} from './camera-room.js';
 import {captionRoom} from './caption-room.js';
 import {colorRoom} from './color-room.js';
 import {maskEditor} from './mask-editor.js';
@@ -372,6 +373,9 @@ export function timelineView({root,p,view,title,seek,select,commit,action,player
   }
   function command(id,detail){
     if(buttons[id]?.disabled||dead)return;
+    if(id==='cameras'){
+      player()?.pause();return cameraRoom(context,format);
+    }
     if(id==='library'){
       player()?.pause();return libraryRoom(context,detail?.id,detail?.reload);
     }
@@ -389,7 +393,7 @@ export function timelineView({root,p,view,title,seek,select,commit,action,player
     if(id==='keyframes'){
       player()?.pause();return envelopeEditor(context,byId.get(selected),format);
     }
-    if(['roll','slip','slide','transition'].includes(id)){
+    if(['roll','slip','slide','transition','crossfade'].includes(id)){
       if(!buttons.precision.disabled){player()?.pause();return precisionEditor(context,selected,id,format);}
       return;
     }
@@ -513,9 +517,9 @@ export function timelineView({root,p,view,title,seek,select,commit,action,player
   const closeMenu=()=>{menu?.remove();menu=null;};
   function appendPrecision(){
     const c=byId.get(selected);
-    for(const [key,label] of [['roll','滚动剪辑'],['slip','滑移原片'],['slide','滑动片段'],['transition','双镜头转场']]){
+    for(const [key,label] of [['roll','滚动剪辑'],['slip','滑移原片'],['slide','滑动片段'],['transition','双镜头转场'],['crossfade','声音交叉淡化']]){
       const n=document.createElement('button');n.textContent=label+'…';n.type='button';n.dataset.precision=key;
-      n.disabled=buttons.precision.disabled||key==='transition'&&c.track!=='video'||key==='slip'&&(!c.assetId||assets.get(c.assetId)?.kind==='image');
+      n.disabled=buttons.precision.disabled||key==='crossfade'&&!['music','narration'].includes(c.track)||key==='transition'&&c.track!=='video'||key==='slip'&&(!c.assetId||assets.get(c.assetId)?.kind==='image');
       n.onclick=guard(()=>{closeMenu();return command(key);});menu.append(n);
     }
   }

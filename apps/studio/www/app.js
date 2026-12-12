@@ -1,7 +1,9 @@
 import {lanesOf,laneOf,groupOf,targetLane,isLocked} from './tracks.js';
 import {monitorTools,bindMonitorTools} from './monitor-tools.js';
+import {meterFrame} from './audio-meter.js';
 import {mountMixer} from './track-panel.js';
 import {displayOptions,changeDisplay,workspaceMenu,initDisplay} from './workspace.js';
+import {switchAngle} from './angles.js';
 import {presetType} from './library-tools.js';
 import {parseCaptions} from './captions.js';
 import {icon,adjustmentPanel,readAdjustments,refreshAdjustments,bindWorkspace,showPane,mediaShelf,addMedia,placeMedia,separateAudio} from './desk.js';
@@ -42,6 +44,7 @@ function previewChanges(){
   },230);
 }
 function releaseEditor(){
+  editorView?.meterController?.abort();
   clearTrial();unbindDesk?.();unbindDesk=null;unbindMonitor?.();unbindMonitor=null;
   const pane=el('inspect');
   if(pane&&editorView)editorView.inspectState={clip:pane.dataset.id,scroll:pane.scrollTop,
@@ -140,8 +143,19 @@ function leaveNewMode(mode){
   captureNew();s.mode=mode;s.form.style=styleByMode[mode]||'';
   return newPage(false);
 }
+// A still waveform drawn in vector paths, not a decorative video. It is
+// absent on the editing surface so it cannot be confused with track audio.
+function studioPrint(){
+  const strands=Array.from({length:22},(_,i)=>{
+    const d=i/21;
+    return `<path d="M-20 70 C132 ${22+d*105},203 ${164-d*77},327 ${64+d*12} S481 ${-37+d*192},604 ${62-d*9} S751 ${157-d*176},920 ${52+d*25}" opacity="${.27+d*.32}"/>`;
+  }).join('');
+  return `<svg aria-hidden="true" class="studio-print" viewBox="0 0 900 136" preserveAspectRatio="none">
+    <defs><linearGradient id="flex-tone"><stop stop-color="currentColor" stop-opacity="0"/><stop offset=".23" stop-color="currentColor" stop-opacity=".34"/><stop offset=".5" stop-color="currentColor"/><stop offset=".72" stop-color="var(--attention)" stop-opacity=".7"/><stop offset=".96" stop-color="currentColor" stop-opacity="0"/></linearGradient></defs>
+    <g stroke="url(#flex-tone)" stroke-width=".76" fill="none">${strands}</g></svg>`;
+}
 function pageHeading(title,description,topic){
-  return '<div class="page-heading"><div><h1>'+title+'</h1><p>'+description+'</p></div><button type="button" class="guide-link" data-guide="'+topic+'">操作说明</button></div>';
+  return '<div class="page-heading">'+(topic==='new'?studioPrint():'')+'<div><h1>'+title+'</h1><p>'+description+'</p></div><button type="button" class="guide-link" data-guide="'+topic+'">操作说明</button></div>';
 }
 const toggleDrawer=open=>{
   document.body.classList.toggle('drawer-open',open);
@@ -382,6 +396,7 @@ document.addEventListener('click',e=>{
     transport?.pause();
     return exportRoom(s.p,editorProject===s.p.id&&editorView||{},s.clip,projectApi);
   }
+  if(e.target.closest('#camera-switch'))timeline?.command('cameras');
   if(e.target.closest('.open-library'))timeline?.command('library',{reload});
   if(e.target.closest('.open-presets'))timeline?.command('presets');
   if(e.target.closest('.open-captions'))timeline?.command('captions');
@@ -461,7 +476,7 @@ function drawEdit(){
   editorView.selected=s.clip;
   el('view').innerHTML=`<div class="edit-layout workspace">
   <aside class="media-bin glass" aria-label="工程素材">
-  <div class="bin-head"><h2>素材 <small id="media-count"></small></h2><button type="button" class="open-library" title="分箱、收藏与素材重连" aria-label="素材管理">${icon('assets')}</button><label class="import-pick">${icon('plus')}导入${fileInput('asset-upload')}</label></div>
+  <div class="bin-head"><h2>素材 <small id="media-count"></small></h2><button type="button" id="camera-switch" aria-label="多机位剪辑">${icon("cameras")}</button><button type="button" class="open-library" title="分箱、收藏与素材重连" aria-label="素材管理">${icon('assets')}</button><label class="import-pick">${icon('plus')}导入${fileInput('asset-upload')}</label></div>
   <div class="bin-search">${icon('search')}<input type="search" id="media-query" placeholder="搜索素材" aria-label="搜索工程素材">
   ${select('media-filter',[['','全部'],['video','视频'],['image','图片'],['audio','音频']],'','筛选素材类型')}</div>
   <div id="media-list"></div>
@@ -490,7 +505,7 @@ function drawEdit(){
   mountTimeline(p);
   transport=createTimelinePlayer({project:p,jobs:s.jobs,quality:displayOptions().preview,
     range:()=>editorView.loop?[editorView.inFrame??0,editorView.outFrame]:null,video:el('player'),frame:editorView.frame,
-    onFrame:f=>{if(trialRequest||trialDelay){clearTrial();trialDelay=null;}el('monitor-seek').value=f;
+    onFrame:f=>{if(editorView?.pane==='mixer')meterFrame(el('mixer'),f);if(trialRequest||trialDelay){clearTrial();trialDelay=null;}el('monitor-seek').value=f;
       const freeze=el('inspect')?.querySelector('[data-act=freeze]');
       if(freeze){const c=s.p.timeline.clips.find(k=>k.id===s.clip);if(c&&(freeze.getAttribute('aria-disabled')==='true')!==Boolean(isLocked(s.p,c)||f<c.start||f>=c.start+c.duration))sync(freeze);}timeline?.frame(f,true);advanced?.setFrame(f);const button=el('inspect')?.querySelector('[data-act="split-clip"]');if(button&&s.clip){const c=s.p?.timeline.clips.find(c=>c.id===s.clip);if(c){const disabled=isLocked(s.p,c)||f<=c.start||f>=c.start+c.duration;if((button.getAttribute('aria-disabled')==='true')!==disabled)sync(button);}}},onState:state=>{
       if(state.playing)clearTrial();
@@ -614,6 +629,7 @@ function inspector(c){
   ${section('time',`
   ${c.motion?componentFields(c):['caption','graphic'].includes(c.track)?field('文字',area('clip-text',c.text,2)):''}
   <div class="three">${[['起点（秒）','at',c.start/fps],['长度（秒）','len',c.duration/fps],['原片入点（秒）','in',(c.sourceIn||0)/fps],[c.timeMap?'改为固定速率（当前为时间曲线）':'速率','speed',c.speed??1],['音量','gain',c.gain??1]].filter((_,i)=>i<2||(i<4?timed:asset?.hasAudio)).map(([label,id,v])=>field(label,input('clip-'+id,Number(v.toFixed(4)),'number','step="any" min="0"'))).join('')}</div>
+  ${c.cameraAngles&&video&&!c.timeMap&&(c.speed??1)===1?field('切换机位 · 保留同期声',select('clip-camera',c.cameraAngles.map((a,i)=>[a.id,(i+1)+' · '+assetName(a.id)]),c.assetId)):''}
   ${choices.length>1&&!c.soundBinding?field(canSwitchAudioTrack?'音频轨道':'所在轨道',select('clip-audio-track',choices.map(l=>[l.id,l.name+(l.locked?' · 已锁定':'')]),laneOf(c))):''}
   ${c.track==='video'&&asset?.kind==='video'?`<div class="actions clip-special">${btn('freeze','叠加定格','',c.id)}${btn('reverse','片段倒放','',c.id)}${asset.hasAudio?btn('detach','分离音频','',c.id):''}</div>`:''}
   <div class="actions">${!c.motion?btn('split-clip','在播放头处分割','',c.id):''}${c.assetId?btn('clip-source','查看原片区间','',c.id):''}${btn('remove','移除片段','',c.id)}${c.motion?btn('save-preview-cue','保存并预览落点','',c.id):''}</div>`)}
@@ -1042,6 +1058,10 @@ async function runAction(act,id){
       if(changed('clip-framing')||changedPoints&&!c.framing?.keys?.length)
         changes.framing=el('clip-framing').checked?{from:point('from'),to:point('to')}:null;
       if(drafts.changed(el('picture-shakes')))changes.pictureEffects=readShakes();
+      if(changed('clip-camera')){
+        if(changed('clip-in')||changed('replace-asset')||changed('clip-speed'))throw Error('请先保存机位选择，再修改速度或原片入点。');
+        Object.assign(changes,switchAngle(c,val('clip-camera')).changes);
+      }
       if(changed('replace-asset')){
         changes.assetId=val('replace-asset');
         const replacement=p.assets.find(a=>a.id===changes.assetId);

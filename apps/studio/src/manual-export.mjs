@@ -1,5 +1,5 @@
 import path from 'node:path';
-import {randomUUID} from 'node:crypto';
+import {createHash,randomUUID} from 'node:crypto';
 import {mkdir,rename,rm,realpath,writeFile,readFile,stat,statfs} from 'node:fs/promises';
 import {exportPlan} from '../www/export-model.js';
 import {interchange,sidecar} from './interchange.mjs';
@@ -12,6 +12,23 @@ const number=n=>String(n+1).padStart(3,'0');
 const extensions={h264:'mp4',hevc:'mp4',prores:'mov',alpha:'mov',wav:'wav',aac:'m4a',stems:'wav'};
 const active=status=>status==='running'||status==='queued';
 const missing=()=>fault('没有找到手动导出。',404);
+const itemName=part=>number(part.index)+'-'+label(part.label)+'-'+number(part.i)+'-'+
+  (part.laneId?'stem-'+label(part.name):part.key)+'.'+(extensions[part.key]||part.key);
+const hash=data=>createHash('sha256').update(data).digest('hex');
+async function verifyReceipt(job,plan,folder,signal){
+  const data=await readFile(await contained(folder,path.join(folder,'export.json')));
+  if(!job.receipt||hash(data)!==job.receipt)return;
+  const receipt=JSON.parse(data);
+  if(receipt.id!==job.id||receipt.revision!==job.revision||receipt.items?.length!==plan.length||
+     receipt.items.some((entry,i)=>entry.name!==itemName(plan[i])))return;
+  for(const entry of [...receipt.items,...receipt.media]){
+    signal.throwIfAborted();
+    const file=await contained(folder,path.join(folder,entry.name));
+    const info=await stat(file);
+    if(!info.isFile()||info.size!==entry.size||await engine.fileHash(file,{signal})!==entry.sha256)return;
+  }
+  return receipt;
+}
 function estimate(p,plan){
   let bytes=0;
   for(const {key,fromFrame,toFrame} of plan){
@@ -38,7 +55,7 @@ export function manualExports(store,{media=engine}={}){
   db.exec('CREATE TABLE IF NOT EXISTS manual_exports (id TEXT PRIMARY KEY,project TEXT NOT NULL,state TEXT NOT NULL,body TEXT NOT NULL)');
   const persist=job=>db.prepare('INSERT OR REPLACE INTO manual_exports VALUES(?,?,?,?)').run(job.id,job.projectId,job.status,JSON.stringify(job));
   const root=id=>path.join(store.paths(id).outputs,'manual');
-  const target=job=>path.join(root(job.projectId),job.id);
+  const target=job=>path.join(root(job.projectId),job.destination||job.id);
   const staging=job=>path.join(root(job.projectId),'.working-'+job.id);
   let stopped=false,chain=Promise.resolve();
   function get(project,id){
@@ -60,22 +77,26 @@ export function manualExports(store,{media=engine}={}){
   async function run(job,signal){
     const project=store.revision(job.projectId,job.revision);
     const plan=exportPlan(project,job.spec);
-    const dir=staging(job),final=target(job);
+    const dir=staging(job);
     await mkdir(root(project.id),{recursive:true,mode:0o700});
     await contained(store.paths(project.id).outputs,root(project.id));
-    const receipt=await readFile(path.join(final,'export.json'),'utf8').then(JSON.parse,()=>null);
-    if(receipt?.id===job.id&&receipt?.revision===job.revision&&receipt.items?.length===plan.length){
-      job.items=receipt.items;return;
+    if(await stat(target(job)).catch(()=>null)){
+      const folder=await contained(root(project.id),target(job));
+      const receipt=await verifyReceipt(job,plan,folder,signal).catch(()=>null);
+      signal.throwIfAborted();
+      if(receipt){job.items=receipt.items;return;}
+      // Never overwrite a user's edits to an already published folder.
+      job.destination=randomUUID();job.receipt=null;persist(job);
     }
+    const final=target(job);
     await rm(dir,{recursive:true,force:true});await mkdir(dir,{mode:0o700});
     const free=await statfs(dir);
     if(free.bavail*free.bsize<estimate(project,plan)+64*1024*1024)throw Error('储存空间可能不足，请减少区间或导出格式。');
-    const results=[];
+    const results=[],copied=new Map();
     for(const [index,part] of plan.entries()){
       signal.throwIfAborted();
       const {key,fromFrame,toFrame,laneId}=part;
-      const stem=number(part.index)+'-'+label(part.label)+'-'+number(part.i)+'-'+(laneId?'stem-'+label(part.name):key);
-      const name=stem+'.'+(extensions[key]||key),output=path.join(dir,name);
+      const name=itemName(part),output=path.join(dir,name);
       const window={fromFrame,toFrame};
       job.current={key,label:part.label,fromFrame,toFrame,lane:part.name};
       const options={directory:store.paths(project.id).directory,output,signal,window,
@@ -86,7 +107,11 @@ export function manualExports(store,{media=engine}={}){
       }else if(['wav','aac','stems'].includes(key)){
         await media.renderSoundFile(project,{...options,format:key==='aac'?'aac':'wav',laneId});
       }else if(key==='alpha')await media.renderOverlay(project,options);
-      else if(key==='otio')await interchange(project,window,output,signal);
+      else if(key==='otio'){
+        for(const item of await interchange(project,window,output,signal)){
+          if(!copied.has(item.name))copied.set(item.name,{...item,size:(await stat(path.join(dir,item.name))).size});
+        }
+      }
       else await writeFile(output,sidecar(project,window,key),{mode:0o600,signal});
       signal.throwIfAborted();
       const info=await stat(output);
@@ -95,7 +120,9 @@ export function manualExports(store,{media=engine}={}){
       job.completed=index+1;job.progress=job.completed/job.count;persist(job);
     }
     const manifest={id:job.id,kind:'manual-export',reviewed:false,revision:job.revision,profile:project.profile,items:results};
-    await writeFile(path.join(dir,'export.json'),JSON.stringify(manifest,null,2),{mode:0o600,signal});
+    const body=JSON.stringify({...manifest,media:[...copied.values()]},null,2);
+    await writeFile(path.join(dir,'export.json'),body,{mode:0o600,signal});
+    job.receipt=hash(body);persist(job);
     signal.throwIfAborted();
     await rename(dir,final);job.items=results;
   }

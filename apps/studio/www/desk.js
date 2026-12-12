@@ -1,3 +1,4 @@
+import {meterFrame} from './audio-meter.js';
 import {filterMedia,folders} from './library-tools.js';
 import {sectionEnvelope} from './envelopes.js';
 import {blendModes,pictureRanges,audioRanges,sectionAudio} from './adjustments.js';
@@ -6,6 +7,7 @@ import {attachDividers,changeDisplay,displayOptions} from './workspace.js';
 import {curveRuns} from './clip-automation.js';
 
 const paths={
+  cameras:'M3 4H10V10H3ZM14 4H21V10H14ZM3 14H10V20H3ZM14 14H21V20H14Z',
   'start-topic':'M10 3H5Q3 3 3 5V9M3 15V19Q3 21 5 21H9M21 15V19Q21 21 19 21H15M10 8L16 12L10 16ZM18 2V8M15 5H21',
   'start-script':'M5 3H14L19 8V11M19 8H14V3M5 3V21H10M8 8H11M8 12H13M8 16H10M14 14L21 17.5L14 21Z',
   'start-interview':'M2 10V14M6 7V17M10 4V20M14 8V16M18 6V18M22 10V14',
@@ -83,7 +85,12 @@ export function adjustmentPanel(c,asset,section){
     <div class="actions">${toggle('key','抠去指定颜色',p.keyColor)}${color('keyColor','取色',safeColor(p.keyColor,'#00ff00'))}</div>
     ${sliders(pictureRanges,p,['similarity','softness'])}</details>`:'';
   const audio=asset?.hasAudio?`<details><summary>声音 · 淡入淡出与均衡</summary>
-    ${sliders(audioRanges,a)}${toggle('lowCut','过滤低频杂音（85 Hz）',a.lowCut)}
+    ${sliders(audioRanges,a,['fadeIn','fadeOut','balance'])}
+    <div class="form-grid">${[['fadeInShape','淡入曲线'],['fadeOutShape','淡出曲线']].map(([key,label])=>`<label class="field">${label}<select id="fx-${key}"><option value="tri">线性</option><option value="qsin" ${a[key]==='qsin'?'selected':''}>等功率</option></select></label>`).join('')}</div>
+    <label class="field">声道映射<select id="fx-channel">${Object.entries({stereo:'原始立体声',mono:'混为单声道',left:'两侧使用左声道',right:'两侧使用右声道',swap:'交换左右声道'}).map(([key,label])=>`<option value="${key}" ${a.channel===key?'selected':''}>${label}</option>`).join('')}</select></label>
+    ${toggle('invertPhase','反转相位',a.invertPhase)}
+    <details><summary>均衡与降噪</summary>${sliders(audioRanges,a,['bass','lowMid','mid','presence','treble','denoise'])}
+    ${toggle('lowCut','过滤低频杂音（85 Hz）',a.lowCut)}</details>
     ${c.track==='music'?toggle('duck','人声出现时降低音乐',c.ducking!==false):''}
     <div class="actions">${reset('sound')}</div></details>`:'';
   const text=!c.motion&&['caption','graphic'].includes(c.track)?`<div class="actions caption-paint">
@@ -100,7 +107,7 @@ export function adjustmentPanel(c,asset,section){
 }
 export function readAdjustments(c,changed){
   const changes={},value=k=>by('fx-'+k).value,on=k=>by('fx-'+k).checked;
-  for(const [field,spec,flags] of [['pictureAdjust',pictureRanges,['mirrorX','mirrorY']],['audioAdjust',audioRanges,['lowCut']]]){
+  for(const [field,spec,flags] of [['pictureAdjust',pictureRanges,['mirrorX','mirrorY']],['audioAdjust',audioRanges,['lowCut','invertPhase']]]){
     const data={...c[field]},picture=field==='pictureAdjust';
     let dirty=false;
     for(const k of Object.keys(spec))if(changed('fx-'+k)){
@@ -108,6 +115,7 @@ export function readAdjustments(c,changed){
       if(k==='fadeIn'||k==='fadeOut'){delete data.offsetFrames;delete data.totalFrames;}
     }
     for(const k of flags)if(changed('fx-'+k)){dirty=true;data[k]=on(k);}
+    if(!picture)for(const key of ['channel','fadeInShape','fadeOutShape'])if(changed('fx-'+key)){data[key]=value(key);dirty=true;}
     if(picture&&changed('fx-blend')){dirty=true;data.blend=value('blend');}
     if(picture&&changed('fx-rotate')){dirty=true;data.rotate=Number(value('rotate'));}
     if(picture&&(changed('fx-key')||changed('fx-keyColor'))){
@@ -142,7 +150,7 @@ export function refreshAdjustments(){
 export function resetAdjustments(kind){
   const sound=kind==='sound',ranges=sound?audioRanges:pictureRanges;
   const values=Object.fromEntries(Object.entries(ranges).map(([k,s])=>[k,s[3]]));
-  Object.assign(values,sound?{lowCut:false}:{mirrorX:false,mirrorY:false,rotate:0,blend:'normal',key:false,keyColor:'#00ff00',layer:0});
+  Object.assign(values,sound?{lowCut:false,invertPhase:false,channel:'stereo',fadeInShape:'tri',fadeOutShape:'tri'}:{mirrorX:false,mirrorY:false,rotate:0,blend:'normal',key:false,keyColor:'#00ff00',layer:0});
   for(const [k,v] of Object.entries(values)){
     const input=by('fx-'+k);
     if(!input||input.disabled)continue;
@@ -227,6 +235,7 @@ export function showPane(view,which){
   view.pane=desk.dataset.pane=which;
   for(const b of desk.querySelectorAll('button[data-pane]'))b.setAttribute('aria-pressed',String(b.dataset.pane===which));
   for(const panel of desk.querySelectorAll('[data-panel]'))panel.inert=panel.dataset.panel!==which;
+  if(which==='mixer')meterFrame(by('mixer'),view.frame);
 }
 export const assetMime='application/x-studio-asset';
 export function mediaShelf(p,view,esc){
@@ -237,6 +246,11 @@ export function mediaShelf(p,view,esc){
   by('media-filter').innerHTML=options.map(([key,name])=>`<option value="${esc(key)}">${esc(name)}</option>`).join('');
   const {matches,index}=filterMedia(p,view);
   by('media-count').textContent=all.length;
+  const camera=by('camera-switch');
+  if(camera){
+    camera.disabled=all.filter(a=>a.kind==='video').length<2;
+    camera.title=camera.disabled?'导入两份录像后可使用多机位剪辑':'多机位剪辑与同期声对齐';
+  }
   by('media-filter').value=view.kind||'';by('media-query').value=view.query||'';
   const time=n=>Math.floor(n/60)+':'+String(Math.floor(n%60)).padStart(2,'0');
   const before=holder.scrollTop;

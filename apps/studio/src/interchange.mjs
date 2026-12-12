@@ -67,7 +67,9 @@ export async function interchange(project,window,output,signal){
           used.set(asset.id,reference);
         }
         const at=Math.max(c.start,a)-a;
-        let layer=stack.find(row=>row.until<=at);
+        // OTIO stores the top track last. A newly visible clip must stay
+        // above every overlapping lower layer, even when row zero is empty.
+        let layer=stack[stack.findLastIndex(row=>row.until>at)+1];
         if(!layer){layer={children:[],until:0};stack.push(layer);}
         if(layer.until<at)layer.children.push(gap(at-layer.until));
         for(const chunk of curveRuns(c)){
@@ -91,4 +93,5 @@ export async function interchange(project,window,output,signal){
   const tracks=component('Stack.1','',{markers,children});
   const timeline=object('Timeline.1',p.title,{global_start_time:clock(0),tracks,metadata:{studio:{scope:'cuts',revision:p.revision}}});
   await writeFile(output,JSON.stringify(timeline,null,2),{mode:0o600,signal});
+  return [...used.entries()].map(([id,ref])=>({name:ref.target_url,sha256:assets.get(id).sha256}));
 }

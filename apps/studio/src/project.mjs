@@ -1,3 +1,4 @@
+import {verifiedAngles} from '../www/angles.js';
 import {parseCube,digest,readCube} from './color-grade.mjs';
 import {laneFor,isLocked} from '../www/tracks.js';
 import {structureOps,changeLayout,linkedMoves,checkLayout,reconcileGroups,protectTracks} from './track-edit.mjs';
@@ -15,7 +16,7 @@ import {validateSoundDesign} from './style-sounds.mjs';
 import {dedicatedVoiceReference,henryV8,audioSelection} from './style-audio.mjs';
 import { DatabaseSync } from 'node:sqlite';
 import { randomUUID, createHash } from 'node:crypto';
-import { createReadStream, mkdirSync, readFileSync, lstatSync, writeFileSync, renameSync, rmSync } from 'node:fs';
+import { createReadStream, mkdirSync, linkSync, readFileSync, lstatSync, writeFileSync, renameSync, rmSync } from 'node:fs';
 import { copyFile, link, mkdir, realpath, stat, unlink } from 'node:fs/promises';
 import { constants } from 'node:fs';
 import path from 'node:path';
@@ -46,6 +47,10 @@ function profileOf(p = {}) {
   return {width,height,fps};
 }
 export function validateClip(clip,p) {
+  if(clip?.cameraAngles!=null){
+    const angles=verifiedAngles(p,clip.cameraAngles);
+    if(clip.track!=='video'||!angles.some(a=>a.id===clip.assetId))throw fault('机位组与所选画面不匹配。');
+  }
   const cube=clip?.pictureAdjust?.look?.lut;
   if(cube&&!p.luts?.some(a=>a.sha256===cube))throw fault('调色表不属于本工程。');
   checkId(clip.id);
@@ -178,6 +183,20 @@ export function createStore(root=defaultRoot(),{probeMedia,onRevision}={}) {
       return persist(p,true);
     });
   }
+  function restoreRegistered(id,tmp,target,explicit){
+    let info;
+    try{info=lstatSync(target);}catch(e){if(e.code!=='ENOENT')throw e;}
+    if(info){
+      if(!explicit)throw fault('工程内的副本已经改变，请在「素材管理」中核对并重新链接原片。',422);
+      if(!info.isFile())throw fault('工程内的目标不是普通文件，已停止重连。',422);
+      const saved=path.join(paths(id).directory,'recovered');
+      mkdirSync(saved,{recursive:true,mode:0o700});
+      // A hard link preserves the previous bytes even in the event of a
+      // crash between the backup and the atomic publication of the repair.
+      linkSync(target,path.join(saved,randomUUID()+'-'+path.basename(target)));
+    }
+    renameSync(tmp,target);
+  }
   function addLut(id,base,name,bytes){
     if(!Number.isInteger(base)||!Buffer.isBuffer(bytes))throw fault('请指定工程版本与 .cube 文件。');
     const {size}=parseCube(bytes),sha256=digest(bytes),file=path.join(paths(id).assets,sha256+'.cube');
@@ -190,7 +209,7 @@ export function createStore(root=defaultRoot(),{probeMedia,onRevision}={}) {
       }catch(e){if(e.code!=='ENOENT')throw e;}
       if(!existing&&list.length>=64)throw fault('每个工程最多保存 64 份调色表。');
       const tmp=file+'.'+randomUUID()+'.tmp';
-      try{writeFileSync(tmp,bytes,{mode:0o600,flag:'wx'});renameSync(tmp,file);}
+      try{writeFileSync(tmp,bytes,{mode:0o600,flag:'wx'});restoreRegistered(id,tmp,file,true);}
       finally{rmSync(tmp,{force:true});}
       if(existing){existing.path=file;return;}
       list.push({name:text(path.basename(name||'调色表.cube'),128),sha256,path:file,size});
@@ -230,7 +249,7 @@ export function createStore(root=defaultRoot(),{probeMedia,onRevision}={}) {
         guard?.signal?.throwIfAborted();
         if(valid)return registered(existing,sha256);
         return registered(mutate(id,guard?.baseRevision,()=>{
-          renameSync(temp,match.path);
+          restoreRegistered(id,temp,match.path,guard?.relink===match.id);
         }),sha256);
       }
       const probe=await probeMedia(temp);
@@ -277,6 +296,7 @@ export function createStore(root=defaultRoot(),{probeMedia,onRevision}={}) {
         // Source-only state cannot survive a switch to a still or silent recording.
         // Keep normalization inside the edit transaction so Undo restores the old ramp and mix.
         if(before&&candidate.assetId!==before.assetId&&candidate.track==='video'){
+          if(candidate.cameraAngles&&!candidate.cameraAngles.some(a=>a.id===candidate.assetId))delete candidate.cameraAngles;
           const asset=p.assets.find(a=>a.id===candidate.assetId);
           if(asset&&!asset.hasAudio){
             delete candidate.audioAdjust;

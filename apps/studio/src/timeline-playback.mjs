@@ -1,5 +1,6 @@
 import path from 'node:path';
 import {realpath,stat} from 'node:fs/promises';
+import {activeClips} from '../www/tracks.js';
 import {fault} from './project.mjs';
 import {hasResizedText} from './motion-components.mjs';
 import {previewQuality,previewProject} from './proxies.mjs';
@@ -23,7 +24,7 @@ export function timelinePlayback(store,media,drafts,proxyStore){
     const key=quality==='proxy'?quality+':'+[...(proxies?.keys()||[])].sort().join(','):quality;
     return {proxies,key,quality};
   }
-  const verified=new Map(),issued=new Set();
+  const verified=new Map(),issued=new Map();
   const receipt=(p,identity,name,quality)=>[p.id,p.revision,identity,name,quality].join('/');
 
   async function matchingCut(p,job,identity,signal){
@@ -89,8 +90,10 @@ export function timelinePlayback(store,media,drafts,proxyStore){
       // Prepared segments are independent files. A proxy being deleted or
       // created between metadata and a WebKit range request must not revoke one.
       if(options.quality==='proxy'){
-        issued.add(receipt(p,identity,descriptor.name,options.quality));
-        if(issued.size>512)issued.delete(issued.values().next().value);
+        const keys=new Set(activeClips(p).filter(c=>c.track==='video'&&!c.hidden&&c.enabled!==false&&
+          c.start<descriptor.toFrame&&c.start+c.duration>descriptor.fromFrame).map(c=>c.assetId));
+        issued.set(receipt(p,identity,descriptor.name,options.quality),[...keys]);
+        if(issued.size>512)issued.delete(issued.keys().next().value);
       }
     }
     current(store,p,revision);signal?.throwIfAborted();
@@ -101,11 +104,16 @@ export function timelinePlayback(store,media,drafts,proxyStore){
   async function file(p,name,{revision,identity,signal,quality}){
     current(store,p,revision);
     if(!identity||identity!==playbackIdentity(p))throw fault('该预览已经过期。',409);
-    const cut=jobFile.exec(name),draft=draftFile.exec(name),options=await context(p,quality,signal);
+    const cut=jobFile.exec(name),draft=draftFile.exec(name);
+    const sources=issued.get(receipt(p,identity,name,previewQuality(quality)));
+    const options=sources?null:await context(p,quality,signal);
+    if(sources&&media.verifyOriginal){
+      for(const a of p.assets)if(sources.includes(a.id))await media.verifyOriginal(a,signal);
+    }
     let file;
     if(cut){
       file=await matchingCut(p,store.getJob(cut[1]),identity,signal);
-    }else if(draft&&Number(draft[2])===revision&&(issued.has(receipt(p,identity,name,options.quality))||name.startsWith(await draftPrefix(p,false,options))||name.startsWith(await draftPrefix(p,true,options)))){
+    }else if(draft&&Number(draft[2])===revision&&(sources||name.startsWith(await draftPrefix(p,false,options))||name.startsWith(await draftPrefix(p,true,options)))){
       const folder=path.join(store.paths(p.id).cache,'drafts');
       file=await inside(path.join(folder,name),folder).catch(()=>null);
     }

@@ -2,6 +2,7 @@ import path from 'node:path';
 import {mkdir,lstat,readFile,writeFile,rename,unlink,realpath} from 'node:fs/promises';
 import {createHash} from 'node:crypto';
 import {ffBase,run,requiredTool,inputArgs,scratch} from './media-runtime.mjs';
+import {activeClips} from '../www/tracks.js';
 import {fault} from './project.mjs';
 
 // These are disposable video-only decodes. Audio is always read from the
@@ -132,16 +133,18 @@ export function createProxyStore(store,media){
     const proxies=new Map();
     if(quality!=='proxy')return proxies;
     const usable=new Set(),skip=new Set();
-    for(const c of p.timeline.clips){
-      if(c.track!=='video')continue;
+    for(const c of activeClips(p)){
+      if(c.track!=='video'||c.enabled===false||c.hidden)continue;
       if(c.timeMap||c.speed!=null&&c.speed!==1)skip.add(c.assetId);
       else usable.add(c.assetId);
     }
     for(const a of p.assets){
       if(!usable.has(a.id)||skip.has(a.id)||a.frameRate!==p.profile.fps)continue;
-      await media.verifyOriginal(a,signal);
       const cached=await lookup(p,a,signal);
-      if(cached)proxies.set(a.id,cached);
+      if(cached)try{
+        await media.verifyOriginal(a,signal);
+        proxies.set(a.id,cached);
+      }catch{signal?.throwIfAborted();}
     }
     return proxies;
   }

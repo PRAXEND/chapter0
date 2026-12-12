@@ -17,7 +17,7 @@ export function libraryRoom({p,signal,commit},chosen,reload){
     <small>批量整理只更新改过的字段，原文件和时间线位置不变。</small>
     <div class="shelf-info"></div>
     <label class="import-pick">${icon('link')} 重新链接原片<input name="repair" type="file" accept="audio/*,video/*,image/*"></label>
-    <small>重连单独生效，仅接受与原素材指纹完全相同的文件。</small>
+    <small>只接受原指纹。重连单独生效，受损的副本会保留在工程的 recovered 文件夹。</small>
     </div></div><small class="shelf-note" role="status"></small>`;
   const dirty=new Set(),index=new Map((p.timeline.catalog||[]).map(m=>[m.id,m]));
   const get=id=>index.get(id)||{id,folder:'',tags:[],favorite:false};

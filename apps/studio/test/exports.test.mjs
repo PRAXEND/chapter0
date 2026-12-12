@@ -121,3 +121,56 @@ test('a cancelled or interrupted output cannot be revealed and leaves no partial
   assert.deepEqual(await readdir(path.dirname(dir)),[job.id]);
   await q.close();
 });
+
+test('crash recovery verifies the exact manifest and packaged media before declaring success',async t=>{
+  const {store,p}=await fixture(t);
+  const crash=()=>{
+    const row=store.db.prepare('SELECT body FROM manual_exports').get();
+    const old=JSON.parse(row.body);old.status='running';delete old.items;
+    store.db.prepare("UPDATE manual_exports SET body=?,state='running'").run(JSON.stringify(old));
+  };
+  let queue=manualExports(store);
+  const {id}=queue.start(p,{baseRevision:p.revision,ranges:exportWindows(p,'full'),outputs:['otio','srt']});
+  await queue.close();
+  queue=manualExports(store);queue.command(p.id,id,'retry');await queue.settled();
+  let prior=await queue.folder(p.id,id);
+  for(const mode of ['intact','media','sidecar']){
+    const receipt=JSON.parse(await readFile(path.join(prior,'export.json')));
+    if(mode==='media')await rm(path.join(prior,receipt.media[0].name));
+    if(mode==='sidecar')await rm(path.join(prior,receipt.items[1].name));
+    await queue.close();crash();
+    queue=manualExports(store);queue.command(p.id,id,'retry');await queue.settled();
+    const next=await queue.folder(p.id,id);
+    assert.equal(next===prior,mode==='intact');
+    assert.ok((await readdir(prior)).includes('export.json'));
+    assert.ok((await readdir(next)).includes(receipt.items[1].name));
+    assert.equal(await media.fileHash(path.join(next,receipt.media[0].name)),receipt.media[0].sha256);
+    prior=next;
+  }
+  await queue.close();
+});
+
+test('OTIO serializes a third overlapping shot above the remaining long shot',async t=>{
+  const {p,dir}=await fixture(t);
+  const base=p.timeline.clips.find(c=>c.id==='video');
+  p.timeline.clips=[['A',0,8],['B',5,40],['C',30,12]].map(([id,start,duration])=>({...base,id,start,duration}));
+  const {interchange}=await import('../src/interchange.mjs');
+  const output=path.join(dir,'stack.otio');
+  await interchange(p,{fromFrame:0,toFrame:45},output,new AbortController().signal);
+  const data=JSON.parse(await readFile(output));
+  assert.deepEqual(data.tracks.children.map(t=>t.children.find(c=>c.OTIO_SCHEMA==='Clip.2').metadata.studio.clip),['A','B','C']);
+});
+
+import {measureAudio} from '../src/audio-meter.mjs';
+test('measured stereo channel levels follow the actual timeline with silence, dB and gated loudness',async t=>{
+  const {p,dir}=await fixture(t);
+  const meter=laneId=>measureAudio(p,dir,{baseRevision:p.revision,laneId},new AbortController().signal);
+  const bed=await meter('music');
+  assert.equal(bed.readings.length,20);assert.deepEqual(bed.readings[0],[null,null]);
+  assert.ok(bed.loudness<-14&&bed.loudness>-29,'I '+bed.loudness);
+  assert.ok(bed.truePeak<-14&&bed.truePeak>-29,'TP '+bed.truePeak);
+  assert.ok(bed.readings[9][0]>-30&&bed.readings[9][1]>-30);
+  const silent=await meter('video');assert.equal(silent.truePeak,null);assert.equal(silent.loudness,null);
+  const mix=await meter(null);assert.ok(mix.truePeak>-30);
+  await assert.rejects(measureAudio(p,dir,{baseRevision:p.revision-1}),/更新/);
+});

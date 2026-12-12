@@ -6,8 +6,9 @@ const end=c=>c.start+c.duration;
 const integer=x=>Math.floor(x+1e-7);
 const check=(ok,m)=>{if(!ok)throw Error(m);};
 const bounded=(v,min,max)=>Math.max(min,Math.min(v,max));
-const modes={roll:'滚动剪辑',slip:'滑移原片',slide:'滑动片段',transition:'双镜头转场'};
+const modes={crossfade:'声音交叉淡化',roll:'滚动剪辑',slip:'滑移原片',slide:'滑动片段',transition:'双镜头转场'};
 const descriptions={
+  crossfade:'借出剪点前后的原声余量，保持整段时长。同源且同步的声音建议用线性，独立声音可用等功率。',
   roll:'移动两镜之间的剪点，保持整段长度。负值让前一镜更短。',
   slip:'保留片段位置与长度，同时调整原片的入点和出点。',
   slide:'左右推移中间镜头，两侧片段自动修剪，整段长度不变。',
@@ -56,6 +57,29 @@ export function precisionPlan(p,id,kind,edge='end'){
   check(!neighbors.some(k=>k!==a&&k!==b&&k.start<end(b)&&end(k)>a.start),'请先把重叠片段移到独立轨道。');
   const {tail}=editHandles(p,a),{head}=editHandles(p,b),at=end(a);
   const sample=(k,f,label)=>[k,sourceAt(k,f-k.start),label];
+  if(kind==='crossfade'){
+    for(const c of [a,b]){
+      check(['music','narration'].includes(c.track)&&media(c)?.hasAudio,'请先分离音频，选择同一音轨的两段声音。');
+      check(!c.muted&&!c.speechGroup,'请先恢复声音或解除语句绑定。');
+      check(!c.audioAdjust?.offsetFrames&&(!c.audioAdjust?.totalFrames||c.audioAdjust.totalFrames===c.duration),
+        '声音保留了原淡化时钟，请先重设淡入淡出。');
+    }
+    const pre=Math.max(0,Math.min(head,a.duration-1)),post=Math.max(0,Math.min(tail,b.duration-1)),max=Math.min(fps*5,pre+post);
+    check(max>0,'两侧原片均无余量，请先修剪原片。');
+    return {min:1,max,initial:Math.min(max,Math.max(1,Math.round(.2*fps))),build(n,type='qsin'){
+      check(Number.isInteger(n)&&n>0&&n<=max&&['tri','qsin'].includes(type),'交叉淡化时长或曲线无效。');
+      const before=bounded(Math.floor(n/2),Math.max(0,n-post),pre),after=n-before;
+      const ops=[];
+      if(after)ops.push(trim(a,'end',at+after));
+      if(before)ops.push(trim(b,'start',at-before));
+      for(const [clip,key] of [[a,'fadeOut'],[b,'fadeIn']]){
+        const audioAdjust={...clip.audioAdjust,[key]:n/fps,[key+'Shape']:type};
+        delete audioAdjust.totalFrames;delete audioAdjust.offsetFrames;
+        ops.push(update(clip,{audioAdjust}));
+      }
+      return {ops,cut:at,overlap:[before,after],samples:[sample(a,at+after-1,'前段尾音'),sample(b,at-before,'后段起音')]};
+    }};
+  }
   if(kind==='transition'){
     check(a.track==='video'&&b.track==='video','双镜头转场需要同轨画面。');
     check((a.layer||0)<=(b.layer||0)&&!b.stackOrigin?.offsetFrames,'请先将后一镜设为同层或更上层的独立镜头。');
@@ -87,13 +111,14 @@ export function precisionPlan(p,id,kind,edge='end'){
 
 export function precisionEditor({p,commit,signal},id,kind,format){
   const c=p.timeline.clips.find(k=>k.id===id);
-  const current=kind==='roll'||kind==='transition';
+  const current=['roll','transition','crossfade'].includes(kind);
   let timer,plan;
   const getPlan=f=>precisionPlan(p,id,kind,current?f.elements.edge.value:'end');
   const item=(key,text)=>`<option value="${key}">${text}</option>`;
   const content=`<p class="help">${descriptions[kind]}</p>
     ${current?`<label>剪点<select name="edge">${item('end','所选片段与下一镜')}${item('start','上一镜与所选片段')}</select></label>`:''}
     ${kind==='transition'?`<label>入场效果<select name="type">${Object.entries(transitions).map(([k,text])=>item(k,text)).join('')}</select></label>`:''}
+    ${kind==='crossfade'?`<label>交叉曲线<select name="type">${item('qsin','等功率')+item('tri','线性')}</select></label>`:''}
     <div class="trim-frames"></div>
     <div class="trim-values"><input type="range" name="scrub" aria-label="调整帧数"><input type="number" name="delta" required step="1" aria-label="精确帧数"><span>帧</span></div>
     <p class="help" data-measure></p>`;
