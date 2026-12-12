@@ -1,5 +1,5 @@
-import {animationNames,graphicKeys} from './clip-automation.js';
-import {graphicDefaults,layerValues,compileGraphic,layerPoint,graphicStage,titleLooks,shapeLooks,faces} from './graphic-layer.js';
+import {animationNames} from './clip-automation.js';
+import {editableKeys,graphicDefaults,layerValues,compileGraphic,layerPoint,graphicStage,titleLooks,shapeLooks,faces} from './graphic-layer.js';
 import {sheet,escapeText as esc} from './track-panel.js';
 import {laneOf,lanesOf,targetLane,isLocked} from './tracks.js';
 import {draftSurface} from './frame-tools.js';
@@ -135,7 +135,7 @@ export function graphicRoom({p,view,commit,signal},prior,format,select){
           laneId:prior?laneOf(prior):lanes.find(l=>l.id===target)?.id||lanes[0].id,
           values:prior?layerValues(p,prior):graphicDefaults(p),animation:'none'};
         if(prior?.keyframes?.length){
-          spec.animation='hand';spec.waypoints=graphicKeys(prior);
+          spec.animation='hand';spec.waypoints=editableKeys(prior);
         }
         local=prior?clamp(view.frame-start,0,duration-1):0;
         fill();
@@ -180,7 +180,7 @@ export function graphicRoom({p,view,commit,signal},prior,format,select){
           </g>`;
       }
       function indicators(){
-        const points=spec.waypoints??(clip.keyframes?.length?graphicKeys(clip):[]);
+        const points=spec.waypoints??(clip.keyframes?.length?editableKeys(clip):[]);
         const keys=points.filter(k=>k.frame<clip.duration);
         dots.innerHTML=keys.map(k=>`<i style="left:${100*k.frame/Math.max(1,clip.duration-1)}%" ${k.frame===local?'class="current"':''}></i>`).join('');
         control('back').disabled=!keys.some(k=>k.frame<local);
@@ -211,8 +211,7 @@ export function graphicRoom({p,view,commit,signal},prior,format,select){
       };
       function hand(){
         if(manual()||!clip)return;
-        const keys=graphicKeys(clip);
-        spec.waypoints=keys.filter((k,i)=>i<keys.length-1||Object.keys(k).some(v=>v!=='frame'&&k[v]!==keys.at(-2)[v]));
+        spec.waypoints=editableKeys(clip);
         spec.animation='hand';spec.angle=0;spec.scale=spec.opacity=1;
         at('animation').value='hand';
       }
@@ -241,7 +240,7 @@ export function graphicRoom({p,view,commit,signal},prior,format,select){
           else points.splice(++active,0,n.map((v,i)=>(v+next[i])/2));
         }
         if(key==='back'||key==='next'){
-          const points=spec.waypoints||graphicKeys(clip);
+          const points=spec.waypoints||editableKeys(clip);
           const k=key==='back'?points.findLast(k=>k.frame<local):points.find(k=>k.frame>local);
           if(k)return seek(Math.min(clip.duration-1,k.frame));
         }

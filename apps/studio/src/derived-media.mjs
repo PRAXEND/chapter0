@@ -1,3 +1,4 @@
+import {changingTempo,retimeAudio} from './retime-audio.mjs';
 import {bakeMotion,processNames} from './bake-motion.mjs';
 import {placeMedia} from '../www/splice.js';
 import {sample,localKeys} from '../www/envelopes.js';
@@ -12,6 +13,24 @@ import {fault} from './project.mjs';
 
 // Bake only source timing. Geometry, grading, masks, fades and gain stay editable.
 async function bake(clip,asset,profile,kind,frame,dir,signal,smoothing){
+  if(kind==='freeze'||!asset.hasAudio||!changingTempo(clip))
+    return bakePicture(clip,asset,profile,kind,frame,dir,signal,smoothing);
+  // Process the whole source clock once. Motion analysis and reverse chunk
+  // boundaries must never reset audio phase or bake editable mix effects.
+  const picture=await bakePicture(clip,{...asset,hasAudio:false},profile,kind,frame,dir,signal,smoothing);
+  const ffmpeg=await requiredTool('ffmpeg'),fps=profile.fps;
+  const audio=await retimeAudio({clip,asset,fps,first:clip.start,end:clip.start+clip.duration,
+    ffmpeg,file:path.join(dir,'warped.f32'),signal,reverse:kind==='reverse'});
+  const out=path.join(dir,'retimed.mov');
+  await run(ffmpeg,[...ffBase,...inputArgs(picture),...audio,'-map','0:v:0','-map','1:a:0','-c:v','copy',
+    '-c:a','pcm_s24le','-movflags','+faststart',out],{signal});
+  const result=await probeMedia(out,{signal});
+  if(Math.round(result.duration*fps)!==clip.duration||!result.hasAudio||!result.audioDuration||
+    Math.abs(result.audioDuration*48000-clip.duration*48000/fps)>2)throw fault('变速后原声长度与画面不一致，保留原片。');
+  return out;
+}
+
+async function bakePicture(clip,asset,profile,kind,frame,dir,signal,smoothing){
   const ffmpeg=await requiredTool('ffmpeg');
   const fps=profile.fps;
   const width=Math.max(2,2*Math.round(asset.width*(asset.pixelAspect||1)/2)),height=Math.max(2,2*Math.round(asset.height/2));

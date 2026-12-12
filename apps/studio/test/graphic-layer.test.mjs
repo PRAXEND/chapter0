@@ -4,7 +4,7 @@ import {mkdtemp,rm} from 'node:fs/promises';
 import {execFileSync} from 'node:child_process';
 import os from 'node:os';
 import path from 'node:path';
-import {compileGraphic,graphicDefaults,layerPoint,layerValues,shapeLooks,titleLooks,graphicStage} from '../www/graphic-layer.js';
+import {editableKeys,compileGraphic,graphicDefaults,layerPoint,layerValues,shapeLooks,titleLooks,graphicStage} from '../www/graphic-layer.js';
 import {startStudio} from '../src/server.mjs';
 import {createStore,validateClip} from '../src/project.mjs';
 import {renderProject,renderProjectFrame,probeMedia} from '../src/media.mjs';
@@ -15,6 +15,10 @@ const layer=(p,look)=>({id:'g',start:0,duration:24,laneId:'graphic',values:graph
 
 test('title and vector factory respects v8 content height, styling bounds and lane conditions',()=>{
   const p=project;
+  const stationary={track:'graphic',duration:8,keyframes:[{frame:0,x:.8}]};
+  const keys=editableKeys(stationary);assert.equal(keys.length,1);
+  keys[0].x=.5;assert.equal(layerPoint({...stationary,keyframes:keys},7).x,.5);
+  assert.equal(editableKeys({...stationary,keyframes:[...keys,{frame:8,x:.4}]}).length,2);
   assert.deepEqual(graphicStage(p),{top:656,width:1080,height:608});
   for(const look of [...Object.keys(titleLooks),...Object.keys(shapeLooks)]){
     const {clip}=compileGraphic(p,{...layer(p,look),animation:'bounce',angle:33});

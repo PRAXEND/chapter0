@@ -10,6 +10,7 @@ import {maskEditor} from './mask-editor.js';
 import {envelopeEditor} from './envelope-editor.js';
 import {precisionEditor} from './precision.js';
 import {displayOptions} from './workspace.js';
+import {speedRoom} from './speed-room.js';
 import {canvasRoom} from './canvas-room.js';
 import {graphicRoom} from './graphic-room.js';
 import {lanesOf,laneOf,groupsOf,activeClips,isLocked,targetLane,linkedIds,groupSelection,timelineRows,dropLane} from './tracks.js';
@@ -458,6 +459,11 @@ export function timelineView({record,root,p,view,title,seek,select,commit,action
   }
   function command(id,detail){
     if(buttons[id]?.disabled||dead)return;
+    if(id==='speed-graph'){
+      const c=byId.get(selected);
+      if(!c||locked(c))throw Error('请选择未锁定的录像。');
+      player()?.pause();return speedRoom(context,c,format);
+    }
     if(id==='canvas'){
       const c=byId.get(selected);player()?.pause();
       return canvasRoom(context,c?.track==='video'?c:null,format);

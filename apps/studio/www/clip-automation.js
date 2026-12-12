@@ -1,3 +1,4 @@
+import {compileRamp} from './retime.js';
 // All positions are relative output frames. Source distances use the project's frame unit.
 const epsilon=1e-7;
 const check=(ok,message)=>{if(!ok)throw Object.assign(Error(message),{status:422});};
@@ -40,7 +41,7 @@ export function timeKeys(clip){
 export function validateTimeMap(clip,asset,fps){
   if(clip.timeMap==null)return;
   const {points,offsetFrames=0}=clip.timeMap;
-  check(Object.keys(clip.timeMap).every(k=>['points','offsetFrames'].includes(k))&&clip.track==='video'&&asset?.kind==='video'&&!clip.sampleWindow,'时间曲线适用于录像，使用独立的原片采样时钟。');
+  check(Object.keys(clip.timeMap).every(k=>['points','offsetFrames','ramp'].includes(k))&&clip.track==='video'&&asset?.kind==='video'&&!clip.sampleWindow,'时间曲线适用于录像，使用独立的原片采样时钟。');
   check(Array.isArray(points)&&points.length>=2&&points.length<=256,'曲线保存的源区间无效或超出 256 个历史锚点。');
   check(points.filter(p=>p?.frame>offsetFrames&&p.frame<offsetFrames+clip.duration).length<=62,'可见曲线最多有 64 个锚点。');
   for(const [i,p] of points.entries()){
@@ -51,6 +52,12 @@ export function validateTimeMap(clip,asset,fps){
     check(p.frame>points[i-1].frame&&rate>=.125-epsilon&&rate<=8+epsilon,'曲线锚点须依次向前，每段速度为 0.125–8 倍。');
   }
   check(Number.isSafeInteger(offsetFrames)&&offsetFrames>=0&&offsetFrames+clip.duration<=points.at(-1).frame,'片段超出时间曲线的可见区间。');
+  if(clip.timeMap.ramp!==undefined){
+    const active=timeKeys(clip);
+    const projected=compileRamp(clip.timeMap.ramp,clip.duration,active.at(-1).sourceFrame);
+    check(projected.length===active.length&&projected.every((pt,i)=>pt.frame===active[i].frame&&
+      Math.abs(pt.sourceFrame-active[i].sourceFrame)<epsilon*Math.max(1,active.at(-1).sourceFrame)),'变速手柄与实际采样时钟不一致。');
+  }
   const available=Math.ceil(asset.duration*fps)+1;
   const start=(clip.sourceIn??0)-sourceDistance(points,offsetFrames);
   check(start>=-epsilon&&start+points.at(-1).sourceFrame<=available+epsilon,'曲线超出原片的可用窗口。');
@@ -74,6 +81,12 @@ export function setTimeMap(clip,points){
   // before the visible window. A later extension can recover those original key points.
   const full=old?[...old.points.filter(p=>p.frame<offset),...visible,...old.points.filter(p=>p.frame>end)]:visible;
   return {timeMap:{points:full,...(offset&&{offsetFrames:offset})},speed:span/clip.duration,sampleWindow:null};
+}
+export function curveEdit(clip,ramp){
+  const span=sourceAt(clip,clip.duration)-(clip.sourceIn??0);
+  const change=setTimeMap(clip,compileRamp(ramp,clip.duration,span));
+  change.timeMap.ramp=structuredClone(ramp);
+  return change;
 }
 export function timeSection(clip,from,to){
   const curve=clip.timeMap,oldOffset=curve.offsetFrames??0;

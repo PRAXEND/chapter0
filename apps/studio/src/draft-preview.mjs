@@ -7,9 +7,9 @@ import {fault} from './project.mjs';
 import {playbackIdentity,timelineFrames} from './playback-identity.mjs';
 
 // Projects can be reopened at the same revision after upgrading the compositor.
-const inputs=['./color-grade.mjs','../www/color-grade.js','./envelopes.mjs','../www/envelopes.js','./proxies.mjs','../www/tracks.js','./adjustments.mjs','../www/adjustments.js','./media.mjs','./motion-components.mjs','./motion-dom.mjs','./motion-render.mjs','./motion-font.mjs',
+const inputs=['./retime-audio.mjs','./color-grade.mjs','../www/color-grade.js','./envelopes.mjs','../www/envelopes.js','./proxies.mjs','../www/tracks.js','./adjustments.mjs','../www/adjustments.js','./media.mjs','./motion-components.mjs','./motion-dom.mjs','./motion-render.mjs','./motion-font.mjs',
   './motion-jsx.generated.mjs','../scripts/motion-webkit.swift','../www/motion-clock.js',
-  './presentation.mjs','../www/clip-automation.js','./clip-mask.mjs','./clip-edit.mjs','./framing.mjs','./news-effects.mjs','./graphic-keys.mjs','./text-tracks.mjs','./polygon.mjs','./viewport.mjs'];
+  './presentation.mjs','../www/clip-automation.js','../www/retime.js','./clip-mask.mjs','./clip-edit.mjs','./framing.mjs','./news-effects.mjs','./graphic-keys.mjs','./text-tracks.mjs','./polygon.mjs','./viewport.mjs'];
 const rendererVersion=Promise.all(inputs.map(name=>readFile(new URL(name,import.meta.url)))).then(parts=>{
   const hash=createHash('sha256').update(os.release());
   for(const bytes of parts)hash.update(bytes);

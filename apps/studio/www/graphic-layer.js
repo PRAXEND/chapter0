@@ -121,6 +121,14 @@ export function compileGraphic(p,{id,edit=false,start,duration,laneId,values:v,a
   return {clip,command:edit?{op:'update',id,changes}:{op:'add',clip}};
 }
 
+export function editableKeys(c){
+  const keys=graphicKeys(c);
+  // Only retain a virtual end when it encodes an actual movement, for
+  // example a split half-way through a turn. Rebuild constant tails on draw.
+  const last=keys.at(-1),prior=keys.at(-2);
+  if(prior&&last.frame===c.duration&&Object.keys(last).every(k=>k==='frame'||last[k]===prior[k]))keys.pop();
+  return keys;
+}
 export function layerPoint(c,frame){
   const points=graphicKeys(c);
   const right=points.findIndex(k=>k.frame>frame),a=points[right-1]||points.at(-1),b=points[right]||a;

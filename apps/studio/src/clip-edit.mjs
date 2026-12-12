@@ -1,6 +1,6 @@
 import {laneOf} from '../www/tracks.js';
 import {sectionAudio} from '../www/adjustments.js';
-import {timeSection,setTimeMap,sourceAt,remapFocus,focusKeys,framingFor} from '../www/clip-automation.js';
+import {timeSection,setTimeMap,curveEdit,sourceAt,remapFocus,focusKeys,framingFor} from '../www/clip-automation.js';
 import {splitGraphicKeys} from './graphic-keys.mjs';
 import {transitionEnvelope,validFraming} from './framing.mjs';
 
@@ -151,6 +151,11 @@ export function* timelineCommands(commands,project) {
     if(clip.motion)fail('原版 JSX 组件使用独立动画时钟，出场、退场和音效都跟随完整片段。可移动整个组件，或在组件参数中调整出场帧。');
     if(cmd.op==='time-map'){
       if(clip.track!=='video'||mediaClip(clip,project)?.kind!=='video')fail('时间曲线需要录像素材。');
+      if(cmd.ramp!==undefined){
+        if(cmd.points!==undefined)fail('手柄与分段锚点只能选择一种变速输入。');
+        yield {op:'update',id:clip.id,changes:curveEdit(clip,cmd.ramp)};
+        continue;
+      }
       if(cmd.points!==null||clip.timeMap)yield {op:'update',id:clip.id,changes:setTimeMap(clip,cmd.points)};
       continue;
     }

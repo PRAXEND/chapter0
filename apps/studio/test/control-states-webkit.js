@@ -301,6 +301,31 @@ try{
      await uncommit('撤回分屏');await selectSource();
      ok('在画布上设置画中画、拖拽、吸附与逐帧合成');
    }
+   {
+     const launch=async()=>{
+       document.querySelector('[data-property-mode=time]').click();
+       document.querySelector('.clip-speed-graph').click();
+       await wait(()=>editor()?.querySelector('.ramp-graph')?.clientWidth,'变速曲线面板');
+       return editor();
+     };
+     const f=await launch(),graph=f.querySelector('.ramp-graph');
+     f.querySelector('[data-ramp=rise]').click();
+     f.querySelector('[data-ramp=add]').click();
+     const panel=graph.getBoundingClientRect(),dot=graph.querySelector('[data-node="-2"]');
+     const ev=(event,x,y)=>new PointerEvent(event,{bubbles:true,pointerId:917,
+       clientX:panel.left+x*panel.width,clientY:panel.top+y*panel.height,button:0});
+     dot.dispatchEvent(ev('pointerdown',.85,.22));graph.dispatchEvent(ev('pointermove',.89,.28));graph.dispatchEvent(ev('pointerup',.89,.28));
+     await wait(()=>f.querySelector('.ramp-frame img').naturalWidth,'变速后合成画面',15000);
+     const changes=await committed(()=>f.querySelector('button.primary').click(),'应用曲线');
+     const shot=changes.timeline.clips.find(x=>x.id==='monitor-source');
+     truth(shot.timeMap?.ramp?.length===3&&shot.timeMap.points.length>3,'三节点手柄写入采样时钟');
+     await selectSource();
+     const repeat=await launch();
+     truth(repeat.elements.section.length===2&&repeat.querySelector('button.primary').disabled,'重开变速保留节点');
+     repeat.closest('dialog').close();
+     await uncommit('撤回曲线');await selectSource();
+     ok('手柄变速、拆分曲线、原片时间换算与撤回');
+   }
    el('camera-switch').click();
    await wait(()=>editor()?.querySelectorAll('[data-camera]').length===2,'打开多机位');
    const form=editor(),cam=n=>form.querySelector('[data-camera="'+n+'"]');

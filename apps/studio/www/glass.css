@@ -1586,3 +1586,38 @@ dialog.editor-sheet.export-room {width:890px;max-width:95vw;max-height:94dvh}
   .layout-picks span {width:23px;height:16px}
   .layout-fields {padding:10px;gap:8px}
 }
+
+.editor-sheet:has(.speed-desk){width:1030px;max-width:96vw;max-height:96dvh;padding:16px 18px}
+.speed-desk {display:grid;grid-template-columns:minmax(0,1fr) minmax(251px,29%);gap:17px;min-height:0}
+.ramp-desk,.ramp-side {display:flex;flex-direction:column;gap:12px;min-width:0}
+.ramp-desk b {font-size:13px}
+.speed-desk output {font:12px ui-monospace,monospace;color:var(--glow)}
+.ramp-graph {display:block;min-height:224px;flex:1;border-radius:16px;background:var(--well);width:100%;touch-action:none;cursor:crosshair}
+.ramp-path {stroke:var(--subtle);fill:none;stroke-width:2.8;cursor:pointer}
+.ramp-path.focus {stroke:var(--glow)}
+.ramp-steps {stroke-width:1.25;stroke-dasharray:4 3;fill:none;stroke:var(--muted)}
+.ramp-bars {fill:var(--focus);opacity:.53;pointer-events:none}
+.ramp-position,.ramp-graph .tangent {fill:none;stroke-width:1.8;stroke:var(--attention)}
+.ramp-position {stroke:var(--ink);opacity:.55;stroke-dasharray:4 3}
+.ramp-graph .ramp-bead {fill:var(--ink)}
+.ramp-graph [data-node] {stroke:var(--solid);stroke-width:1.5;fill:var(--glow);cursor:grab}
+.ramp-graph [data-node^="-"] {fill:var(--attention)}
+.ramp-templates {display:flex;gap:5px;align-items:center}
+.ramp-templates button {flex:1;min-width:0;white-space:nowrap;font-size:12px;padding:5px 3px}
+.ramp-side {background:var(--well);border-radius:15px;padding:12px;gap:9px}
+.ramp-frame {position:relative;flex:auto;min-height:122px;border-radius:9px;background:#0a0c0f;overflow:hidden;contain:size}
+.ramp-frame img {position:absolute;inset:0;object-fit:contain;width:100%;height:100%}
+.ramp-frame small {position:absolute;inset:auto auto 6px 6px;font-size:10px;color:#f7f9fb;background:#090b0dbb;border-radius:5px;padding:3px 6px}
+.ramp-side :is(select,input,button){min-width:0;font-size:12px;padding:4px}
+.ramp-side .draw-row {align-items:flex-end;gap:4px}
+.ramp-side .draw-row label {flex:1.6}
+.ramp-side .draw-row button {min-height:32px}
+.ramp-side .pane-dimensions input {max-height:32px}
+#inspect .clip-special {display:grid;grid-template-columns:1fr 1fr;gap:5px}
+#inspect .clip-special button {padding:4px 6px;min-width:0}
+@media(max-height:610px){
+ .ramp-frame {min-height:82px}
+ .ramp-side {gap:5px;padding:8px}
+ .ramp-desk {gap:7px}
+ .editor-sheet:has(.speed-desk) form {gap:8px}
+}

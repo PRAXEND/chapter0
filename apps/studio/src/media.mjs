@@ -1,9 +1,9 @@
+import {changingTempo,retimeAudio} from './retime-audio.mjs';
 import {addToBus,reserveMix} from './mix-bus.mjs';
 import {prepareGrades} from './color-grade.mjs';
 import {animatedLayer,volumeFilter} from './envelopes.mjs';
-import {sectionEnvelope} from '../www/envelopes.js';
 import {decibels,outputView,laneOf,lanesOf,audioRole} from '../www/tracks.js';
-import {validateAdjustments,hasAlpha,sectionAudio} from '../www/adjustments.js';
+import {validateAdjustments,hasAlpha} from '../www/adjustments.js';
 import {transformSource,grade,matteChain,audioFilters} from './adjustments.mjs';
 import {fileURLToPath} from 'node:url';
 import {portraitLayout,portraitScript,portraitGraph,portraitEnding} from './presentation.mjs';
@@ -334,6 +334,15 @@ function tempo(rate) {
 }
 
 const compression=amount=>'acompressor=threshold=0.15:ratio='+rounded(1+7*amount/100)+':attack=12:release=150';
+function finishAudio(filter,clip,fps,first){
+  if(clip.envelope?.volume)filter.push(volumeFilter(clip,fps,first));
+  if(clip.busPan){
+    const pan=clip.busPan/100;
+    filter.push('aformat=channel_layouts=stereo','pan=stereo|c0='+rounded(1-Math.max(0,pan))+'*c0|c1='+rounded(1+Math.min(0,pan))+'*c1');
+  }
+  if(clip.busCompression)filter.push(compression(clip.busCompression));
+  return filter.join(',');
+}
 export function audioDecode(clip,fps,first,end,asset={}) {
   const sampleAt=frame=>Math.round(frame*48000/fps);
   const rate=clip.speed??1,clock=sampleClock(clip);
@@ -345,12 +354,7 @@ export function audioDecode(clip,fps,first,end,asset={}) {
   const lead=Math.round(Math.max(0,(asset.audioStart||0)-source)*48000);
   const filter=[...(lead?['aresample=48000','adelay='+lead+'S:all=1']:[]),`atrim=duration=${rounded(duration)}`,'asetpts=PTS-STARTPTS','aresample=48000',...tempo(rate),
     `volume=${rounded(clip.gain??1)}`,'apad',`atrim=start_sample=${skip-seek}:end_sample=${skip-seek+count}`,'asetpts=PTS-STARTPTS',...audioFilters(clip,fps,first)];
-  if(clip.envelope?.volume)filter.push(volumeFilter(clip,fps,first));
-  if(clip.busPan){
-    const pan=clip.busPan/100;
-    filter.push('aformat=channel_layouts=stereo','pan=stereo|c0='+rounded(1-Math.max(0,pan))+'*c0|c1='+rounded(1+Math.min(0,pan))+'*c1');
-  }
-  if(clip.busCompression)filter.push(compression(clip.busCompression));
+  finishAudio(filter,clip,fps,first);
   return {source:source+(asset.videoStart||0),filter:filter.join(',')};
 }
 
@@ -361,16 +365,26 @@ async function renderMix(clips, media, work, fps, mixStart, mixEnd, ffmpeg, sign
   const sampleAt = frame => Math.round(frame * 48000 / fps);
   const samples=sampleAt(mixEnd)-sampleAt(mixStart);
   await reserveMix(work,samples,new Set(audioClips.map(busFor)).size,samples);
-  for (const [index, c] of audioClips.flatMap(c=>curveRuns(c).map(run=>c.timeMap?{...run,audioAdjust:sectionAudio(c,run.start-c.start,run.duration),envelope:sectionEnvelope(c,run.start-c.start)}:run)).entries()) {
+  const runs=audioClips.flatMap(c=>changingTempo(c)?[c]:curveRuns(c));
+  for (const [index,c] of runs.entries()) {
     const first = Math.max(c.start, mixStart), end = Math.min(c.start + c.duration, mixEnd);
     if (end <= first) continue;
     const asset = media.get(c.assetId);
-    const {source,filter}=audioDecode(c,fps,first,end,asset);
+    let input,filter;
+    const warped=path.join(work,'retime-'+index+'.f32');
+    if(c.timeMap){
+      input=await retimeAudio({clip:c,asset,fps,first,end,ffmpeg,file:warped,signal});
+      filter=finishAudio([`volume=${rounded(c.gain??1)}`,...audioFilters(c,fps,first)],c,fps,first);
+    }else{
+      const decoded=audioDecode(c,fps,first,end,asset);
+      input=['-ss',rounded(decoded.source),...inputArgs(asset.path)];filter=decoded.filter;
+    }
     const out = path.join(work, `sound-${index}.f32`);
     // Fade only background music, on the project clock and before the final black hold.
     const bed=c.track==='music'&&c.role!=='sfx';
     const gainEnvelope=ending&&bed?',volume='+ "'clip(("+ending.black+"/"+fps+"-t-"+first+"/"+fps+")/("+Math.max(1,ending.black-ending.musicFade)+"/"+fps+"),0,1)':eval=frame" : '';
-    await run(ffmpeg, [...ffBase, '-ss', rounded(source), ...inputArgs(asset.path), '-map', '0:a:0', '-vn', '-af', filter+gainEnvelope, '-ar', '48000', '-ac', '2', '-c:a', 'pcm_f32le', '-f', 'f32le', out], { signal });
+    await run(ffmpeg, [...ffBase, ...input, '-map', '0:a:0', '-vn', '-af', filter+gainEnvelope, '-ar', '48000', '-ac', '2', '-c:a', 'pcm_f32le', '-f', 'f32le', out], { signal });
+    if(c.timeMap)await unlink(warped);
     const bus=busFor(c),target=path.join(work,bus+'.f32');
     await addToBus(target,out,samples,sampleAt(first)-sampleAt(mixStart),sampleAt(end)-sampleAt(first),!buses[bus],signal);
     buses[bus]=target;

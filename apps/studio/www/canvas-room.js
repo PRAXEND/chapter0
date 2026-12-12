@@ -36,6 +36,7 @@ function board(n){
 export function canvasRoom({p,view,commit,signal},selected,format){
   const frame=selected?clamp(view.frame,selected.start,selected.start+selected.duration-1):view.frame;
   const layers=canvasLayers(p,frame);
+  if(selected&&!layers.some(c=>c.id===selected.id&&!c.locked))throw Error('当前镜头不可编辑，请先显示并解锁它，或明确选中其他画面。');
   if(!layers.some(c=>!c.locked))throw Error('当前所有画面都已锁定，请先解锁需要调整的镜头。');
   const stage=graphicStage(p),imageHeight=p.profile.height;
   const assets=new Map(p.assets.map(a=>[a.id,a]));
