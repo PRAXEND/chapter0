@@ -38,3 +38,50 @@ export function previewParts(folder,picture,mix,fileHash,signal){
   }
   return {picture:part('picture-'+picture+'.mp4'),mix:part('mix-'+mix+'.wav')};
 }
+
+// Names are derived from the edit, not from the bytes written to disk. Keep
+// the proof beside the playable MP4, JPEG or fragment. A matching file stat
+// avoids hashing it on every WebKit range request. Always recheck on reopen.
+export function previewProofs(hashFile){
+  const known=new Map();
+  async function generation(file){
+    const s=await lstat(file,{bigint:true});
+    return s.isFile()&&s.size>0n?[s.dev,s.ino,s.size,s.ctimeNs,s.mtimeNs].join('/'):null;
+  }
+  function remember(file,stamp){
+    known.set(file,stamp);
+    if(known.size>1024)known.delete(known.keys().next().value);
+  }
+  async function seal(file,proof,signal){
+    const stamp=await generation(file);
+    if(!stamp)throw Error('预览文件未生成。');
+    const digest=proof||await hashFile(file,{signal});
+    signal?.throwIfAborted();
+    const tmp=file+'.'+randomUUID();
+    try{
+      await writeFile(tmp,digest,{flag:'wx',mode:0o600});
+      await rename(tmp,file+'.sha256');
+    }catch{
+      // The current process can still play a complete render on a full disk.
+      // On reopen, a missing or stale receipt forces a new render.
+      await unlink(tmp).catch(()=>{});
+    }
+    if(await generation(file)!==stamp)throw Error('预览已更改，请重新定位。');
+    remember(file,stamp);
+  }
+  async function valid(file,signal){
+    signal?.throwIfAborted();
+    try{
+      const stamp=await generation(file);
+      if(!stamp)return false;
+      if(known.get(file)===stamp)return true;
+      const label=file+'.sha256',info=await lstat(label);
+      if(!info.isFile()||info.size!==64)return false;
+      const expected=await readFile(label,'utf8');
+      if(expected!==await hashFile(file,{signal})||stamp!==await generation(file))return false;
+      remember(file,stamp);
+      return true;
+    }catch{signal?.throwIfAborted();return false;}
+  }
+  return {seal,valid};
+}

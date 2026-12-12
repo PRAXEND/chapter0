@@ -6,7 +6,8 @@ import {createHash} from 'node:crypto';
 import os from 'node:os';
 import {previewProject} from './proxies.mjs';
 import {fault} from './project.mjs';
-import {partFile,previewParts} from './preview-parts.mjs';
+import {fileHash} from './media.mjs';
+import {partFile,previewParts,previewProofs} from './preview-parts.mjs';
 import {windowIdentity,timelineFrames} from './playback-identity.mjs';
 
 // Projects can be reopened at the same revision after upgrading the compositor.
@@ -30,6 +31,7 @@ async function signature(project,from,to,options,frozen,kind){
 }
 export function draftPreviews(store,media){
   const active=new Map(),lastClean=new Map();
+  const {valid,seal}=previewProofs(fileHash);
   let stillQueue=Promise.resolve(),windowQueue=Promise.resolve(),closed=false;
   // On a small Mac one scrub and one playback segment may run while an export is in progress.
   // A new drag cancels its predecessor before taking a decoder or native WebKit process.
@@ -48,10 +50,14 @@ export function draftPreviews(store,media){
     if(!entry||entry.controller.signal.aborted){
       const controller=new AbortController();
       entry={controller,users:0};
-      entry.work=stat(file).catch(()=>null).then(info=>{
-        if(info?.size)return;
+      entry.work=valid(file,controller.signal).then(ready=>{
+        if(ready)return;
         controller.signal.throwIfAborted();
-        return schedule(()=>{controller.signal.throwIfAborted();return producer(controller.signal);},file.endsWith('.jpg'));
+        return schedule(async()=>{
+          controller.signal.throwIfAborted();
+          const result=await producer(controller.signal);
+          await seal(file,result?.sha256,controller.signal);
+        },file.endsWith('.jpg'));
       })
         .finally(()=>{if(active.get(file)===entry)active.delete(file);});
       active.set(file,entry);
@@ -73,19 +79,24 @@ export function draftPreviews(store,media){
     if(now-(lastClean.get(directory)||0)<30000)return;
     lastClean.set(directory,now);
     const names=await readdir(directory).catch(()=>[]);
-    const rows=(await Promise.all(names.filter(n=>safeFile.test(n)||partFile.test(n)&&!n.endsWith(".sha256")).map(async name=>{
-      const file=path.join(directory,name),s=await stat(file).catch(()=>null);
-      return s&&{file,time:s.mtimeMs,size:s.size};
+    const files=new Set(names);
+    const rows=(await Promise.all(names.filter(n=>safeFile.test(n)||partFile.test(n)&&!n.endsWith('.sha256')).map(async name=>{
+      const file=path.join(directory,name),s=await lstat(file).catch(()=>null);
+      if(!s?.isFile())return;
+      const sidecars=[file+'.sha256'];
+      if(safeFile.test(name)&&name.endsWith('.mp4'))
+        sidecars.push(file.slice(0,-4)+'.srt',file+'.m4s',file+'.m4s.sha256');
+      const extras=sidecars.filter(f=>files.has(path.basename(f)));
+      const sizes=await Promise.all(extras.map(f=>lstat(f).then(v=>v.size,()=>0)));
+      return {file,extras,time:s.mtimeMs,size:sizes.reduce((sum,n)=>sum+n,s.size)};
     }))).filter(Boolean).sort((a,b)=>a.time-b.time);
     let bytes=rows.reduce((n,f)=>n+f.size,0);
     for(const f of rows){
       if(bytes<=256*1024**2||f.time>now-120000)break;
       if(active.has(f.file))continue;
-      await unlink(f.file).catch(()=>{});bytes-=f.size;
-      if(partFile.test(path.basename(f.file)))await unlink(f.file+'.sha256').catch(()=>{});
-      else if(f.file.endsWith('.mp4')){
-        for(const addon of [f.file.slice(0,-4)+'.srt',f.file+'.m4s'])await unlink(addon).catch(()=>{});
-      }
+      try{await unlink(f.file);}catch{continue;}
+      bytes-=f.size;
+      for(const addon of f.extras)await unlink(addon).catch(()=>{});
     }
   }
   async function cachedSegment(project,frame,minAhead=1,fromFrozenPicture=false,options={}){
@@ -97,7 +108,7 @@ export function draftPreviews(store,media){
       const [,,fromFrame,toFrame]=name.slice(0,-4).split('-').map(Number);
       if(fromFrame>frame||toFrame>length||toFrame-frame<Math.min(minAhead,length-frame)||best&&toFrame<=best.toFrame)continue;
       const {prefix}=await signature(project,fromFrame,toFrame,options,fromFrozenPicture,'window');
-      if(name.startsWith(prefix))best={name,revision:project.revision,fromFrame,toFrame};
+      if(name.startsWith(prefix)&&await valid(path.join(folder,name),options.signal))best={name,revision:project.revision,fromFrame,toFrame};
     }
     return best;
   }
@@ -109,7 +120,7 @@ export function draftPreviews(store,media){
     if(frame>=length&&mode!=='draft')throw fault('播放头已超出时间线。',422);
     const span=Math.round(6*project.profile.fps),still=mode==='still';
     if(mode==='window'&&!options.reverse&&!options.align){
-      const present=await cachedSegment(project,frame,2*project.profile.fps,frozenPicture,options);
+      const present=await cachedSegment(project,frame,2*project.profile.fps,frozenPicture,{...options,signal});
       if(present)return present;
     }
     const grid=Math.floor(frame/span)*span;
@@ -149,7 +160,7 @@ export function draftPreviews(store,media){
     if(!safeFile.test(path.basename(file))||!file.endsWith('.mp4'))throw fault('只支持播放预览。',422);
     const target=file+'.m4s';
     const [ready,original]=await Promise.all([lstat(target).catch(()=>null),stat(file)]);
-    if(ready?.isFile()&&ready.size>0&&ready.mtimeMs>=original.mtimeMs)return target;
+    if(ready?.isFile()&&ready.size>0&&ready.mtimeMs>=original.mtimeMs&&await valid(target,signal))return target;
     // No re-encode. delay_moov retains the AAC priming edit list. Use the
     // same time base on each segment, even if its AVC encoder has changed.
     await scratch(path.dirname(file),async tmp=>{
@@ -159,6 +170,7 @@ export function draftPreviews(store,media){
         '-avoid_negative_ts','disabled','-video_track_timescale','120000','-map_metadata','-1',dest],{signal});
       signal?.throwIfAborted();
       await rename(dest,target);
+      await seal(target,null,signal);
     });
     return target;
   }
@@ -166,5 +178,5 @@ export function draftPreviews(store,media){
     closed=true;const pending=[...active.values()];for(const e of pending)e.controller.abort();
     await Promise.allSettled([...pending.map(e=>e.work),stillQueue,windowQueue]);
   }
-  return {fragment,cachedSegment,open:(p,f=0,s)=>request(p,f,'draft',s),still:(p,f,s,picture,options)=>request(p,f,'still',s,picture,options),segment:(p,f,s,picture,options)=>request(p,f,'window',s,picture,options),close};
+  return {valid,fragment,cachedSegment,open:(p,f=0,s)=>request(p,f,'draft',s),still:(p,f,s,picture,options)=>request(p,f,'still',s,picture,options),segment:(p,f,s,picture,options)=>request(p,f,'window',s,picture,options),close};
 }

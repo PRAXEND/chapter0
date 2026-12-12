@@ -86,6 +86,27 @@ test('local window survives unrelated edits, stale receipts fail, audio and pict
   }
   assert.notEqual(caption.video,quieter.video);assert.equal(caption.audio,quieter.audio);
   assert.deepEqual(await list('mix-'),mixes);
+  const streamed=await player.file(p,caption.name,{...caption.args,fragment:true});
+  const sha=await media.fileHash(streamed);
+  await writeFile(streamed,'truncated fragment');
+  const fixed=await player.file(p,caption.name,{...caption.args,fragment:true});
+  assert.equal(await media.fileHash(fixed),sha);
+  const filePath=path.join(folder,caption.name);
+  await writeFile(filePath,'truncated MP4');
+  await assert.rejects(player.file(p,caption.name,caption.args),e=>e.status===409);
+  const recovered=await read();
+  assert.equal(recovered.video,caption.video);assert.equal(recovered.audio,caption.audio);
+  assert.equal(recovered.name,caption.name);
+  const still=await drafts.still(p,18,signal),jpeg=path.join(folder,still.name);
+  const original=await media.fileHash(jpeg);
+  // Reopening the service must not trust an unchanged content-derived name.
+  await writeFile(jpeg,'corrupt frame');
+  const reopened=draftPreviews(store,media);
+  try{
+    assert.equal((await reopened.still(p,18,signal)).name,still.name);
+    assert.equal(await media.fileHash(jpeg),original);
+    assert.equal(await reopened.valid(filePath,signal),true);
+  }finally{await reopened.close();}
   await writeFile(a.path,'corrupt');
   await assert.rejects(read(),/指纹/);
 });

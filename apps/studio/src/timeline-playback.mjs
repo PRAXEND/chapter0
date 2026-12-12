@@ -74,7 +74,7 @@ export function timelinePlayback(store,media,drafts,proxyStore){
     }
     if(!descriptor){
       const build=async ()=>{
-        const still=mode==='still',existing=still&&await drafts.cachedSegment(p,frame,1,frozenPicture,options);
+        const still=mode==='still',existing=still&&await drafts.cachedSegment(p,frame,1,frozenPicture,{...options,signal});
         const file=existing||await (still?drafts.still:drafts.segment)(p,frame,signal,frozenPicture,options);
         return {source:still&&!existing?'frame':'window',...file};
       };
@@ -111,6 +111,7 @@ export function timelinePlayback(store,media,drafts,proxyStore){
     }else if(draft&&sources){
       const folder=path.join(store.paths(p.id).cache,'drafts');
       file=await inside(path.join(folder,name),folder).catch(()=>null);
+      if(file&&drafts.valid&&!await drafts.valid(file,signal))throw fault('本地预览已损坏，请重新定位以恢复。',409);
     }
     current(store,p,revision);signal?.throwIfAborted();
     if(!file)throw fault('当前时间线没有这份预览。',404);
