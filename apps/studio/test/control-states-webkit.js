@@ -556,7 +556,8 @@ try{
    const start=p.timeline.clips.reduce((n,c)=>Math.max(n,c.start+c.duration),0)+fps;
    const added=await request('/api/projects/'+b.id+'/edits',{baseRevision:p.revision,commands:[
      {op:'add',clip:{id:'rhythm',assetId:asset.id,track:'narration',start,duration:fps*5}}]});
-   click('open-project',b.id);await wait(()=>document.querySelector('.tl-heading small')&&version()===added.revision,'录音片段');
+   click('open-project',a);await wait(()=>el('current-title').textContent!==p.title,'另一工程');
+   click('open-project',b.id);await wait(()=>el('current-title').textContent===p.title&&document.querySelector('.tl-heading small')&&version()===added.revision,'录音片段');
    const launch=()=>{
      document.querySelector('[data-clip=rhythm]').click();
      document.querySelector('[data-property-mode=audio]').click();document.querySelector('.clip-rhythm').click();
@@ -586,5 +587,30 @@ try{
    truth(restored.timeline.clips.filter(c=>c.assetId===asset.id).length===1,'恢复整段原声');
    ok('找停顿、试听接缝、节拍打点、联动收拢与一次撤销');
  }
+ {
+   const p=await projectNow();
+   const c=p.timeline.clips.find(x=>x.track==='video'&&!x.hidden&&x.duration>=p.profile.fps*2);
+   truth(c,'模板目标镜头');click('tab','style');
+   await wait(()=>el('scene-source')?.options.length,'风格素材');
+   const q=s=>document.querySelector('.style-page '+s);
+   truth(document.querySelectorAll('[data-style-choice]').length===2,'只有两个风格');
+   const show=async kind=>{
+     q('[data-kind="'+kind+'"]').click();
+     await wait(()=>q('[data-kind="'+kind+'"][aria-pressed=true]')&&q('.reference-lead img').naturalWidth,'基准片缩略图');
+     input('scene-source',c.id);input('scene-action','0.88');input('scene-duration','2');
+     input('scene-text','起步');input('scene-followup','到达');
+     const preview=()=>q('.style-screen img');
+     await wait(()=>!preview().hidden&&q('[data-stage=end][aria-pressed=true]'),'第二段合成');
+     const old=preview().src;
+     q('[data-stage=start]').click();
+     await wait(()=>!preview().hidden&&preview().src!==old,'第一段合成');
+     q('[data-nudge="-1"]').click();
+     truth(Number(q('[data-impact]').value)===Math.round(.88*p.profile.fps)-1,'落点微调一帧');
+     await wait(()=>!preview().hidden&&q('[data-stage=source][aria-pressed=true]'),'动作原帧');
+   };
+   await show('step');await show('event');
+   truth((await projectNow()).revision===p.revision,'合成预览不提交');
+   ok('浏览两套 v8，核验参考片、动作落点微调、两段合成预览与工程隔离');
+ }
  report({passed:true,checks:checked});
-}catch(error){report({error:error.message,video:[...document.querySelectorAll('#project-monitor video')].map(v=>[v.readyState,v.networkState,v.paused,v.seeking,v.currentTime,v.duration,v.error?.code,v.style.display]),checks:checked,screen:document.getElementById('current-title')?.textContent,notice:document.getElementById('notice')?.textContent,monitor:el('monitor-status')?.textContent,frame:el('monitor-seek')?.value});}
+}catch(error){report({error:error.message,phase:document.querySelector('.rh-status small,.style-screen output')?.textContent,video:[...document.querySelectorAll('#project-monitor video')].map(v=>[v.readyState,v.networkState,v.paused,v.seeking,v.currentTime,v.duration,v.error?.code,v.style.display]),checks:checked,screen:document.getElementById('current-title')?.textContent,notice:document.getElementById('notice')?.textContent,monitor:el('monitor-status')?.textContent,frame:el('monitor-seek')?.value});}

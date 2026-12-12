@@ -13,10 +13,11 @@ import {motionCues,defaultMotionGeometry,motionGeometry,hasMotionText,contentSta
 import {mountClipInspector} from './advanced-inspector.js';
 import {sourceAt,storyboardSourceRange} from './clip-automation.js';
 import {exportRoom,watchExports} from './export-room.js';
-import {timelineView} from './timeline.js';
+import {styleDesk,mountStyles,readScene,sceneProblem} from './style-desk.js';
+import {timecode,timelineView} from './timeline.js';
 import {createTimelinePlayer} from './timeline-player.js';
 let timeline,transport,advanced,editorView,editorProject,openingProject=0,viewEpoch=0,styleEpoch=0,dialogEpoch=0;
-let unbindDesk,unbindMonitor,trialRequest,trialDelay,trialUrl;
+let unbindStyles,unbindDesk,unbindMonitor,trialRequest,trialDelay,trialUrl;
 function clearTrial(){
   clearTimeout(trialDelay);trialDelay=null;trialRequest?.abort();trialRequest=null;
   if(trialUrl)URL.revokeObjectURL(trialUrl);
@@ -45,6 +46,7 @@ function previewChanges(){
   },230);
 }
 function releaseEditor(){
+  unbindStyles?.();unbindStyles=null;
   editorView?.meterController?.abort();
   clearTrial();unbindDesk?.();unbindDesk=null;unbindMonitor?.();unbindMonitor=null;
   const pane=el('inspect');
@@ -826,20 +828,11 @@ async function loadStyle(selector=styleSelection.get(s.p.id)||s.p.style){
  }
  if(request!==styleEpoch||s.p?.id!==selected||s.tab!=='style')return;
  styleSelection.set(selected,{id:st.id,version:st.version});s.style=st;const ref=(st.references||[]).filter(r=>r.available!==false&&r.locator&&r.sha256);
- const templates=st.templates||[],current=s.p.style?.id===st.id&&s.p.style?.version===st.version;
- const label=r=>r.kind==='image'?'查看参考帧':r.kind==='audio'?'试听':/script|direction|text/i.test(r.kind)?'查看文字':'看片段';
- el('view').innerHTML=`<section class="page">${pageHeading('风格库','先看参考片，再决定本期采用哪一种讲法。','style')}
- <div class="two-col style-layout"><section class="card"><div class="style-selector">${field('浏览风格',select('browse-style',available,st.id+'@'+st.version))}</div>
- <div class="hrow space"><h2>${esc(st.name)}</h2><span class="pill">v${esc(st.version)}</span></div>
- <p class="help">${esc(st.description||'')}</p>
- <div class="actions">${current?'<span class="applied">✓ 本工程正在使用</span>':btn('pin-style','用于本工程','primary')}</div>
- <h3>参考素材</h3>${ref.map(r=>`<div class="entry"><span>${esc(r.title||r.id)}</span>${btn('style-ref',label(r),'',r.id)}</div>`).join('')}
- ${st.readiness?'<details class="fold"><summary>本机资源状态</summary><p>'+esc(st.readiness.ready?'基准片指纹已核对 · 可执行原动效 '+st.readiness.executable+' / '+st.readiness.expected:st.readiness.problems.join('，'))+'</p></details>':''}</section>
- <section class="card"><h2>场景模板</h2><p class="help">在剪辑台选中镜头后，可在此设置画面强调的文字和时间。</p>
- ${field('模板',select('scene-template',templates.map(t=>typeof t==='string'?[t,t]:[t.id,t.name||t.title||t.id]),''))}
- <div class="form-grid">${field('事件落点（秒）',input('scene-action','1','number','min="0" step=".1"'))}${field('场景时长（秒）',input('scene-duration','4','number','min=".3" step=".1"'))}</div>${field('强调文字',input('scene-text','','text','placeholder="例如，灯芯亮起"'))}
- <details class="fold"><summary>动作音效</summary>${check('scene-sound','在动作帧上加入音效',s.p.settings.sceneSound??(s.p.mode!=='interview'))}${field('落点音效来源',select('scene-sound-asset',[['','模板自带'],...s.p.assets.filter(a=>a.kind==='audio').map(a=>[a.id,a.name])],''))}</details>
- ${btn('add-scene','在选区加入可编辑模板')}</section></div></section>`;mounted();
+ const body=styleDesk({p:s.p,st,styles:s.styles,available,refs:ref,selected:s.clip,frame:editorProject===s.p.id?playhead():0,clock,field,select,input,check,btn});
+ unbindStyles?.();
+ el('view').innerHTML=`<section class="page style-page">${pageHeading('风格库','浏览参考片，按动作帧试排文字。应用前不会改动时间线。','style')}${body}</section>`;
+ mounted();unbindStyles=mountStyles({p:s.p,st,timecode,sync});
+
 }
 function pictureEvidence(qa){
  const visual=qa.evidence?.visual,coverage=visual?.motionCoverage;
@@ -1229,8 +1222,9 @@ async function runAction(act,id){
  }
  case 'add-scene':{
    if(p.style.id!==s.style.id||p.style.version!==s.style.version)throw Error('请先把该风格用于本工程。');
-   const c=p.timeline.clips.find(c=>c.id===s.clip),start=c?.start||0,duration=Math.round(Number(val('scene-duration'))*frameRate());
-   await proj('/scene',{baseRevision:p.revision,template:val('scene-template'),clipId:c?.id,soundEnabled:el('scene-sound').checked,soundAssetId:val('scene-sound-asset')||undefined,start,duration,actionFrame:start+Math.round(Number(val('scene-action'))*frameRate()),text:val('scene-text'),sourceAssetId:c?.assetId});notice('已生成可编辑图层');return go(p.id,'edit');}
+   const scene=readScene(document,p),problem=sceneProblem(p,scene);
+   if(problem)throw Error(problem);
+   await proj('/scene',scene);notice('已生成可编辑图层');return go(p.id,'edit');}
  case 'settings-save':{
    const accepted=drafts.submitted(formScope('settings'));
    const changes={title:val('set-title'),brief:val('set-brief'),script:val('set-script'),publication:{title:val('pub-title'),emphasis:val('pub-emphasis'),body:val('pub-body'),tags:val('pub-tags').split(/\s+/).filter(Boolean)},settings:{videoMbps:Number(val('set-bitrate')),captionDisplay:val('set-captions'),sourceScope:val('set-scope'),confirmSequence:el('confirm-plan').checked,...reviewSettings({shareFrames:el('share-frames').checked,autoReview:el('auto-review').checked,finalReview:el('final-review').checked}),durationMinSeconds:val('set-min')?Number(val('set-min')):null,durationMaxSeconds:val('set-max')?Number(val('set-max')):null,voiceSelection:val('voice-selection'),musicSelection:val('music-selection'),targetDuration:val('target-length')?Number(val('target-length')):null,voiceMode:val('voice-mode'),narrationAssetId:val('narration'),voiceReferenceAssetId:val('voice-reference'),voiceReferenceText:val('reference-text'),voiceConsent:el('consent').checked,musicAssetId:val('bgm'),musicMode:val('music-mode'),musicEnabled:val('music-mode')!=='none',requireMusic:val('music-mode')==='asset'||val('music-mode')==='original',publishPackage:el('pack').checked,sceneSound:el('project-scene-sound').checked,shareTranscript:el('share-text').checked,cloudEnabled:el('cloud').checked,cloudBudget:Number(val('budget'))}};

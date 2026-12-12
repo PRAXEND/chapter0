@@ -9,7 +9,7 @@ export function trackArtwork() {
   const pending = new Map();
   let tail = Promise.resolve();
   return async function artwork(cache, asset, type, milliseconds) {
-    const wave = type === 'waveform';
+    const wave = type === 'waveform',poster=type==='poster';
     if (wave ? !asset.hasAudio : !['video','image'].includes(asset.kind)) throw fault('素材没有此轨道的预览。',404);
     if (!Number.isSafeInteger(milliseconds) || milliseconds < 0) throw fault('无效的原片时间。');
     const at = wave || asset.kind === 'image' ? 0 : Math.min(Math.round(milliseconds/100)*100, Math.max(0,Math.floor((asset.duration-.12)*1000)));
@@ -25,7 +25,7 @@ export function trackArtwork() {
         const ffmpeg=await requiredTool('ffmpeg');
         const rate=Math.max(32, Math.min(3000, Math.floor(3000000/Math.max(1,asset.duration))));
         const args=wave ? [...inputArgs(asset.path),'-filter_complex','[0:a:0]aformat=channel_layouts=mono,aresample='+rate+',showwavespic=s=1200x38:colors=white:draw=full[v]','-map','[v]'] :
-          [...(at?['-ss',String(at/1000)]:[]),...inputArgs(asset.path),'-map','0:v:0','-vf','scale=112:56:force_original_aspect_ratio=increase,crop=112:56','-q:v','5'];
+          [...(at?['-ss',String(at/1000)]:[]),...inputArgs(asset.path),'-map','0:v:0','-vf',poster?'scale=480:306:force_original_aspect_ratio=decrease':'scale=112:56:force_original_aspect_ratio=increase,crop=112:56','-q:v',poster?'3':'5'];
         await run(ffmpeg,[...ffBase,...args,'-frames:v','1','-threads','1',temp]);
         await rename(temp,file);return file;
       } finally {await rm(temp,{force:true});}

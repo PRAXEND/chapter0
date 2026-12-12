@@ -1,6 +1,6 @@
 import {maxCube} from './color-grade.mjs';
 import {validateMask} from '../www/clip-automation.js';
-import {isLocked} from '../www/tracks.js';
+import {activeClips,isLocked} from '../www/tracks.js';
 import {sourceAt} from '../www/clip-automation.js';
 import {v8Readiness} from './v8-readiness.mjs';
 import {sourceSelection} from './source-selection.mjs';
@@ -138,7 +138,7 @@ export async function startStudio({root=defaultRoot(),port=0,legacyRoot,dependen
       }
       if(parts[0]!=='api'){
         const name=url.pathname==='/'?'index.html':url.pathname.slice(1);
-        const pageFiles=['index.html','app.js','motion-clock.js','timeline-player.js','timeline.js','studio.css','timeline.css','workbench.css','guide.js','guide-data.js','guide-controls.js','control-state.js','clip-automation.js','advanced-inspector.js','advanced-inspector.css','adjustments.js','desk.js','splice.js','workspace.js','tracks.js','track-panel.js','precision.js','monitor-tools.js','monitor-guides.js','plane-editor.js','voice-room.js','voice-input.js','punch-processor.js','envelopes.js','envelope-editor.js','mask-editor.js','frame-tools.js','color-grade.js','color-room.js','caption-room.js','captions.js','library-tools.js','library-room.js','export-model.js','export-room.js','audio-meter.js','clip-rhythm.js','rhythm-room.js','angles.js','camera-room.js','glass.css'];
+        const pageFiles=['index.html','app.js','motion-clock.js','timeline-player.js','timeline.js','studio.css','timeline.css','workbench.css','guide.js','guide-data.js','guide-controls.js','control-state.js','clip-automation.js','advanced-inspector.js','advanced-inspector.css','adjustments.js','desk.js','splice.js','workspace.js','tracks.js','track-panel.js','precision.js','monitor-tools.js','monitor-guides.js','plane-editor.js','voice-room.js','voice-input.js','punch-processor.js','envelopes.js','envelope-editor.js','mask-editor.js','frame-tools.js','color-grade.js','color-room.js','caption-room.js','captions.js','library-tools.js','library-room.js','export-model.js','export-room.js','audio-meter.js','clip-rhythm.js','rhythm-room.js','style-desk.js','angles.js','camera-room.js','glass.css'];
         const helpImage=/^guide\/(new|edit|inspector|advanced|assets|style|settings|deliver|tools|blind)\.jpg$/.test(name);
         if((!pageFiles.includes(name)&&!helpImage)||method!=='GET')throw fault('页面不存在。',404);
         res.setHeader('Content-Type',helpImage?'image/jpeg':name.endsWith('.css')?'text/css; charset=utf-8':name.endsWith('.js')?'text/javascript; charset=utf-8':'text/html; charset=utf-8');
@@ -175,7 +175,15 @@ export async function startStudio({root=defaultRoot(),port=0,legacyRoot,dependen
         if(method==='GET'&&!id)return json(res,await styles.list());
         if(method==='POST'&&['learn','preferences'].includes(id))throw fault('制作风格目录只读。',410);
         if(method==='GET'&&id&&action&&part==='references'){
-          const ref=await styles.getReference(id,action,leaf);if(!ref?.path||ref.verified===false)throw fault('参考文件尚未核验。',404);return await streamFile(req,res,ref.path);
+          const ref=await styles.getReference(id,action,leaf);if(!ref?.path||ref.verified===false)throw fault('参考文件尚未核验。',404);
+          if(url.searchParams.get('view')==='poster'){
+            if(!ref.verified||!/^[a-f0-9]{64}$/.test(ref.sha256)||!['image','video'].includes(ref.kind))
+              throw fault('该参考没有已验证的画面。',404);
+            const at=ref.duration>1?Math.min(2200,Math.floor(ref.duration*180)):0;
+            const image=await artwork(path.join(root,'cache','styles'),ref,'poster',at);
+            return await streamFile(req,res,image);
+          }
+          return await streamFile(req,res,ref.path);
         }
         if(method==='GET'&&id){const style=await styles.get(id,action);return json(res,{...style,readiness:v8Readiness(style)});}
       }
@@ -353,12 +361,45 @@ export async function startStudio({root=defaultRoot(),port=0,legacyRoot,dependen
         if(action==='transcript'&&method==='POST'){const b=await readJson(req);if(!(await audio.audioCapabilities()).transcription){const {prepareMedia}=await import('../scripts/prepare-media.mjs');await prepareMedia('speech',{});}return json(res,await director.transcribe(id,{assetId:b.assetId}));}
         if(action==='restore-sentence'&&method==='POST'){const b=await readJson(req);await director.restoreUtterance(id,b);return json(res,disclose(store.get(id)));}
         if(action==='learn-style'&&method==='POST')throw fault('制作风格目录只读。',410);
-        if(action==='scene'&&method==='POST'){const b=await readJson(req);
+        if(action==='scene'&&(!part||part==='preview')&&!leaf&&parts.length<=5&&method==='POST'){const b=await readJson(req);
           if(b.baseRevision!==p.revision)throw fault('时间线已更新，请重新选择入点。',409);
-          const style=await styles.get(p.style.id,p.style.version);
-          const selected=p.timeline.clips.find(c=>c.id===(b.clipId||p.selection?.clipId) && c.track==='video');
-          const anchor=selected&&b.actionFrame>=selected.start&&b.actionFrame<selected.start+selected.duration?{anchorAssetId:selected.assetId,anchorSourceFrame:Math.round(sourceAt(selected,b.actionFrame-selected.start))}:{};
-          const scene={...b,anchorAssetId:anchor.anchorAssetId,anchorSourceFrame:anchor.anchorSourceFrame,style};
+          const source=part==='preview'&&b.previewStyle?b.previewStyle:p.style;
+          const style=await styles.get(source.id,source.version);
+          const selected=activeClips(p).find(c=>c.id===(b.clipId||p.selection?.clipId)&&c.track==='video'&&!c.hidden&&c.enabled!==false);
+          if(!selected||!Number.isSafeInteger(b.actionFrame)||b.actionFrame<selected.start||b.actionFrame>=selected.start+selected.duration)
+            throw fault('请选择可见画面内的实际动作帧。',422);
+          const asset=p.assets.find(a=>a.id===selected.assetId);
+          const position=sourceAt(selected,b.actionFrame-selected.start);
+          if(!asset||asset.kind==='video'&&(!Number.isFinite(position)||position<0||position>=Math.ceil(asset.duration*p.profile.fps)))
+            throw fault('动作落点超出已登记的素材，请检查所选原片。',422);
+          const scene={...b,style,anchorAssetId:selected.assetId,anchorSourceFrame:asset.kind==='image'?0:Math.floor(position)};
+          if(!(part==='preview'&&b.stage==='source')){
+            if(!Number.isSafeInteger(scene.duration)||scene.start+scene.duration>86400*p.profile.fps)throw fault('场景时长超出工程范围。',422);
+            if(scene.template==='step-reveal'&&!scene.visualSteps?.length&&!scene.followup?.trim())
+              throw fault('请写下分步解释。',422);
+          }
+          if(part==='preview'){
+            const controller=new AbortController(),abort=()=>{if(!res.writableEnded)controller.abort();};
+            res.once('close',abort);
+            try{
+              let frame=b.actionFrame;
+              if(b.stage!=='source'){
+                // Compile into the detached snapshot only. Do not generate or
+                // import sound, write timeline history or create any jobs.
+                const layers=styles.compileScene(scene,p.profile);
+                const hit=b.stage==='end'?layers.at(-1):layers[0];
+                if(!hit)throw fault('该模板没有可预览的图层。');
+                frame=hit.start+Math.min(hit.duration-1,Math.round(p.profile.fps*.32));
+                p.timeline.clips.push(...layers);
+              }
+              if(!Number.isSafeInteger(frame)||frame<0||frame>=86400*p.profile.fps)throw fault('请选择片段内的帧。');
+              const still=await drafts.still(p,frame,controller.signal);
+              const bytes=await readFile(path.join(store.paths(id).cache,'drafts',still.name));
+              if(store.get(id).revision!==p.revision)throw fault('工程已更改，请重试。',409);
+              res.writeHead(200,{'Content-Type':'image/jpeg','Cache-Control':'no-store','X-Frame':String(frame)});
+              return res.end(bytes);
+            }finally{res.off('close',abort);}
+          }
           const result=await compileSceneWithSound(styles,store,p,scene);
           return json(res,disclose(store.apply(id,result.baseRevision,result.clips.map(clip=>({op:'add',clip})),'user')));}
         if(action==='legacy'&&method==='POST'){const b=await readJson(req);const a=await legacy.item(b.projectId,b.itemId);return json(res,await store.addAsset(id,a.path,{...a.source,name:a.name,legacyProject:b.projectId,legacyItem:a.id,legacyStatus:a.status}),201);}
