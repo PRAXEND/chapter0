@@ -15,6 +15,11 @@ let pause=null, observe=null,failUpload=false,progressFeed=null,transcriptFixtur
 window.fetch=async(url,opts)=>{
  const uri=typeof url==='string'?url:new URL(url.url).pathname;
  if(failUpload&&uri.endsWith('/assets')&&opts?.method==='POST'){failUpload=false;return Response.json({error:'模拟临时导入中断'},{status:503});}
+ if(uri==='/api/jobs/ui-progress/direction'&&progressFeed){
+   const pending=progressFeed.reply;progressFeed.sent.push(JSON.parse(opts.body));
+   if(pending)await pending;
+   return Response.json(progressFeed.job);
+ }
  if(progressFeed&&uri===progressFeed.path&&(!opts?.method||opts.method==='GET')){progressFeed.reads++;return Response.json([progressFeed.job]);}
  if(transcriptFixture&&uri===transcriptFixture.path){
    // Inject a deterministic pair of timecoded lines only. The copy, edit,
@@ -187,7 +192,7 @@ try{
  truth(el('player')===player&&el('monitor-seek').value===paused&&!document.querySelector('.sidebar').inert,'真实播放和暂停帧跨尺寸切换连续，返回后恢复侧栏操作');
  ok('竖版实片在放大预览定位第 17 帧、播放、还原和暂停后保持位置');
  const event=n=>({at:String(n),message:'步骤 '+n+' · '+ '核对动作与剪辑记录。'.repeat(6)});
- const job={id:'ui-progress',kind:'produce',creativeEngine:'codex',status:'running',events:Array.from({length:120},(_,i)=>event(i))};
+ const job={id:'ui-progress',kind:'produce',creativeEngine:'codex',phase:'creative',status:'running',events:Array.from({length:120},(_,i)=>event(i))};
  progressFeed={path:'/api/projects/'+b.id+'/jobs',job,reads:0};
  const list=()=>document.querySelector('#activity .log');
  await wait(()=>list()?.children.length===120);
@@ -207,7 +212,36 @@ try{
  log.scrollTop=markerTop()+log.scrollTop+4;job.status='done';
  await wait(()=>el('activity').querySelector('.pill').textContent==='已完成');
  truth(Math.abs(markerTop()-offset)<1,'切换完成状态保留进度阅读位置');
- progressFeed=null;ok('进度轮询、消息滚动和完成状态保留阅读行，停在底部时自动跟随');
+ ok('进度轮询、消息滚动和完成状态保留阅读行，停在底部时自动跟随');
+ await wait(()=>!el('activity').querySelector('.latest-event').hidden,'返回最新消息');
+ el('activity').querySelector('.latest-event').click();truth(bottom(),'跳到最新消息');
+ job.status='running';progressFeed.sent=[];
+ await wait(()=>el('activity').querySelector('.pill').textContent==='制作中','运行中指令');
+ {
+   const at=(n,key)=>{
+     input('monitor-seek',String(n));
+     document.querySelector('[data-tl='+key+']').click();
+   };
+   at(10,'markIn');await Promise.resolve();at(21,'markOut');await wait(()=>el('direction-target').value==='range','设置入出点');
+   truth(el('direction-target').value==='range','选择入出点为改稿位置');
+   input('instruction','修改标记范围');
+   el('instruction').dispatchEvent(new KeyboardEvent('keydown',{key:'Enter',bubbles:true,metaKey:true}));
+   await wait(()=>progressFeed.sent.length>0&&el('instruction').value==='','成功后收起已发送的文字');
+   const sent=progressFeed.sent[0];
+   truth(sent.selection.fromFrame===10&&sent.selection.toFrame===22&&sent.selection.scope==='range'&&sent.baseRevision===sent.selection.revision,'时间码传递含出点');
+   document.querySelector('[data-tl=clearRange]').click();await Promise.resolve();
+   input('clip-picker','monitor-source');document.querySelector('[data-pane=conversation]').click();
+   truth(el('direction-target').value==='clip','选中片段定位');
+   input('instruction','改选中的镜头');
+   let done;progressFeed.reply=new Promise(r=>{done=r;});
+   click('direct');await wait(()=>progressFeed.sent.length===2,'当前方向续写');
+   input('instruction','在等待时输入的下一条');done();
+   await wait(()=>!button('direct').hasAttribute('aria-busy'),'下一条草稿显示');
+   truth(progressFeed.sent[1].selection.clipId==='monitor-source'&&el('instruction').value==='在等待时输入的下一条','切换选中镜头时发送新定位并保留后写的文字');
+   input('instruction','');
+   ok('入出点或片段随指令提交、快捷发送和未发草稿保护');
+ }
+ progressFeed=null;
  const projectNow=()=>request('/api/projects/'+b.id);
  const tool=key=>document.querySelector('[data-tl="'+key+'"]');
  const version=()=>Number(document.querySelector('.tl-heading small').textContent.slice(1));

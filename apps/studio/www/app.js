@@ -84,6 +84,8 @@ const gate=actionGate();
 const formScope=(tab,clip=s.clip,style=s.style)=>JSON.stringify([s.p?.id||'new',tab,tab==='clip'?clip:tab==='style'?style?.id+'@'+style?.version:null]);
 const drafts=formDrafts(document,n=>{
   if(!s.p||!n.closest('#view')||n.closest('.timeline,.monitor,#activity,#clip-automation,.bin-search'))return null;
+  if(n.id==='direction-target')return null;
+  if(n.id==='instruction')return formScope('direction');
   if(n.closest('#inspect'))return formScope('clip');
   if(n.id==='choose-delivery'||n.id==='browse-style'||n.id==='placement'||n.id==='clip-picker')return null;
   if(n.closest('#source-choices'))return formScope('sources|'+(resultChoices.get(s.p.id)?.query||''));
@@ -480,10 +482,37 @@ function mountTimeline(p){
         }});
     },root:document.querySelector('section.timeline'),p,view:editorView,title:clipTitle,
     seek,select:(id,focus)=>s.p?.id===p.id&&s.tab==='edit'?pickClip(id,focus).catch(onError):null,commit:edit,action:timelineAction,player:()=>transport,
+    rangeChanged:marked=>{editorView.targetMode=marked?'range':null;updateTarget();},
     report:onError,history:()=>proj('/history')});
+  updateTarget();
+}
+function updateTarget(){
+  const select=el('direction-target'),p=s.p;
+  if(!select||!p||!editorView)return;
+  const clip=p.timeline.clips.find(c=>c.id===s.clip),{inFrame,outFrame}=editorView;
+  const range=inFrame!=null&&outFrame!=null,mode=editorView.targetMode||(clip?'clip':range?'range':'project');
+  const tc=n=>timecode(n,p.profile.fps).replace(/^00:/,'');
+  const name=clip?clipTitle(clip).slice(0,54):'';
+  const entries=[['project','整个工程',true],['clip',clip?'片段 · '+name:'先选一个片段',!!clip],
+    ['range',range?'入出点 · '+tc(inFrame)+' – '+tc(outFrame):'先标入点和出点',range]];
+  const signature=JSON.stringify([entries,mode]);
+  if(select.signature!==signature){
+    select.replaceChildren(...entries.map(([value,label,ok])=>{
+      const item=new Option(label,value);item.disabled=!ok;return item;
+    }));
+    select.value=mode;select.signature=signature;
+  }
+  const target=mode==='clip'?clip&&{scope:mode,clipId:clip.id,fromFrame:clip.start,toFrame:clip.start+clip.duration}:
+    mode==='range'?range&&{scope:mode,fromFrame:inFrame,toFrame:outFrame+1}:{scope:'project'};
+  select.onchange=()=>{editorView.targetMode=select.value;updateTarget();};
+  select.title=target?(mode==='clip'?name+' · '+tc(clip.start)+' – '+tc(clip.start+clip.duration-1)+'。':'')+
+    '向 Codex 说明改稿位置。需要保护的片段请另行锁定。':'原选区已改变，请重新选择改稿位置。';
+  select.parentElement.classList.toggle('missing',!target);
+  select.parentElement.hidden=!p.timeline.clips.length&&!!target;
+  return target?{...target,revision:p.revision}:null;
 }
 function directorActions(active,clips){
-  return `<div class="actions">${btn('direct',active?'告诉 Codex 新的方向':clips.length?'用 Codex 改稿':'用 Codex 剪辑','primary')}</div>
+  return `<div class="actions"><kbd title="发送本次要求">⌘ ↵</kbd>${btn('direct',active?'告诉 Codex 新的方向':clips.length?'用 Codex 改稿':'用 Codex 剪辑','primary')}</div>
   ${active?'':'<details><summary>本地粗剪</summary><p class="help">按素材与脚本生成草稿。需要按风格选镜、设计强调或检查画面时，请用 Codex 剪辑。</p>'+btn('local','生成本地草稿')+'</details>'}`;
 }
 function setMonitorProfile(profile){
@@ -584,8 +613,11 @@ function drawEdit(){
   <button type="button" data-pane="mixer">${icon('sound')}混音</button>
   <button class="guide-link" aria-label="剪辑台操作说明" title="剪辑台操作说明" data-guide="edit">?</button></div>
   <div class="card director" data-panel="conversation">
-  <div class="compose">${field('本次要求',area('instruction','',3,'例如，把选中镜头换成操作特写，旁白保留。'))}</div>
-  <div id="director-actions">${directorActions(active,clips)}</div>
+  <div class="compose">
+    <label class="direction-scope">${icon('target')}<select id="direction-target" aria-label="随指令发送的改稿位置"></select></label>
+    <textarea id="instruction" rows="3" maxlength="10000" aria-label="本次要求" placeholder="${clips.length?'告诉 Codex 要怎么改…':'描述这条片的内容和节奏…'}"></textarea>
+    <div id="director-actions">${directorActions(active,clips)}</div>
+  </div>
   <div id="activity"></div></div>
   <div id="mixer" data-panel="mixer"></div><div id="inspect" data-id="${esc(chosen?.id)}" data-panel="properties">${inspector(chosen)}</div></aside>
   <div id="deck-grip" tabindex="0" role="separator" aria-label="调整时间线高度，双击还原" aria-orientation="horizontal"></div>
@@ -606,6 +638,11 @@ function drawEdit(){
     }
   });
   mountTimeline(p);
+  el('instruction').onkeydown=e=>{
+    if(!e.isComposing&&!e.repeat&&e.key==='Enter'&&(e.metaKey||e.ctrlKey)){
+      e.preventDefault();el('director-actions').querySelector('[data-act=direct]')?.click();
+    }
+  };
   transport=createTimelinePlayer({project:p,jobs:s.jobs,quality:displayOptions().preview,
     range:()=>editorView.loop?[editorView.inFrame??0,editorView.outFrame]:null,video:el('player'),frame:editorView.frame,
     onFrame:f=>{sampleAfterScrub();if(editorView?.pane==='mixer')meterFrame(el('mixer'),f);if(trialRequest||trialDelay){clearTrial();trialDelay=null;}el('monitor-seek').value=f;
@@ -668,11 +705,20 @@ async function timelineAction(act,id){
   if(act==='remove')return runAction(act,id);
 }
 function activity(j){
-  if(!j)return '<p class="help">可以在这里查看制作进度、暂停任务并继续改稿。</p>';
-  return `<div class="hrow space"><strong>${esc(['produce','revise'].includes(j.kind)?(j.creativeEngine==='local'?'本地粗剪进度':j.creativeEngine==='codex'?'Codex 剪辑进度':'剪辑进度'):j.kind==='preview'?'预览进度':'导出进度')}</strong><span class="pill">${statusLabels[j.status]||j.status}</span></div>
-  ${j.status==='running'?'<progress></progress>':''}<ul class="log" tabindex="0" aria-label="剪辑进度记录"></ul>${j.error?'<p class="feedback">'+esc(j.error)+'</p>':''}
+  const mark=`<span class="session-signal" aria-hidden="true">${'<i></i>'.repeat(5)}</span>`;
+  if(!j){
+    const cfg=s.p?.settings||{},text=cfg.shareFrames?'已开启抽帧分享':'画面保留在本机';
+    return `<div class="session-welcome">${mark}<strong>${s.p?.timeline.clips.length?'从当前时间线继续':'准备开始剪辑'}</strong>
+      <p>${text} · ${cfg.shareTranscript?'允许分享转录':'转录不分享'}</p>
+      <button type="button" data-act="tab" data-id="settings">查看工程设置 ${icon('settings')}</button></div>`;
+  }
+  const title=['produce','revise'].includes(j.kind)?(j.creativeEngine==='local'?'本地粗剪进度':j.creativeEngine==='codex'?'Codex 剪辑进度':'剪辑进度'):j.kind==='preview'?'预览进度':'导出进度';
+  const toggle=['running','queued'].includes(j.status)?btn('pause','暂停','',j.id):'';
+  return `<div class="session-heading" data-phase="${esc(j.status)}">${mark}<strong>${title.startsWith('Codex ')?'<span>Codex </span>'+title.slice(6):title}</strong><span class="pill">${esc(statusLabels[j.status]||j.status)}</span>${toggle}</div>
+  <div class="log-wrap"><ul class="log" tabindex="0" aria-label="剪辑进度记录"></ul>
+    <button type="button" class="latest-event" hidden>${icon('down')}最新消息</button></div>${j.error?'<p class="feedback">'+esc(j.error)+'</p>':''}
   ${j.status==='awaiting-plan'&&j.approval?'<ol>'+j.approval.beats.map(b=>'<li>'+esc(s.p.assets.find(a=>a.id===b.assetId)?.name||b.assetId||'')+' · '+esc(String(b.sourceStart??0))+' 至 '+esc(String(b.sourceEnd??'由实际片长决定'))+' 秒 · '+esc(b.narration||'')+'</li>').join('')+'</ol><details><summary>查看完整分镜、源区间和动效</summary><pre>'+esc(JSON.stringify(j.approval.beats,null,2))+'</pre></details>'+btn('approve-plan','确认这版分镜并继续','primary',j.id)+btn('replan','重新拟定分镜','',j.id):''}
-  ${['running','queued'].includes(j.status)?btn('pause','暂停','',j.id):['paused','failed'].includes(j.status)?btn('resume','检查后续作','',j.id):''}`;
+  ${['paused','failed'].includes(j.status)?btn('resume','检查后续作','',j.id):''}`;
 }
 function logPosition(log){
   const end=log.scrollHeight-log.clientHeight-log.scrollTop<=2;
@@ -698,6 +744,11 @@ function updateActivity(job){
     log=host.querySelector('.log');if(!log)return;
     if(previous){log.replaceWith(previous);log=previous;}
     log.dataset.job=job.id;
+    const latest=host.querySelector('.latest-event');
+    latest.onclick=()=>{
+      log.scrollTop=log.scrollHeight;latest.hidden=true;log.focus({preventScroll:true});
+    };
+    log.onscroll=()=>{latest.hidden=log.scrollHeight-log.scrollTop-log.clientHeight<=2;};
   }
   if(!log)return;
   const events=job.events||[],old=log.events||[];
@@ -711,7 +762,7 @@ function updateActivity(job){
     const row=document.createElement('li');row.textContent=event.message;
     row.eventKey=JSON.stringify([event.at,event.message]);added.append(row);
   }
-  log.append(added);log.events=events;restoreLogPosition(log,position);
+  log.append(added);log.events=events;restoreLogPosition(log,position);log.onscroll?.();
 }
 function inspector(c){
   if(!c)return '<p class="help">选择片段可修剪、锁定或调整声音。拖动时间线上的片段可移动起点。</p>';
@@ -782,6 +833,8 @@ let selectionWrite=Promise.resolve();
 async function pickClip(id,seek=true){
   const projectId=s.p.id,c=s.p.timeline.clips.find(c=>c.id===id);if(!c&&id!==null)return;
   clearTrial();drafts.capture();s.clip=id;
+  if(id&&editorView?.targetMode==='clip')editorView.targetMode=null;
+  updateTarget();
   timeline?.choose(id);
   if(el('inspect')){
     if(c)showPane(editorView,'properties');
@@ -840,17 +893,21 @@ document.addEventListener('change',e=>{
 async function startJob(kind,engine,extra={}){
   const p=s.p,active=activeJob(s.jobs),typed=val('instruction').trim();
   const message=active?typed:typed||p.brief;
-  const c=p.timeline.clips.find(c=>c.id===s.clip);
-  const selection=c?{clipId:c.id,fromFrame:c.start,toFrame:c.start+c.duration}:undefined;
+  const directing=['revise','produce'].includes(kind)&&engine==='codex';
+  const selection=directing?updateTarget():undefined;
+  if(directing&&selection===null)throw Error('原选区已改变，请重新选择改稿位置。');
+  const accepted=directing&&typed?drafts.submitted(formScope('direction')):null;
   if(active&&['revise','produce'].includes(kind)){
     if(!typed)throw Error('输入这次新的剪辑要求。');
     if(active.status==='pausing')throw Error('正在保存暂停进度。');
-    await api('/api/jobs/'+active.id+'/direction',{engine,message,selection});
-    const jobs=await projectApi(p.id,'/jobs');
+    const result=await api('/api/jobs/'+active.id+'/direction',{engine,message,selection,baseRevision:p.revision});
+    accepted?.();
+    const jobs=await projectApi(p.id,'/jobs').catch(()=>[result,...s.jobs.filter(j=>j.id!==active.id&&j.id!==result.id)]);
     if(projectPage(p)){s.jobs=jobs;draw();notice('已保存新的制作方向');}return;
   }
   const intent={kind,engine,message,...(selection&&{selection}),...extra};
   const j=await postIntent('/api/projects/'+p.id+'/jobs',{...intent,baseRevision:p.revision},intent);
+  accepted?.();
   if(projectPage(p)){s.jobs=[j,...s.jobs.filter(job=>job.id!==j.id)];draw();notice('已加入制作队列');}
 }
 function factList(p){

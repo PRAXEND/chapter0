@@ -94,3 +94,33 @@ test('a spoken change during local export starts an actual creative revision on 
   assert.equal(actual.engine,'codex');assert.equal(actual.message,'保留原声，改成特写');
   assert.equal(store.getJob(job.id).status,'paused');assert.equal(newJob.revision,2);
 });
+
+test('a live direction keeps its scoped target and an uncertain receipt never starts another creative task',async t=>{
+  const root=await mkdtemp(path.join(os.tmpdir(),'vs-steering-'));
+  const store=createStore(root);
+  const base=store.create({mode:'script',title:'剪点'});
+  const p=store.apply(base.id,base.revision,[{op:'add',clip:{id:'line',track:'caption',text:'测试',start:0,duration:30}}]);
+  const ready=Promise.withResolvers(),calls=[];
+  let runs=0;
+  const director={async run(id,{signal}){
+    runs++;ready.resolve();
+    await new Promise((_,reject)=>signal.addEventListener('abort',()=>reject(signal.reason),{once:true}));
+  },async steer(id,args){
+    calls.push(args);
+    if(calls.length===1)throw Object.assign(Error('未确认'),{status:409});
+  }};
+  const queue=createQueue({store,director,media:{},reviewProject(){}});
+  t.after(async()=>{await queue.close();store.close();await rm(root,{force:true,recursive:true});});
+  const original=queue.enqueue(p.id,'revise',{message:'初稿',engine:'codex',baseRevision:p.revision,selection:{scope:'clip',clipId:'line'}});
+  await ready.promise;
+  const selected={scope:'range',fromFrame:11,toFrame:22,revision:p.revision};
+  const direction={message:'修改这一段',selection:selected,baseRevision:p.revision};
+  await assert.rejects(queue.redirect(original.id,{...direction,baseRevision:1}),e=>e.status===409);
+  await assert.rejects(queue.redirect(original.id,direction),/未确认/);
+  const before=store.getJob(original.id);
+  assert.equal(before.status,'running');assert.equal(before.input.selection.clipId,'line');assert.equal(before.input.message,'初稿');
+  const confirmed=await queue.redirect(original.id,direction);
+  assert.equal(confirmed.status,'running');assert.equal(confirmed.id,original.id);assert.match(confirmed.input.message,/修改这一段/);
+  assert.deepEqual(confirmed.input.selection,{...selected,fps:p.profile.fps});
+  assert.equal(runs,1);assert.equal(calls.length,2);assert.equal(store.listJobs(p.id).length,1);
+});

@@ -1,3 +1,4 @@
+import {editTarget} from './edit-target.mjs';
 import {lanesOf,groupsOf,isLocked,outputView} from '../www/tracks.js';
 import {requestedDurationRange} from './duration.mjs';
 import {contentStage} from '../www/motion-clock.js';
@@ -952,7 +953,7 @@ export function createDirector(deps) {
       message: verified ? '已核对风格参考、已用原素材和本片选定的实际合成画面。' : '候选完成，视觉证据有待复核。',
     };
   }
-  async function steer(id, { jobId, message } = {}) {
+  async function steer(id, { jobId, message, selection } = {}) {
     const text = typeof message === 'string' ? message.trim() : '';
     if (!text || text.length > 12000)
       throw Object.assign(new Error('请输入 1 到 12000 字的改稿方向。'), { status: 422 });
@@ -964,11 +965,17 @@ export function createDirector(deps) {
     const p = await store.get(id);
     if (p.threadId !== job.threadId || p.directorState?.turnId !== job.turnId || p.directorState?.jobId !== jobId)
       throw inactive();
+    const focus=editTarget(p,selection);
+    if(job.steering)throw Object.assign(Error('上一条方向还在确认，请稍后再发送。'),{status:409});
+    const prompt=focus?text+'\n用户当前定位（工程帧，结束帧不含在内）。请以本次定位为准，先读取最新工程。\n'+JSON.stringify(focus):text;
+    job.steering=true;
     try {
-      return await client.steer(job.threadId, job.turnId, text);
+      const receipt=await client.steer(job.threadId, job.turnId, prompt);
+      if(focus&&active.get(id)===job&&!job.signal?.aborted)job.updateTarget?.(focus,text);
+      return receipt;
     } catch (error) {
-      throw Object.assign(new Error('新指令未获原轮次确认。' + error.message), { status: 409 });
-    }
+      throw Object.assign(new Error('新指令未获原轮次确认，已保留原任务。' + error.message), { status: 409 });
+    } finally {job.steering=false;}
   }
   async function runProject(
     id,
@@ -976,6 +983,7 @@ export function createDirector(deps) {
   ) {
     signal?.throwIfAborted();
     let p = await store.get(id);
+    let targetMessage=message;
     const local = engine === 'local' || (!engine && p.settings?.engine === 'local');
     if(reviewCandidate && (kind!=='revise'||local))throw Error('首版自审需要使用 Codex 的独立改稿任务。');
     const candidate=reviewCandidate?await openCandidate(deps,p,reviewCandidate,signal):null;
@@ -1457,11 +1465,11 @@ export function createDirector(deps) {
           throw Error('当前已有剪辑。请明确选择 append、replace-range 或 replace-all；原版本可回看。');
         if(kind==='revise'&&!candidate){
           const selected=selection||current.selection;
-          const whole=/(?:整片|整套|全片|重剪全|重新编排全|whole film|entire (?:cut|film))/i.test(message);
+          const whole=(!selected?.scope||selected.scope==='project')&&/(?:整片|整套|全片|重剪全|重新编排全|whole film|entire (?:cut|film))/i.test(targetMessage);
           if(operation==='replace-all'&&!whole)throw Error('本次改稿限于已有选段，可用 replace-range 或逐轨编辑。');
           const selectedClip=selected?.clipId&&current.timeline.clips.find(c=>c.id===selected.clipId);
           const lo=selected?.fromFrame??selectedClip?.start, hi=selected?.toFrame??(selectedClip&&selectedClip.start+selectedClip.duration);
-          if(selected&&!whole && (operation!=='replace-range'||!Number.isInteger(lo)||!Number.isInteger(hi)||args.fromFrame<lo||args.toFrame>hi))
+          if(selected&&selected.scope!=='project'&&!whole && (operation!=='replace-range'||!Number.isInteger(lo)||!Number.isInteger(hi)||args.fromFrame<lo||args.toFrame>hi))
             throw Error('请在用户的选区内重新编排。');
         }
         const beats = (args.beats || []).map((b) => {
@@ -1665,7 +1673,10 @@ export function createDirector(deps) {
           await store.setMeta(id,{candidateInspection:candidateRecord('reviewing')});
         }
         await remember();
-        Object.assign(active.get(id), { threadId, turnId });
+        Object.assign(active.get(id), {threadId,turnId,updateTarget(focus,text){
+          selection=focus;
+          targetMessage=text;
+        }});
         emit('progress', existingTurnId ? '已重新连接原 Codex 轮次。' : 'Codex 已开始处理本工程。');
       },
     });

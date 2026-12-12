@@ -54,7 +54,7 @@ export function trackRows(clips) {
   return {rows,count:Math.max(1,ends.length)};
 }
 const control=(id,name,sign,extra='')=>'<button type="button" data-tl="'+id+'" title="'+name+'" aria-label="'+name+'" '+extra+'>'+icon(id)+(icon(id)?'<span class="tool-title">'+sign+'</span>':sign)+'</button>';
-export function timelineView({record,root,p,view,title,seek,select,commit,action,player,report,history}) {
+export function timelineView({record,root,p,view,title,seek,select,commit,action,player,report,history,rangeChanged}) {
   const fps=p.profile.fps,clips=p.timeline.clips,byId=new Map(clips.map(c=>[c.id,c])),assets=new Map(p.assets.map(a=>[a.id,a]));
   const lanes=lanesOf(p),density=displayOptions().density;
   const locked=c=>isLocked(p,c),outputs=new Map(activeClips(p).map(c=>[c.id,c]));
@@ -604,6 +604,7 @@ export function timelineView({record,root,p,view,title,seek,select,commit,action
       if(b<=a)view.loop=false;
       if(id==='loop')view.loop=!view.loop;
       ticks();controls();
+      if(id!=='loop')rangeChanged?.(view.inFrame!=null&&view.outFrame!=null);
       if(view.loop&&id==='loop'&&!player()?.playing)return player()?.play();
       return;
     }

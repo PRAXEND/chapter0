@@ -531,7 +531,9 @@ test('a new direction goes only to the active project job after its Codex turn r
     release = Promise.withResolvers(),
     started = Promise.withResolvers(),
     finish = Promise.withResolvers();
+  p.timeline.clips.push({id:'current',start:5,duration:75,track:'video',assetId:'picture'});
   const received = [];
+  let readContext;
   deps.client = {
     account: async () => ({ connected: true }),
     thread: async () => 'project-chat',
@@ -540,7 +542,8 @@ test('a new direction goes only to the active project job after its Codex turn r
       received.push([threadId, turnId, text]);
       return { turnId };
     },
-    runTurn: async ({ onStart }) => {
+    runTurn: async ({ onStart, tool }) => {
+      readContext=async()=>JSON.parse((await tool({tool:'studio_context',arguments:{}})).contentItems[0].text);
       waiting.resolve();
       await release.promise;
       await onStart('active-turn');
@@ -561,6 +564,18 @@ test('a new direction goes only to the active project job after its Codex turn r
   await assert.rejects(d.steer(p.id, { ...options, message: '  ' }), (e) => e.status === 422);
   assert.deepEqual(await d.steer(p.id, options), { turnId: 'active-turn' });
   assert.deepEqual(received, [['project-chat', 'active-turn', '换成黄色']]);
+  const selection={scope:'range',fromFrame:17,toFrame:60,revision:p.revision};
+  await assert.rejects(d.steer(p.id,{...options,selection:{...selection,revision:0}}),e=>e.status===409);
+  await assert.rejects(d.steer(p.id,{...options,selection:{...selection,toFrame:81}}),/可播放/);
+  assert.equal(received.length,1);
+  await d.steer(p.id,{...options,selection:{...selection,path:'/local/private/file.mov'}});
+  assert.deepEqual((await readContext()).selection,{...selection,fps:25});
+  assert.ok(!received.at(-1)[2].includes('/local/private'));
+  assert.deepEqual(JSON.parse(received.at(-1)[2].split('\n').at(-1)),{...selection,fps:25});
+  await d.steer(p.id,{...options,selection:{clipId:'current'}});
+  assert.deepEqual((await readContext()).selection,{scope:'clip',revision:p.revision,fps:25,clipId:'current',fromFrame:5,toFrame:80});
+  await d.steer(p.id,{...options,selection:{scope:'project'}});
+  assert.deepEqual((await readContext()).selection,{scope:'project',revision:p.revision,fps:25});
   finish.resolve();
   await running;
   await assert.rejects(d.steer(p.id, options), (e) => e.status === 409);

@@ -1848,3 +1848,60 @@ html .control-highlight {outline:2px solid var(--glow)!important;outline-offset:
  #guide-nav h3 {display:none}
  #guide-nav button {flex:0 0 auto;width:auto;margin:0 3px}
 }
+
+/* Keep the live cut and its reply composer in separate scroll regions. */
+.workspace .director {gap:10px;padding:12px 2px 2px}
+.workspace .director .compose {position:relative;flex-shrink:0;display:flex;flex-direction:column;gap:4px;padding:8px 9px 6px;border-radius:17px;background:var(--well);box-shadow:inset 0 0 0 1px var(--edge),0 1px 0 #ffffff09}
+.workspace .director .compose:focus-within {box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--glow) 50%,transparent),0 0 0 3px var(--highlight)}
+.workspace .director #instruction {width:100%;font-size:13px;line-height:1.5;resize:vertical;min-height:48px;max-height:150px;box-shadow:none;outline:0;border:0;border-radius:0;background:none;padding:5px 4px}
+.direction-scope:not([hidden]) {align-self:flex-start;display:flex;align-items:center;gap:2px;border-radius:9px;background:var(--film);padding-left:6px;max-width:100%;color:var(--glow);box-shadow:inset 0 0 0 1px var(--edge)}
+.direction-scope .glyph {width:13px;height:13px;flex:none}
+.direction-scope.missing {color:var(--attention)}
+.workspace .direction-scope select {box-shadow:none;background:transparent;border:0;color:inherit;font-size:11px;font-weight:510;text-overflow:ellipsis;white-space:nowrap;min-width:0;width:auto;min-height:23px;padding:1px 3px}
+.workspace .director #director-actions {position:static;padding:0;background:none}
+.workspace .director .actions {align-items:center;gap:8px;justify-content:space-between;display:flex;flex-wrap:nowrap}
+#director-actions kbd {font:500 11px var(--ui);color:var(--muted);letter-spacing:.05em;white-space:nowrap;margin-left:5px}
+.workspace .director .actions>button.primary {flex:none;min-height:31px;width:auto;max-width:calc(100% - 40px);border-radius:16px;padding:6px 15px;font-size:12px}
+.workspace .director #director-actions details {padding:6px 5px 1px;margin-top:6px;border-top:1px solid var(--edge)}
+.workspace #activity {min-height:0;flex:1;display:flex;flex-direction:column;gap:7px;padding:0 2px}
+.workspace #activity>* {flex-shrink:0}
+.workspace #activity .session-heading {display:flex;align-items:center;gap:7px;white-space:nowrap;padding-inline:2px}
+.session-heading strong {font-size:13px;font-weight:555;min-width:0;text-overflow:ellipsis;overflow:hidden}
+.session-heading .pill {margin-left:auto;background:none;padding:1px;color:var(--subtle);font-size:11px;border:0;box-shadow:none}
+.session-heading[data-phase=running] .pill {color:var(--glow)}
+.workspace .session-heading button {font-size:11px;min-height:23px;padding:3px 9px;border-radius:12px}
+.session-signal {width:21px;height:21px;display:inline-flex;justify-content:center;align-items:center;gap:2px;flex-shrink:0;color:var(--glow)}
+.session-signal i {width:2px;background:currentColor;height:25%;border-radius:2px}
+.session-signal i:nth-child(2){height:53%;animation-delay:-.14s}
+.session-signal i:nth-child(3){height:84%;animation-delay:-.24s}
+.session-signal i:nth-child(4){height:44%;animation-delay:-.34s}
+.session-signal i:nth-child(5){height:32%;animation-delay:-.51s}
+@media(prefers-reduced-motion:no-preference){
+ .session-heading[data-phase=running] .session-signal i {animation-name:voice-breathe;animation-duration:1.45s;animation-iteration-count:infinite;animation-direction:alternate;animation-timing-function:ease-in-out}
+}
+@keyframes voice-breathe {0%,15% {transform:scaleY(.55)}72%,100% {transform:scaleY(1.1)}}
+.session-welcome {text-align:center;margin:auto;display:flex;flex-direction:column;align-items:center;gap:7px}
+.session-welcome .session-signal {border-radius:15px;background:var(--highlight);padding:11px;width:47px;height:47px}
+.session-welcome strong {font-size:14px;font-weight:545}
+.session-welcome p {margin:0;color:var(--subtle);font-size:12px}
+.workspace .session-welcome button {font-size:11px;background:none;box-shadow:none;border:none;color:var(--glow)}
+.workspace #activity .log-wrap {position:relative;min-height:62px;flex:1;display:flex;flex-direction:column}
+.workspace #activity .log {flex:1;min-height:60px;max-height:none;margin:1px 0 0;overscroll-behavior:contain}
+.workspace #activity .log li {padding-left:22px;line-height:1.55;font-size:12px;overflow-wrap:anywhere}
+.workspace #activity .log li:before {left:9px}
+.workspace #activity .log li:not(:last-child):after {left:11px}
+.workspace #activity .log li:last-child::before {box-shadow:0 0 0 4px var(--highlight),0 0 7px var(--glow)}
+.workspace #activity .latest-event {position:absolute;bottom:3px;right:10px;border-radius:15px;min-height:26px;padding:2px 11px;background:var(--solid);color:var(--glow);box-shadow:var(--rim),0 3px 12px #0003;font-size:11px}
+.workspace #activity:has(ol,.feedback) {flex:auto;min-height:max-content}
+.workspace #activity:has(ol,.feedback) .log {flex:none;max-height:105px}
+@media(max-height:768px){
+ .workspace .director {gap:6px;padding-top:8px}
+ .workspace .director #instruction {height:53px;min-height:42px}
+ .workspace .director .compose {gap:1px;padding:6px}
+ .workspace .director #director-actions details {padding-top:3px;margin-top:4px}
+ .session-welcome {gap:4px}.session-welcome .session-signal {display:none}
+}
+
+
+.workspace .session-heading {container-type:inline-size}
+@container (max-width:224px) {.session-heading strong>span {display:none}}
