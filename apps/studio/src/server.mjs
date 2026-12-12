@@ -20,6 +20,7 @@ import {voiceLibrary} from './voices.mjs';
 import {createReadStream} from 'node:fs';
 import {readFile,writeFile,mkdir,rm,stat,readdir,realpath,open} from 'node:fs/promises';
 import {workspaceOptions} from '../www/workspace.js';
+import {waveLimit} from './recorded-wave.mjs';
 import {planeImage,followPoint} from './source-plane.mjs';
 import {validFraming} from './framing.mjs';
 import {deriveClip} from './derived-media.mjs';
@@ -121,6 +122,7 @@ export async function startStudio({root=defaultRoot(),port=0,legacyRoot,dependen
       if(req.headers.origin&&req.headers.origin!==origin)throw fault('请求来源无效。',403);
       const url=new URL(req.url,origin);
       res.setHeader('X-Content-Type-Options','nosniff');res.setHeader('Referrer-Policy','no-referrer');
+      res.setHeader('Permissions-Policy','camera=(), microphone=(self), display-capture=()');
       res.setHeader('Content-Security-Policy',"default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; media-src 'self' blob:; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'");
       const method=req.method;
       if(url.pathname.startsWith('/open/')&&method==='GET'&&!opened&&equal(url.pathname.slice(6),token)){
@@ -135,7 +137,7 @@ export async function startStudio({root=defaultRoot(),port=0,legacyRoot,dependen
       }
       if(parts[0]!=='api'){
         const name=url.pathname==='/'?'index.html':url.pathname.slice(1);
-        const pageFiles=['index.html','app.js','motion-clock.js','timeline-player.js','timeline.js','studio.css','timeline.css','workbench.css','guide.js','guide-data.js','guide-controls.js','control-state.js','clip-automation.js','advanced-inspector.js','advanced-inspector.css','adjustments.js','desk.js','splice.js','workspace.js','tracks.js','track-panel.js','precision.js','monitor-tools.js','monitor-guides.js','plane-editor.js','envelopes.js','envelope-editor.js','mask-editor.js','frame-tools.js','color-grade.js','color-room.js','caption-room.js','captions.js','library-tools.js','library-room.js','export-model.js','export-room.js','audio-meter.js','angles.js','camera-room.js','glass.css'];
+        const pageFiles=['index.html','app.js','motion-clock.js','timeline-player.js','timeline.js','studio.css','timeline.css','workbench.css','guide.js','guide-data.js','guide-controls.js','control-state.js','clip-automation.js','advanced-inspector.js','advanced-inspector.css','adjustments.js','desk.js','splice.js','workspace.js','tracks.js','track-panel.js','precision.js','monitor-tools.js','monitor-guides.js','plane-editor.js','voice-room.js','voice-input.js','punch-processor.js','envelopes.js','envelope-editor.js','mask-editor.js','frame-tools.js','color-grade.js','color-room.js','caption-room.js','captions.js','library-tools.js','library-room.js','export-model.js','export-room.js','audio-meter.js','angles.js','camera-room.js','glass.css'];
         const helpImage=/^guide\/(new|edit|inspector|advanced|assets|style|settings|deliver|tools|blind)\.jpg$/.test(name);
         if((!pageFiles.includes(name)&&!helpImage)||method!=='GET')throw fault('页面不存在。',404);
         res.setHeader('Content-Type',helpImage?'image/jpeg':name.endsWith('.css')?'text/css; charset=utf-8':name.endsWith('.js')?'text/javascript; charset=utf-8':'text/html; charset=utf-8');
@@ -363,6 +365,15 @@ export async function startStudio({root=defaultRoot(),port=0,legacyRoot,dependen
         }
         if(action==='assets'&&part&&['GET','HEAD'].includes(method)){
           const a=p.assets.find(a=>a.id===part);if(!a)throw fault('素材不存在。',404);return await streamFile(req,res,await contained(a.path,store.paths(id).assets));
+        }
+        if(action==='recordings'&&!part&&method==='POST'){
+          const tmp=path.join(store.paths(id).cache,'record-'+randomUUID()+'.wav');
+          try{
+            await saveUpload(req,tmp,waveLimit);
+            const project=await store.placeRecording(id,tmp,{baseRevision:Number(req.headers['x-project-revision']),
+              start:Number(req.headers['x-take-frame']),requestId:req.headers['x-take-id']});
+            return json(res,disclose(project),201);
+          }finally{await rm(tmp,{force:true});}
         }
         if((action==='assets'||action==='url')&&!part&&method==='POST'){
           let name,source={};let remote;

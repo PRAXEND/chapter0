@@ -1,6 +1,7 @@
 import {activeClips,lanesOf,laneOf,groupOf,targetLane,isLocked} from './tracks.js';
 import {monitorTools,bindMonitorTools} from './monitor-tools.js';
 import {meterFrame} from './audio-meter.js';
+import {voiceRoom} from './voice-room.js';
 import {mountMixer,sheet} from './track-panel.js';
 import {displayOptions,changeDisplay,workspaceMenu,initDisplay} from './workspace.js';
 import {switchAngle} from './angles.js';
@@ -391,6 +392,7 @@ document.addEventListener('click',e=>{
     }
     return;
   }
+  if(e.target.closest('.open-recorder'))timeline?.command('voice');
   if(e.target.closest('.clip-envelope'))timeline?.command('keyframes');
   if(e.target.closest('.export-menu')&&s.p){
     transport?.pause();
@@ -408,7 +410,19 @@ function mountTimeline(p){
   const onError=e=>{notice(e?.message||String(e));if(e?.status===409&&s.p?.id===p.id)reload().catch(e=>notice(e.message));};
   mountMixer(el('mixer'),p,editorView,edit,onError);
   const seek=(frame,scrub=false)=>{timeline?.frame(frame);return Promise.resolve(transport?.seek(frame,{scrub})).catch(onError);};
-  timeline=timelineView({root:document.querySelector('section.timeline'),p,view:editorView,title:clipTitle,
+  timeline=timelineView({record:signal=>{
+      const owner=p.id;
+      transport?.pause();
+      return voiceRoom({p,view:editorView,signal,player:()=>transport,get:()=>projectApi(owner),
+        save:async(blob,base,start,requestId)=>{
+          if(signal.aborted||s.p?.id!==owner)throw Error('录音工程已改变。');
+          const project=await commitTimeline(p,()=>api('/api/projects/'+urlPart(owner)+'/recordings',undefined,
+            {method:'POST',body:blob,headers:{'Content-Type':'audio/wav','X-Project-Revision':String(base),
+              'X-Take-Frame':String(start),'X-Take-Id':requestId}}));
+          if(!currentResult(project))return;
+          s.p=project;s.clip='take-'+requestId;draw();await pickClip(s.clip,false);notice('旁白已放入独立录音轨。');
+        }});
+    },root:document.querySelector('section.timeline'),p,view:editorView,title:clipTitle,
     seek,select:(id,focus)=>pickClip(id,focus).catch(onError),commit:edit,action:timelineAction,player:()=>transport,
     report:onError,history:()=>proj('/history')});
 }

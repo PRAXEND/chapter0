@@ -128,7 +128,7 @@ export function mountMixer(root,p,view,commit,report){
       ${final?fader('limiter','限幅',l.limiter??-.35,-24,0,.05,' dB'):fader('pan','声像',l.pan||0,-100,100)}
       ${fader('compression','压缩',l.compression||0,0,100,1,'%')}</fieldset>`;
   };
-  root.innerHTML=controls(master,true)+lanes.map(l=>controls(l)).join('');
+  root.innerHTML='<button type="button" class="open-recorder" title="从播放头开始录制本机旁白"><i></i>录制旁白</button>'+controls(master,true)+lanes.map(l=>controls(l)).join('');
   bindMeters(root,p,view);
   root.scrollTop=view.mixScroll||0;root.onscroll=()=>{view.mixScroll=root.scrollTop;};
   root.oninput=e=>{

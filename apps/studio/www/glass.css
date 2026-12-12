@@ -1118,3 +1118,17 @@ dialog.editor-sheet.export-room {width:890px;max-width:95vw;max-height:94dvh}
 .plane-room .plane-note {color:var(--glow)}
 .plane-room .desk-toggle[hidden] {display:none}
 @media(max-width:716px){.plane-controls {grid-template-columns:1fr}.plane-background {height:34vh}}
+
+.workspace .open-recorder,.voice-room [data-take] {display:flex;justify-content:center;align-items:center;gap:8px;border-radius:16px;min-height:34px;background:var(--film)}
+.open-recorder i,.voice-room [data-take] i {width:10px;height:10px;border-radius:50%;background:#ea8173;box-shadow:0 0 0 3px #e86a6217}
+.voice-room [data-take].recording {background:#d46b621a;color:var(--harm);border-color:#e478635c}
+.voice-room [data-take].recording i {border-radius:3px}
+.voice-clock,.voice-settings {display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:7px;font-size:12px;color:var(--subtle)}
+.voice-clock output {font-size:21px;font-variant-numeric:tabular-nums;color:var(--ink)}
+.voice-meter {height:8px;position:relative;overflow:hidden;border-radius:6px;background:var(--well)}
+.voice-meter i {display:block;height:100%;width:0;background:linear-gradient(90deg,#69b69b 0%,#a6e1cd 75%,#e9b377 87%,#e86e5a 98%);background-size:402px;transition:width 40ms}
+.voice-room textarea {font-size:16px;min-height:112px;max-height:25vh;margin-top:6px;line-height:1.6}
+.voice-room audio {width:100%;max-height:42px}
+.voice-room .voice-status,.voice-room .help {font-size:12px;line-height:1.55;color:var(--subtle)}
+.voice-room .voice-status {color:var(--glow)}
+.voice-room [hidden],.editor-sheet label[hidden] {display:none}

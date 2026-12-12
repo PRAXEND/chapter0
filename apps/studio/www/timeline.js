@@ -47,7 +47,7 @@ export function trackRows(clips) {
   return {rows,count:Math.max(1,ends.length)};
 }
 const control=(id,name,sign,extra='')=>'<button type="button" data-tl="'+id+'" title="'+name+'" aria-label="'+name+'" '+extra+'>'+icon(id)+(icon(id)?'<span class="tool-title">'+sign+'</span>':sign)+'</button>';
-export function timelineView({root,p,view,title,seek,select,commit,action,player,report,history}) {
+export function timelineView({record,root,p,view,title,seek,select,commit,action,player,report,history}) {
   const fps=p.profile.fps,clips=p.timeline.clips,byId=new Map(clips.map(c=>[c.id,c])),assets=new Map(p.assets.map(a=>[a.id,a]));
   const lanes=lanesOf(p),density=displayOptions().density;
   const locked=c=>isLocked(p,c),outputs=new Map(activeClips(p).map(c=>[c.id,c]));
@@ -375,6 +375,7 @@ export function timelineView({root,p,view,title,seek,select,commit,action,player
   }
   function command(id,detail){
     if(buttons[id]?.disabled||dead)return;
+    if(id==='voice')return record?.(events.signal);
     if(id==='cameras'){
       player()?.pause();return cameraRoom(context,format);
     }

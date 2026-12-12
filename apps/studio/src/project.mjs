@@ -1,3 +1,4 @@
+import {readRecording} from './recorded-wave.mjs';
 import {verifiedAngles} from '../www/angles.js';
 import {parseCube,digest,readCube} from './color-grade.mjs';
 import {laneFor,isLocked} from '../www/tracks.js';
@@ -265,9 +266,40 @@ export function createStore(root=defaultRoot(),{probeMedia,onRevision}={}) {
       }),sha256);
     }finally{await unlink(temp).catch(()=>{});}
   }
-  function apply(id,baseRevision,commands,actor='user',sceneMeta) {
+  async function placeRecording(id,file,{baseRevision,start,requestId}){
+    if(!validRequestId(requestId)||!Number.isSafeInteger(baseRevision)||!Number.isSafeInteger(start)||start<0)
+      throw fault('请指定录音位置、编号和工程版本。');
+    const {sha256,duration,sampleRate,size}=await readRecording(file);
+    const p=get(id),clipId='take-'+requestId;
+    const old=p.timeline.clips.find(c=>c.id===clipId);
+    const source=p.assets.find(a=>a.sha256===sha256);
+    if(old&&source?.id===old.assetId&&old.start===start)return p;
+    if(p.revision!==baseRevision||old)throw conflicts();
+    const fps=p.profile.fps,length=Math.ceil(duration*fps-1e-7);
+    if(start+length>fps*86400)throw fault('录音超出工程范围。');
+    const laneId=randomUUID(),target=path.join(paths(id).assets,'take-'+randomUUID()+'.wav');
+    const asset=source??{id:randomUUID(),kind:'audio',duration,sampleRate,size,sha256,hasAudio:true,audioCodec:'pcm_s16le',
+      path:target,width:0,height:0,name:'录音 '+new Date().toISOString().slice(0,19).replace('T',' ')+' UTC.wav',
+      source:{kind:'recording'},createdAt:now()};
+    if(source){
+      if(source.kind!=='audio')throw fault('素材类型不符。');
+      const digest=createHash('sha256');
+      for await(const part of createReadStream(source.path))digest.update(part);
+      if(digest.digest('hex')!==sha256)throw fault('相同录音的本机素材已改变，请先重新连接。');
+    }
+    const commands=[{op:'lane-add',lane:{id:laneId,role:'narration',name:'录音'},index:0},
+      {op:'add',clip:{id:clipId,track:'narration',laneId,assetId:asset.id,start,duration:length}}];
+    if(!source)linkSync(file,target);
+    try{return apply(id,baseRevision,commands,'user',undefined,source?null:asset);}
+    catch(e){
+      if(!source&&!get(id).assets.some(a=>a.id===asset.id))rmSync(target,{force:true});
+      throw e;
+    }
+  }
+  function apply(id,baseRevision,commands,actor='user',sceneMeta,recording) {
     if(!Number.isInteger(baseRevision)||!Array.isArray(commands)||!commands.length||commands.length>10000)throw fault('请提供起始版本和剪辑指令。');
     return mutate(id,baseRevision,p=>{
+      if(recording)p.assets.push(recording);
       commands=linkedMoves(p,commands,actor);
       const timelineBefore=copy(p.timeline),clips=p.timeline.clips,before=timelineBefore.clips,expanded=[],direct=new Set(commands);
       for(const cmd of timelineCommands(commands,p)){
@@ -454,5 +486,5 @@ export function createStore(root=defaultRoot(),{probeMedia,onRevision}={}) {
       return transaction(()=>persist(p,true));
     }catch(e){rmSync(dirs.directory,{recursive:true,force:true});throw e;}
   }
-  return {root,db,paths,get,list,create,addAsset,addLut,history:id=>transaction(()=>journal.state(get(id)),true),undo:(id,base)=>playHistory(id,base,false),redo:(id,base)=>playHistory(id,base,true),apply:(id,base,commands,actor)=>apply(id,base,commands,actor),applySceneEdit,setMeta,configure,revision,snapshot,importSnapshot,saveJob,saveCutPair,getJob,listJobs,close:()=>db.close()};
+  return {root,db,paths,get,list,create,addAsset,addLut,placeRecording,history:id=>transaction(()=>journal.state(get(id)),true),undo:(id,base)=>playHistory(id,base,false),redo:(id,base)=>playHistory(id,base,true),apply:(id,base,commands,actor)=>apply(id,base,commands,actor),applySceneEdit,setMeta,configure,revision,snapshot,importSnapshot,saveJob,saveCutPair,getJob,listJobs,close:()=>db.close()};
 }

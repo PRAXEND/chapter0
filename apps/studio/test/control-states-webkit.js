@@ -508,5 +508,44 @@ try{
  truth(live.timeline.clips.some(c=>c.track==='video'&&c.start===endVideo&&c.duration===15),'在素材页追加到画面轨尾');
  truth(JSON.stringify(live.timeline.clips.filter(c=>c.track==='music'))===JSON.stringify(musicBefore),'追加不切断更长的音乐');
  ok('素材页追加不继承隐藏的全轨插入设置');
+ {
+   click('tab','edit');await wait(()=>!!el('mixer'),'混音');
+   document.querySelector('[data-pane=mixer]').click();
+   // An isolated audio graph replaces the entire mediaDevices instance.
+   // No execution path in this exercise can open a physical microphone.
+   let fake,track,attempts=0;
+   const devices={getUserMedia:async options=>{
+     truth(!options.video&&options.audio.channelCount===1,'只申请声音');
+     attempts++;
+     fake=new AudioContext({sampleRate:48000});
+     const tone=fake.createOscillator(),dest=fake.createMediaStreamDestination();
+     tone.frequency.value=440;tone.connect(dest);tone.start();await fake.resume();
+     track=dest.stream.getTracks()[0];
+     return dest.stream;
+   }};
+   Object.defineProperty(navigator,'mediaDevices',{configurable:true,value:devices});
+   truth(navigator.mediaDevices===devices,'仅使用内存测试音源');
+   const beforeTake=await projectNow();
+   document.querySelector('.open-recorder').click();
+   const sheet=()=>document.querySelector('dialog.voice-room[open] form');
+   await wait(sheet);
+   const form=sheet(),start=form.querySelector('[data-take]');
+   form.elements.count.checked=false;
+   if(form.elements.range)form.elements.range.checked=false;
+   start.click();
+   truth(attempts===0,'脚本点击不能打开录音');
+   const bounds=start.getBoundingClientRect();
+   report({click:[bounds.x+bounds.width/2,bounds.y+bounds.height/2]});
+   await wait(()=>attempts===1,'手动开始录音');
+   await wait(()=>parseFloat(form.querySelector('output').value)>.32,'录音电平');
+   window.dispatchEvent(new Event('studio-stop-input'));
+   await wait(()=>form.querySelector('audio').readyState>=1&&!form.querySelector('button.primary').disabled,'试听内存录音');
+   truth(track.readyState==='ended'&&(await projectNow()).revision===beforeTake.revision,'窗口隐藏停止采集，试听没有写入');
+   const placed=await committed(()=>form.querySelector('button.primary').click(),'录音入轨');
+   truth(placed.timeline.clips.some(c=>c.id.startsWith('take-')&&c.track==='narration'),'录音轨');
+   truth(placed.assets.length===beforeTake.assets.length+1,'单次导入录音');
+   await fake.close();delete navigator.mediaDevices;
+   ok('合成输入、原生点击、隐藏窗口停止、试听不写入和录音提交');
+ }
  report({passed:true,checks:checked});
 }catch(error){report({error:error.message,video:[...document.querySelectorAll('#project-monitor video')].map(v=>[v.readyState,v.networkState,v.paused,v.seeking,v.currentTime,v.duration,v.error?.code,v.style.display]),checks:checked,screen:document.getElementById('current-title')?.textContent,notice:document.getElementById('notice')?.textContent,monitor:el('monitor-status')?.textContent,frame:el('monitor-seek')?.value});}
