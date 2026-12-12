@@ -45,7 +45,9 @@ export function inputSession({onReady,onLevel,onFinish,onError},runtime=globalTh
         // Both requests originate in the same foreground click. Late permission
         // resolution must not retain a live track after the dialog was closed.
         const stream=runtime.navigator.mediaDevices.getUserMedia({audio:{channelCount:1},video:false}).then(result=>{
-          if(closed)halt(result);else device=result;
+          if(closed)return halt(result);
+          device=result;
+          watch=setTimeout(()=>fail('准备录音超时，已关闭麦克风。请重新打开录音。'),8000);
         });
         await Promise.all([stream,ctx.resume(),ctx.audioWorklet.addModule('/punch-processor.js')]);
         if(closed)return;
@@ -67,7 +69,7 @@ export function inputSession({onReady,onLevel,onFinish,onError},runtime=globalTh
     },
     start(seconds){
       if(closed||!node||active)return;
-      active=true;node.port.postMessage({type:'start',samples:Math.round(Math.min(600,seconds)*ctx.sampleRate)});
+      clearTimeout(watch);active=true;node.port.postMessage({type:'start',samples:Math.round(Math.min(600,seconds)*ctx.sampleRate)});
       watch=setTimeout(stop,3500);limit=setTimeout(stop,Math.min(600,seconds)*1000+1500);
     },stop,close,
   };

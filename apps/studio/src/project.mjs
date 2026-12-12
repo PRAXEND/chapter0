@@ -123,6 +123,9 @@ export function createStore(root=defaultRoot(),{probeMedia,onRevision}={}) {
   const db=new DatabaseSync(path.join(root,'studio.sqlite'));
   db.exec(`PRAGMA journal_mode=WAL; PRAGMA busy_timeout=5000;
     CREATE TABLE IF NOT EXISTS projects (id TEXT PRIMARY KEY, body TEXT NOT NULL);
+    CREATE TABLE IF NOT EXISTS recording_requests(
+      project TEXT NOT NULL,request_id TEXT NOT NULL,fingerprint TEXT NOT NULL,revision INTEGER NOT NULL,
+      PRIMARY KEY(project,request_id));
     CREATE TABLE IF NOT EXISTS project_requests(request_id TEXT PRIMARY KEY, project TEXT NOT NULL, fingerprint TEXT NOT NULL);
     CREATE TABLE IF NOT EXISTS history (project TEXT, revision INTEGER, body TEXT NOT NULL, PRIMARY KEY(project,revision));
     CREATE TABLE IF NOT EXISTS jobs (id TEXT PRIMARY KEY, project TEXT NOT NULL, body TEXT NOT NULL);
@@ -273,11 +276,17 @@ export function createStore(root=defaultRoot(),{probeMedia,onRevision}={}) {
     const p=get(id),clipId='take-'+requestId;
     const old=p.timeline.clips.find(c=>c.id===clipId);
     const source=p.assets.find(a=>a.sha256===sha256);
-    if(old&&source?.id===old.assetId&&old.start===start)return p;
-    if(p.revision!==baseRevision||old)throw conflicts();
     const fps=p.profile.fps,length=Math.ceil(duration*fps-1e-7);
+    const fingerprint=intentHash({sha256,start});
+    const prior=db.prepare('SELECT fingerprint,revision FROM recording_requests WHERE project=? AND request_id=?').get(id,requestId);
+    if(prior){
+      if(prior.fingerprint!==fingerprint)throw fault('该编号已用于其他录音或放入位置。',409);
+      if(old&&source?.id===old.assetId&&old.start===start&&old.duration===length)return p;
+      throw fault('本次录音已在 v'+prior.revision+' 放入，之后被编辑或撤销。没有重复插入。可从素材库重新使用。',422);
+    }
+    if(p.revision!==baseRevision||old)throw conflicts();
     if(start+length>fps*86400)throw fault('录音超出工程范围。');
-    const laneId=randomUUID(),target=path.join(paths(id).assets,'take-'+randomUUID()+'.wav');
+    const laneId=randomUUID(),target=path.join(paths(id).assets,sha256+'-'+randomUUID()+'.wav');
     const asset=source??{id:randomUUID(),kind:'audio',duration,sampleRate,size,sha256,hasAudio:true,audioCodec:'pcm_s16le',
       path:target,width:0,height:0,name:'录音 '+new Date().toISOString().slice(0,19).replace('T',' ')+' UTC.wav',
       source:{kind:'recording'},createdAt:now()};
@@ -290,7 +299,7 @@ export function createStore(root=defaultRoot(),{probeMedia,onRevision}={}) {
     const commands=[{op:'lane-add',lane:{id:laneId,role:'narration',name:'录音'},index:0},
       {op:'add',clip:{id:clipId,track:'narration',laneId,assetId:asset.id,start,duration:length}}];
     if(!source)linkSync(file,target);
-    try{return apply(id,baseRevision,commands,'user',undefined,source?null:asset);}
+    try{return apply(id,baseRevision,commands,'user',undefined,{requestId,fingerprint,asset:source?null:asset});}
     catch(e){
       if(!source&&!get(id).assets.some(a=>a.id===asset.id))rmSync(target,{force:true});
       throw e;
@@ -299,7 +308,10 @@ export function createStore(root=defaultRoot(),{probeMedia,onRevision}={}) {
   function apply(id,baseRevision,commands,actor='user',sceneMeta,recording) {
     if(!Number.isInteger(baseRevision)||!Array.isArray(commands)||!commands.length||commands.length>10000)throw fault('请提供起始版本和剪辑指令。');
     return mutate(id,baseRevision,p=>{
-      if(recording)p.assets.push(recording);
+      if(recording){
+        if(recording.asset)p.assets.push(recording.asset);
+        db.prepare('INSERT INTO recording_requests VALUES(?,?,?,?)').run(id,recording.requestId,recording.fingerprint,p.revision+1);
+      }
       commands=linkedMoves(p,commands,actor);
       const timelineBefore=copy(p.timeline),clips=p.timeline.clips,before=timelineBefore.clips,expanded=[],direct=new Set(commands);
       for(const cmd of timelineCommands(commands,p)){

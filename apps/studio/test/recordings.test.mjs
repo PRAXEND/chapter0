@@ -5,7 +5,7 @@ import os from 'node:os';
 import {mkdtemp,writeFile,readdir,rm,stat} from 'node:fs/promises';
 import {waveBlob,inputSession} from '../www/voice-input.js';
 import {createStore} from '../src/project.mjs';
-import {probeMedia} from '../src/media.mjs';
+import {probeMedia,renderSoundFile} from '../src/media.mjs';
 
 test('a staged recording is validated, revision-bound, idempotent and undoable in one edit',async t=>{
   const dir=await mkdtemp(path.join(os.tmpdir(),'voice-')),store=createStore(dir,{probeMedia});
@@ -32,9 +32,17 @@ test('a staged recording is validated, revision-bound, idempotent and undoable i
   await assert.rejects(record({start:18}),{status:409});
   const back=store.undo(id,after.revision);
   assert.equal(back.timeline.clips.length,0);
+  await assert.rejects(record({baseRevision:back.revision}),/没有重复插入/);
+  assert.equal(store.get(id).revision,back.revision);
   assert.equal((await stat(back.assets[0].path)).size,data.length);
   const replay=store.redo(id,back.revision);
   assert.equal(replay.timeline.clips[0].id,clip.id);
+  await rm(after.assets[0].path);
+  const repair=await store.addAsset(id,file,{},{relink:clip.assetId,baseRevision:replay.revision});
+  assert.equal(repair.asset.id,clip.assetId);
+  const output=path.join(dir,'recovered.wav');
+  await renderSoundFile(store.get(id),{directory:store.paths(id).cache,output});
+  assert.ok(Math.abs((await probeMedia(output)).duration-44/24)<.001);
 });
 test('closing before microphone permission resolves immediately releases late tracks',async()=>{
   let release,stopped=0;
@@ -45,5 +53,23 @@ test('closing before microphone permission resolves immediately releases late tr
   const input=inputSession({onReady:()=>assert.fail(),onError:()=>assert.fail()},api);
   const pending=input.open();
   input.close();release({getTracks:()=>[{stop:()=>stopped++}]});await pending;
+  assert.equal(stopped,1);
+});
+test('a stalled worklet cannot leave the capture device on',async t=>{
+  t.mock.timers.enable({apis:['setTimeout']});
+  let unblock,notice,stopped=0;
+  const runtime={
+    navigator:{mediaDevices:{getUserMedia:async()=>({getTracks:()=>[{stop:()=>stopped++}]})}},
+    AudioWorkletNode:class{},
+    AudioContext:class{
+      sampleRate=48000;audioWorklet={addModule:()=>new Promise(r=>unblock=r)};
+      async resume(){} async close(){}
+    }
+  };
+  const input=inputSession({onReady:()=>assert.fail(),onError:message=>{notice=message;}},runtime);
+  const pending=input.open();
+  await new Promise(r=>setImmediate(r));t.mock.timers.tick(8100);
+  assert.equal(stopped,1);assert.match(notice,/关闭麦克风/);
+  unblock();await pending;
   assert.equal(stopped,1);
 });
