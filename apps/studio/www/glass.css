@@ -1369,3 +1369,8 @@ dialog.editor-sheet.export-room {width:890px;max-width:95vw;max-height:94dvh}
 .reuse-list span:nth-child(3) {flex:1;min-width:0;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
 .reuse-media output {color:var(--glow);font-size:12px}
 @media(max-width:858px){.media-layout {grid-template-columns:minmax(0,1fr)}.paper-cut {order:-1;position:static}}
+
+.tl-box {position:absolute;pointer-events:none;box-sizing:border-box;border:1px solid #b2ecd7;background:#7ce2c225;
+  border-radius:5px;box-shadow:0 1px 6px #1113;z-index:2}
+.tl-count {font-size:11px;line-height:17px;padding:0 6px;border-radius:8px;background:#6cccc31a;color:#a2e8d1;white-space:nowrap}
+@media(max-width:1000px){.tl-heading .tl-count:not([hidden]){position:absolute;left:14px;transform:translateY(18px);z-index:2;background:#24433e}}

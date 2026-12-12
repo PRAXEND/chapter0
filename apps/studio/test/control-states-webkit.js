@@ -653,5 +653,28 @@ try{
    truth(!restored.timeline.clips.some(c=>c.assetId===copy.id),'仅撤销组接');
    ok('独立显示手动交付、复用其他工程原片、勾选转录原句排序组接并撤销');
  }
+ {
+   const p=await projectNow(),desk=document.querySelector('.tl-scroll'),ruler=document.querySelector('.tl-ruler');
+   tool('fit').click();await new Promise(r=>setTimeout(r,120));desk.scrollTop=0;
+   const scene=document.querySelector('[data-clip=scene-target]'),lane=scene.parentElement;
+   const box=lane.getBoundingClientRect(),outer=desk.getBoundingClientRect(),right=box.right-5;
+   const at=Number(ruler.getAttribute('aria-valuenow'));
+   const drag=(name,x,y)=>lane.dispatchEvent(new PointerEvent(name,{pointerId:904,clientX:x,clientY:y,button:0,bubbles:true,cancelable:true}));
+   drag('pointerdown',right,box.top+5);
+   drag('pointermove',box.left+2,Math.min(outer.bottom-22,box.bottom-1));
+   await wait(()=>desk.querySelector('.tl-box')?.hidden===false,'显示框选');
+   drag('pointerup',box.left+2,Math.min(outer.bottom-22,box.bottom-1));
+   truth(!desk.querySelector('.tl-box')&&desk.querySelectorAll('.tl-clip.focus').length>1,'选中多段');
+   truth(at===Number(ruler.getAttribute('aria-valuenow')),'框选不影响播放头');
+   const anchors=[...desk.querySelectorAll('.tl-clip.focus')].map(n=>n.dataset.clip);
+   truth(!p.timeline.clips.some(c=>c.locked&&anchors.includes(c.id)),'跳过锁定');
+   const width=ruler.clientWidth,mouse=box.left+width*.41;
+   desk.dispatchEvent(new WheelEvent('wheel',{clientX:mouse,deltaY:-55,bubbles:true,metaKey:true,cancelable:true}));
+   await wait(()=>ruler.clientWidth>width,'缩放时间线');
+   truth(Math.abs((mouse-ruler.getBoundingClientRect().left)/ruler.clientWidth-.41)<.003,'鼠标位置不跳');
+   tool('fit').click();
+   truth((await projectNow()).revision===p.revision,'缩放框选不改变版本');
+   ok('轨道框选、排除锁定与鼠标锚点缩放');
+ }
  report({passed:true,checks:checked});
 }catch(error){report({error:error.message,phase:document.querySelector('.rh-status small,.style-screen output')?.textContent,video:[...document.querySelectorAll('#project-monitor video')].map(v=>[v.readyState,v.networkState,v.paused,v.seeking,v.currentTime,v.duration,v.error?.code,v.style.display]),checks:checked,screen:document.getElementById('current-title')?.textContent,notice:document.getElementById('notice')?.textContent,monitor:el('monitor-status')?.textContent,frame:el('monitor-seek')?.value});}

@@ -85,7 +85,7 @@ export function timelineView({record,root,p,view,title,seek,select,commit,action
       title="${channels[key][0]} ${k.value} ${channels[key][4]} · 拖动位置，双击编辑" style="left:${(k.frame+.5)/c.duration*100}%"></span>`).join('');
   }
   const format=n=>timecode(n,fps);
-  root.innerHTML='<div class="timeline-header"><div class="tl-heading"><h2>时间线</h2><small>v'+p.revision+'</small></div><div class="tl-transport">'+
+  root.innerHTML='<div class="timeline-header"><div class="tl-heading"><h2>时间线</h2><small>v'+p.revision+'</small><span class="tl-count" hidden></span></div><div class="tl-transport">'+
     control('cutBack','上一剪点（↑）','')+control('step-back','上一帧（←）','❮')+control('play','播放 / 暂停（空格）','▶')+control('step-next','下一帧（→）','❯')+control('cutNext','下一剪点（↓）','')+
     '<input class="tl-time" aria-label="定位到时间码或帧号" title="输入帧号或 时:分:秒:帧，回车定位" spellcheck="false"><span class="tl-duration"> / '+timecode(end,fps)+'</span></div><div class="tl-range">'+
     control('marker','添加或移除工程标记（M），右键编辑，按 [ 或 ] 跳转','标记')+
@@ -176,6 +176,8 @@ export function timelineView({record,root,p,view,title,seek,select,commit,action
   function choose(id,single=false) {
     if(single||!ids.has(id))ids=new Set(id&&byId.has(id)?[id]:[]);
     ids=expand(ids);selected=view.selected=id;view.ids=[...ids];
+    const status=root.querySelector('.tl-count');
+    status.hidden=ids.size<2;status.textContent=ids.size+' 项';
     for(const n of nodes){const active=ids.has(n.dataset.clip);n.classList.toggle('focus',active);n.setAttribute('aria-pressed',active);}
     controls();
   }
@@ -233,10 +235,74 @@ export function timelineView({record,root,p,view,title,seek,select,commit,action
     for(const n of nodes){const c=display.get(n.dataset.clip);geometry(n,c.start,c.duration);artwork(n,c,c.duration*scale);}
     frame(view.frame);
   }
-  function zoom(value){
-    const anchor=view.frame*scale-scroll.scrollLeft;
+  function zoom(value,clientX){
+    const anchor=clamp(Number.isFinite(clientX)?clientX-scroll.getBoundingClientRect().left-rail:
+      view.frame*scale-scroll.scrollLeft,0,scroll.clientWidth-rail);
+    const around=Number.isFinite(clientX)?(anchor+scroll.scrollLeft)/scale:view.frame;
     view.zoom=clamp(value,1,Math.max(16,Math.min(65536,total*18/Math.max(1,scroll.clientWidth-rail))));
-    layout();scroll.scrollLeft=view.zoom===1?0:view.frame*scale-clamp(anchor,0,scroll.clientWidth-rail);
+    layout();scroll.scrollLeft=view.zoom===1?0:around*scale-anchor;
+    view.scroll=scroll.scrollLeft;
+  }
+  let wheelFrame,wheelX,wheelScale,pinch;
+  function zoomAround(x,v){
+    wheelX=x;wheelScale=v;
+    if(wheelFrame)return;
+    wheelFrame=requestAnimationFrame(()=>{
+      wheelFrame=0;
+      if(!gesture&&!dead)zoom(wheelScale,wheelX);
+      wheelScale=undefined;
+    });
+  }
+  listen(scroll,'wheel',e=>{
+    if(!e.metaKey&&!e.ctrlKey)return;
+    e.preventDefault();
+    if(gesture||pinch)return;
+    const delta=e.deltaY*(e.deltaMode===1?14:e.deltaMode===2?120:1);
+    zoomAround(e.clientX,(wheelScale??view.zoom)*Math.exp(clamp(-delta*.009,-.65,.65)));
+  },{passive:false});
+  listen(scroll,'gesturestart',e=>{if(!gesture){e.preventDefault();pinch={zoom:view.zoom,x:e.clientX};}});
+  listen(scroll,'gesturechange',e=>{
+    if(pinch&&Number.isFinite(e.scale)){e.preventDefault();zoomAround(pinch.x,pinch.zoom*e.scale);}
+  });
+  listen(scroll,'gestureend',()=>{pinch=null;});
+  // Ignore locked groups and generated sounds as independent drag targets.
+  const eligible=new Set(clips.filter(c=>!c.soundBinding&&!locked(c)&&!outputs.get(c.id).hidden&&c.enabled!==false).map(c=>c.id));
+  for(const g of groupsOf(p))if(g.id!==view.isolated&&g.members.some(id=>!eligible.has(id)))for(const id of g.members)eligible.delete(id);
+  function selectBatch(next){
+    if(!next.size)return;
+    ids=next;
+    const lead=ids.has(selected)?selected:ids.values().next().value;
+    choose(lead);select(lead,false);
+  }
+  function newBox(e){
+    const rect=sheet.getBoundingClientRect(),box=document.createElement('div');
+    const entries=[];
+    for(const node of nodes){
+      const id=node.dataset.clip;
+      if(!eligible.has(id))continue;
+      const r=node.getBoundingClientRect();
+      entries.push({id,x:r.x-rect.x,y:r.y-rect.y,right:r.right-rect.x,bottom:r.bottom-rect.y});
+    }
+    box.className='tl-box';box.hidden=true;sheet.append(box);
+    return {entries,box,x:e.clientX-rect.left,y:e.clientY-rect.top,add:e.shiftKey||e.metaKey};
+  }
+  function dragBox(g,bounds){
+    const overY=g.lastY<bounds.top+24?g.lastY-bounds.top-24:g.lastY>bounds.bottom-18?g.lastY-bounds.bottom+18:0;
+    if(overY)scroll.scrollTop+=clamp(overY,-20,20);
+    const b=g.multi,rect=sheet.getBoundingClientRect();
+    const x=clamp(g.lastX-rect.left,rail,rect.width),y=clamp(g.lastY-rect.top,0,rect.height);
+    const left=Math.min(b.x,x),top=Math.min(b.y,y),right=Math.max(b.x,x),bottom=Math.max(b.y,y);
+    b.box.hidden=false;
+    Object.assign(b.box.style,{left:left+'px',top:top+'px',width:(right-left)+'px',height:(bottom-top)+'px'});
+    const hit=new Set(b.add?ids:[]);
+    for(const r of b.entries)if(r.right>left&&r.x<right&&r.y<bottom&&r.bottom>top)hit.add(r.id);
+    const next=expand(hit);
+    for(const node of nodes){
+      const id=node.dataset.clip;
+      if((b.selected||ids).has(id)!==next.has(id))node.classList.toggle('focus',next.has(id));
+    }
+    b.selected=next;
+    if(overY&&scroll.scrollHeight>scroll.clientHeight&&!raf)raf=requestAnimationFrame(drag);
   }
   function coordinate(x){return Math.round((x-scroll.getBoundingClientRect().left-rail+scroll.scrollLeft)/scale);}
   function scrub(x,live){const n=clamp(coordinate(x),0,Math.max(0,end-1));frame(n);seek(n,live);}
@@ -254,7 +320,12 @@ export function timelineView({record,root,p,view,title,seek,select,commit,action
     const c=n&&byId.get(n.dataset.clip),edge=!c?.motion&&!display.get(c?.id)?.folded&&e.target.dataset.edge;
     gesture={pointer:e.pointerId,node:n,c,edge,x:e.clientX,lastX:e.clientX,y:e.clientY,lastY:e.clientY,initialScroll:scroll.scrollLeft,changed:false,alt:e.altKey};
     try{scroll.setPointerCapture(e.pointerId);}catch{/* Synthetic input has no native capture. */}
-    if(!c){player()?.pause();scrub(e.clientX,true);return;}
+    if(!c){
+      player()?.pause();
+      if(head.matches('.tl-lane')&&!e.altKey)gesture.multi=newBox(e);
+      else scrub(e.clientX,true);
+      return;
+    }
     const anchor=e.target.closest('.tl-anchor');
     if(anchor&&canAnimate(c)){
       const key=anchor.dataset.key;
@@ -282,7 +353,8 @@ export function timelineView({record,root,p,view,title,seek,select,commit,action
       sheet.style.width=(rail+canvasEnd*scale)+'px';ticks();
     }
     if(over)scroll.scrollLeft+=clamp(over,-24,24);
-    if(g.anchor){
+    if(g.multi)dragBox(g,bounds);
+    else if(g.anchor){
       const {node,rows,index,key}=g.anchor,f=coordinate(g.lastX)-g.c.start;
       const k=rows[index];moveAnchor(rows,index,f,k.value,channels[key][1],channels[key][2],g.c.duration);
       node.style.left=(k.frame+.5)/g.c.duration*100+'%';guide.hidden=false;
@@ -321,21 +393,30 @@ export function timelineView({record,root,p,view,title,seek,select,commit,action
       g.node.classList.add('dragging');
       guide.hidden=result.guide===null;if(!guide.hidden)guide.style.transform='translateX('+result.guide*scale+'px)';
     }
-    if(over&&scroll.scrollWidth>scroll.clientWidth)raf=requestAnimationFrame(drag);
+    if(over&&!raf&&scroll.scrollWidth>scroll.clientWidth)raf=requestAnimationFrame(drag);
   }
   function move(e){
     if(!gesture||e.pointerId!==gesture.pointer)return;
     if(gesture.pan){scroll.scrollLeft=gesture.initialScroll+gesture.x-e.clientX;return;}
     gesture.lastX=e.clientX;gesture.lastY=e.clientY;gesture.alt=e.altKey;
-    if(Math.abs(e.clientX-gesture.x)>=3||gesture.c&&!gesture.edge&&Math.abs(e.clientY-gesture.y)>=4)gesture.changed=true;
+    if(Math.abs(e.clientX-gesture.x)>=3||(gesture.c||gesture.multi)&&!gesture.edge&&Math.abs(e.clientY-gesture.y)>=4)gesture.changed=true;
     if(gesture.changed&&!raf)raf=requestAnimationFrame(drag);
   }
   function finish(e,cancel=false){
     const g=gesture;if(!g||e.pointerId!==g.pointer)return;
     if(g.pan){gesture=null;return;}
     if(raf)cancelAnimationFrame(raf);raf=0;
-    if(!cancel){g.lastX=e.clientX;g.lastY=e.clientY;if(Math.abs(e.clientX-g.x)>=3||g.c&&!g.edge&&Math.abs(e.clientY-g.y)>=4)g.changed=true;drag();}
+    if(!cancel){g.lastX=e.clientX;g.lastY=e.clientY;if(Math.abs(e.clientX-g.x)>=3||(g.c||g.multi)&&!g.edge&&Math.abs(e.clientY-g.y)>=4)g.changed=true;drag();}
     if(raf)cancelAnimationFrame(raf);raf=0;gesture=null;guide.hidden=true;
+    if(g.multi){
+      g.multi.box.remove();
+      if(!cancel&&g.changed&&g.multi.selected?.size)selectBatch(g.multi.selected);
+      else{
+        for(const n of nodes)n.classList.toggle('focus',ids.has(n.dataset.clip));
+        if(!cancel&&!g.changed)scrub(e.clientX,false);
+      }
+      return;
+    }
     if(!g.c){if(!cancel)scrub(e.clientX,false);return;}
     g.node.classList.remove('dragging');g.node.style.transform='';g.lane?.classList.remove('drop-hover');
     if(g.anchor){
@@ -605,6 +686,13 @@ export function timelineView({record,root,p,view,title,seek,select,commit,action
     if(e.target.closest('button,a')&&e.key===' '&&!e.target.closest('[data-clip],.tl-scroll'))return;
     if(e.key==='Enter'&&e.target.dataset.clip){e.preventDefault();choose(e.target.dataset.clip);select(selected,true);return;}
     const cmd=e.metaKey||e.ctrlKey,key=e.key.toLowerCase();
+    if(gesture){
+      if(key==='escape'){e.preventDefault();finish({pointerId:gesture.pointer},true);}
+      return;
+    }
+    if(cmd&&!e.altKey&&key==='a'&&(root.contains(e.target)||e.target===document.body)){
+      e.preventDefault();selectBatch(new Set(eligible));return;
+    }
     if(!cmd&&!e.altKey&&!e.shiftKey&&['j','k','l'].includes(key)){
       e.preventDefault();if(!e.repeat)guard(()=>player()?.shuttle(key))();return;
     }
@@ -630,6 +718,6 @@ export function timelineView({record,root,p,view,title,seek,select,commit,action
   history().then(h=>{if(!dead&&h.revision===p.revision){buttons.undo.disabled=!h.canUndo;buttons.redo.disabled=!h.canRedo;
       buttons.undo.title=h.undoReason||h.undoLabel||'撤销（⌘Z）';buttons.redo.title=h.redoReason||h.redoLabel||'重做（⇧⌘Z）';}}).catch(report);
   return {frame,choose,command:guard(command),setPlaying(active){playing=active;buttons.play.textContent=active?'Ⅱ':'▶';},
-    destroy(){dead=true;closeMenu();resize.disconnect();events.abort();cancelAnimationFrame(raf);},
+    destroy(){dead=true;closeMenu();resize.disconnect();events.abort();cancelAnimationFrame(raf);cancelAnimationFrame(wheelFrame);},
     get dragging(){return !!gesture;}};
 }
