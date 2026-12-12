@@ -1947,3 +1947,30 @@ dialog.fx-sheet {width:min(880px,94vw)}
 .fx-grid output {font-variant-numeric:tabular-nums;color:var(--glow)}
 .fx-grid input[type=range] {width:100%;grid-column:1/-1;padding:0;min-height:18px;accent-color:var(--glow)}
 @media(max-width:630px){.fx-grid {grid-template-columns:1fr}.fx-screen img {height:18vh}}
+
+dialog.bus-sheet {width:min(1050px,96vw);max-height:95vh}
+.bus-sheet form {gap:12px}
+.bus-deck,.bus-work,.bus-knobs,.bus-ride {display:grid;gap:10px;grid-template-columns:repeat(4,minmax(0,1fr))}
+.bus-card,.bus-work>div {border-radius:16px;display:grid;gap:9px;padding:14px;background:var(--well);border:1px solid var(--line);align-content:start}
+.bus-card.is-active {background:linear-gradient(150deg,rgba(118,219,188,.12),var(--well));border-color:color-mix(in srgb,var(--glow) 40%,transparent)}
+.bus-card header,.bus-card>div,.bus-transport,.bus-keys {display:flex;align-items:center;gap:6px}
+.bus-card header {justify-content:space-between}
+.bus-sheet strong {font-size:13px;letter-spacing:.03em}
+.bus-sheet button:not(.primary):not([data-close]) {font-size:12px;padding:5px 8px;min-height:28px}
+.bus-sheet button[aria-pressed=true],.bus-sheet .is-active [data-edit] {color:var(--glow);background:var(--highlight)}
+.bus-card meter {width:100%;height:7px;accent-color:var(--glow)}
+.bus-sheet .mix-control {display:grid;grid-template-columns:auto 1fr;align-items:center;gap:1px;font-size:11px;white-space:nowrap}
+.bus-sheet output {text-align:right;font-size:11px;font-variant-numeric:tabular-nums;color:var(--glow)}
+.bus-sheet .mix-control input {width:100%;height:17px;min-height:17px;padding:0;accent-color:var(--glow);grid-column:1/-1}
+.bus-work {grid-template-columns:1fr 1fr}
+.bus-knobs {grid-template-columns:repeat(3,minmax(0,1fr));column-gap:16px;row-gap:6px}
+.bus-ride {grid-template-columns:minmax(70px,1fr) minmax(70px,1fr) auto auto auto;align-items:end;gap:5px}
+.bus-ride input {min-width:0;font-size:12px;min-height:28px;height:28px}
+.bus-keys {overflow:auto;flex-wrap:wrap;max-height:72px}
+.bus-transport {flex-wrap:wrap}
+.bus-transport label {display:flex;align-items:center;gap:8px}
+.bus-sheet audio {width:100%;height:36px}
+.bus-sheet small,.type-cues {font-size:12px;color:var(--muted)}
+.type-cues label {padding-top:6px}
+@media(max-width:900px){.bus-deck {grid-template-columns:repeat(2,minmax(0,1fr))}.bus-work {grid-template-columns:1fr}}
+@media(max-height:800px){.bus-sheet form {gap:8px}.bus-card,.bus-work>div {padding:10px;gap:6px}}

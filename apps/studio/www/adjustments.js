@@ -12,7 +12,7 @@ export const pictureRanges={
 export const audioRanges={
   fadeIn:['淡入 秒',0,60,0,.01],fadeOut:['淡出 秒',0,60,0,.01],balance:['左右平衡',-100,100,0],
   bass:['低频 dB',-12,12,0],lowMid:['250 Hz',-12,12,0],mid:['1 kHz',-12,12,0],presence:['4 kHz',-12,12,0],
-  treble:['高频 dB',-12,12,0],denoise:['降噪 dB',0,24,0]
+  treble:['高频 dB',-12,12,0],denoise:['降噪 dB',0,24,0],deess:['去齿音 %',0,100,0],gate:['噪声门 %',0,100,0]
 };
 export const blendModes={normal:'正常',multiply:'正片叠底',screen:'滤色',overlay:'叠加',softlight:'柔光',hardlight:'强光',addition:'相加',darken:'变暗',lighten:'变亮',difference:'差值',exclusion:'排除'};
 export const hasAlpha=c=>!!(hasMotion(c)||c.pictureAdjust?.blend&&c.pictureAdjust.blend!=='normal'||c.mask||c.pictureAdjust?.keyColor||(c.pictureAdjust?.opacity??100)<100);

@@ -106,6 +106,8 @@ export function audioFilters(clip,fps,first){
   // original and drop exactly that initial latency on our 48 kHz clock.
   if(a.denoise)filters.push('apad=pad_len=1200','afftdn=nr='+Math.max(.01,a.denoise)+':nf=-35:tn=1',
     'atrim=start_sample=1200','asetpts=PTS-STARTPTS');
+  if(a.gate)filters.push('agate=threshold='+Number((.001+.00042*a.gate).toFixed(6))+':range=0.05:attack=6:release=180:ratio=2.5');
+  if(a.deess)filters.push('deesser=i='+a.deess/100+':m=0.65:f=0.52');
   for(const [key,hz] of [['lowMid',250],['mid',1000],['presence',4000]]){
     if(a[key])filters.push('equalizer=f='+hz+':t=q:w=1:g='+a[key]);
   }

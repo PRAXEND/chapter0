@@ -2,6 +2,7 @@ import {curveRuns} from './clip-automation.js';
 import {soundEffect,laneFor,lanesOf,groupOf} from './tracks.js';
 import {meterFrame} from './audio-meter.js';
 import {filterMedia,folders} from './library-tools.js';
+import {busNames,route} from './mix-routing.js';
 import {blendModes,pictureRanges,audioRanges} from './adjustments.js';
 export {placeMedia,editRange} from './splice.js';
 import {attachDividers,changeDisplay,displayOptions} from './workspace.js';
@@ -88,11 +89,12 @@ export function adjustmentPanel(c,asset,section){
     <div class="actions">${toggle('key','抠去指定颜色',p.keyColor)}${color('keyColor','取色',safeColor(p.keyColor,'#00ff00'))}</div>
     ${sliders(pictureRanges,p,['similarity','softness'])}</details>`:'';
   const audio=asset?.hasAudio?`<details><summary>声音 · 淡入淡出与均衡</summary>
+    <label class="field">混音总线<select id="fx-bus"><option value="">自动 · ${busNames[route({...c,mixBus:null},asset)]}</option>${Object.entries(busNames).map(([id,n])=>`<option value="${id}" ${c.mixBus===id?'selected':''}>${n}</option>`).join('')}</select></label>
     ${sliders(audioRanges,a,['fadeIn','fadeOut','balance'])}
     <div class="form-grid">${[['fadeInShape','淡入曲线'],['fadeOutShape','淡出曲线']].map(([key,label])=>`<label class="field">${label}<select id="fx-${key}"><option value="tri">线性</option><option value="qsin" ${a[key]==='qsin'?'selected':''}>等功率</option></select></label>`).join('')}</div>
     <label class="field">声道映射<select id="fx-channel">${Object.entries({stereo:'原始立体声',mono:'混为单声道',left:'两侧使用左声道',right:'两侧使用右声道',swap:'交换左右声道'}).map(([key,label])=>`<option value="${key}" ${a.channel===key?'selected':''}>${label}</option>`).join('')}</select></label>
     ${toggle('invertPhase','反转相位',a.invertPhase)}
-    <details><summary>均衡与降噪</summary>${sliders(audioRanges,a,['bass','lowMid','mid','presence','treble','denoise'])}
+    <details><summary>均衡、齿音与降噪</summary>${sliders(audioRanges,a,['bass','lowMid','mid','presence','treble','denoise','deess','gate'])}
     ${toggle('lowCut','过滤低频杂音（85 Hz）',a.lowCut)}</details>
     ${c.track==='music'?toggle('duck','人声出现时降低音乐',c.ducking!==false):''}
     <div class="actions">${reset('sound')}</div></details>`:'';
@@ -130,6 +132,7 @@ export function readAdjustments(c,changed){
     if(value('layer')==='')throw Error('请填写画面层级。');
     changes.layer=Number(value('layer'));
   }
+  if(changed('fx-bus'))changes.mixBus=value('bus')||null;
   if(changed('fx-duck'))changes.ducking=on('duck');
   if(['fg','box','bg','fontFace','bold','italic','edge','spacing','outline'].some(k=>changed('fx-'+k))){
     const st=changes.style={...c.style};

@@ -1,3 +1,4 @@
+import {busPlan,scorePlan} from '../www/mix-routing.js';
 import {typeKeys,typePlan} from '../www/type-design.js';
 import {lensPlan} from '../www/lens-effects.js';
 import {componentClip} from './motion-components.mjs';
@@ -30,7 +31,7 @@ export const clipFields = [
   'duration',
   'sourceIn',
   'speed',
-  'gain',
+  'gain','mixBus',
   'text',
   'locked',
   'geometry',
@@ -291,7 +292,7 @@ function catalog(p,a){
 function sound(p,a){
   const c=clip(p,a),changes={};
   if(Object.hasOwn(a,'audioAdjust'))changes.audioAdjust=patch(c.audioAdjust,a.audioAdjust);
-  for(const field of ['gain','muted','ducking'])if(Object.hasOwn(a,field))changes[field]=a[field];
+  for(const field of ['gain','muted','ducking','mixBus'])if(Object.hasOwn(a,field))changes[field]=a[field];
   requireValue(Object.keys(changes).length,'请给出混音参数。');
   return [update(c.id,changes)];
 }
@@ -360,6 +361,8 @@ export const planners={
   'motion.animate':(p,a)=>[update(clip(p,a).id,{keyframes:graphicAnimation(clip(p,a),a.name,p.profile.fps)})],
   'motion.envelope':envelope,
   'audio.mix':sound,
+  'audio.bus':busPlan,
+  'audio.score':scorePlan,
   'text.captions':captions,
   'text.design':(p,a)=>typePlan(clip(p,a),a.style),
   'library.organize':catalog,

@@ -1,3 +1,4 @@
+import {musicFit,tempo} from '../www/music-fit.js';
 import {randomUUID,createHash} from 'node:crypto';
 import {copyFile,readFile} from 'node:fs/promises';
 import path from 'node:path';
@@ -61,7 +62,7 @@ async function rhythm(ctx){
     if(a[k]!=null)check(Number.isFinite(a[k])&&a[k]>=min&&a[k]<=max,'请检查停顿或节拍阈值。');
   }
   const samples=await analyzeRhythm(p,cache(ctx),{baseRevision:p.revision,clipId:c.id},signal);
-  return {c,silence:pauses(samples,fps,a),beats:attacks(samples,fps,a)};
+  return {c,samples,silence:pauses(samples,fps,a),beats:attacks(samples,fps,a)};
 }
 async function rhythmPlan(ctx){
   const {p,a}=ctx,{c,silence,beats}=await rhythm(ctx);
@@ -126,7 +127,11 @@ async function scenePlan(ctx,directory){
   return {ops:clips.map(clip=>({op:'add',clip})),imported:{asset}};
 }
 
-const clipPlans={'picture.track':track,'motion.scene':scenePlan,'audio.rhythmEdit':rhythmPlan};
+async function fitPlan(ctx){
+  const {c,samples}=await rhythm(ctx);
+  return musicFit(ctx.p,c,samples,ctx.a);
+}
+const clipPlans={'audio.fit':fitPlan,'picture.track':track,'motion.scene':scenePlan,'audio.rhythmEdit':rhythmPlan};
 const queries={
   'timeline.sync':async ctx=>{
     const {p,a,signal}=ctx;checkIds(p,a.ids);
@@ -152,7 +157,7 @@ const queries={
   },
   'audio.rhythm':async ctx=>{
     const {p,a}=ctx,{c,silence,beats}=await rhythm(ctx);
-    return {data:{start:c.start,pauses:page(silence.map((x,index)=>({...x,index,risk:conflicts(p,c,x).risk})),a.offset),
+    return {data:{...tempo(beats),start:c.start,pauses:page(silence.map((x,index)=>({...x,index,risk:conflicts(p,c,x).risk})),a.offset),
       beats:page(beats.map((x,index)=>({...x,index})),a.offset)}};
   },
   'library.status':async ctx=>{

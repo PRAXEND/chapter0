@@ -1,3 +1,4 @@
+import {listeningDeck} from './mix-listen.mjs';
 import {typePlan} from '../www/type-design.js';
 import {maxCube} from './color-grade.mjs';
 import {validateMask} from '../www/clip-automation.js';
@@ -93,6 +94,7 @@ export async function startStudio({root=defaultRoot(),port=0,legacyRoot,dependen
   const store=createStore(root,{probeMedia:dependencies.probeMedia||media.probeMedia,onRevision});
   store.db.exec('CREATE TABLE IF NOT EXISTS studio_preferences (key TEXT PRIMARY KEY, value TEXT NOT NULL)');
   const styles=dependencies.styles||createStyleLibrary(root);
+  const deck=listeningDeck(store);
   const artwork=trackArtwork(),versionsInFlight=new Map();
   const shortlist=sourceSelection(store,dependencies.sourceSelection);
   const drafts=draftPreviews(store,dependencies.media||media);
@@ -150,7 +152,7 @@ export async function startStudio({root=defaultRoot(),port=0,legacyRoot,dependen
       }
       if(parts[0]!=='api'){
         const name=url.pathname==='/'?'index.html':url.pathname.slice(1);
-        const pageFiles=['index.html','app.js','motion-clock.js','timeline-player.js','media-stream.js','frame-clock.js','trim-monitor.js','mask-path.js','plane-track.js','layer-links.js','lens-effects.js','lens-editor.js','type-design.js','type-panel.js','timeline.js','studio.css','timeline.css','workbench.css','workbench-links.js','guide.js','guide-data.js','guide-controls.js','control-state.js','retime.js','speed-room.js','clip-automation.js','advanced-inspector.js','advanced-inspector.css','adjustments.js','desk.js','splice.js','workspace.js','tracks.js','track-panel.js','precision.js','paired-cut.js','monitor-tools.js','monitor-guides.js','plane-editor.js','voice-room.js','voice-input.js','punch-processor.js','envelopes.js','envelope-editor.js','mask-editor.js','effect-plans.js','effect-gallery.js','frame-tools.js','color-grade.js','color-room.js','caption-room.js','captions.js','library-tools.js','library-room.js','export-model.js','export-room.js','audio-meter.js','clip-rhythm.js','rhythm-room.js','style-desk.js','settings-desk.js','media-page.js','version-browser.js','quick-find.js','angles.js','graphic-layer.js','graphic-room.js','canvas-tools.js','canvas-room.js','camera-room.js','glass.css'];
+        const pageFiles=['index.html','app.js','motion-clock.js','timeline-player.js','media-stream.js','frame-clock.js','trim-monitor.js','mask-path.js','plane-track.js','layer-links.js','lens-effects.js','lens-editor.js','type-design.js','type-panel.js','mix-routing.js','mix-console.js','music-fit.js','music-panel.js','timeline.js','studio.css','timeline.css','workbench.css','workbench-links.js','guide.js','guide-data.js','guide-controls.js','control-state.js','retime.js','speed-room.js','clip-automation.js','advanced-inspector.js','advanced-inspector.css','adjustments.js','desk.js','splice.js','workspace.js','tracks.js','track-panel.js','precision.js','paired-cut.js','monitor-tools.js','monitor-guides.js','plane-editor.js','voice-room.js','voice-input.js','punch-processor.js','envelopes.js','envelope-editor.js','mask-editor.js','effect-plans.js','effect-gallery.js','frame-tools.js','color-grade.js','color-room.js','caption-room.js','captions.js','library-tools.js','library-room.js','export-model.js','export-room.js','audio-meter.js','clip-rhythm.js','rhythm-room.js','style-desk.js','settings-desk.js','media-page.js','version-browser.js','quick-find.js','angles.js','graphic-layer.js','graphic-room.js','canvas-tools.js','canvas-room.js','camera-room.js','glass.css'];
         const helpImage=guideTopics.some(topic=>name==='guide/'+topic.figure+'.jpg');
         if((!pageFiles.includes(name)&&!helpImage)||method!=='GET')throw fault('页面不存在。',404);
         res.setHeader('Content-Type',helpImage?'image/jpeg':name.endsWith('.css')?'text/css; charset=utf-8':name.endsWith('.js')?'text/javascript; charset=utf-8':'text/html; charset=utf-8');
@@ -280,6 +282,16 @@ export async function startStudio({root=defaultRoot(),port=0,legacyRoot,dependen
             await queue.stopPublicSearch(id);
           }
           return json(res,disclose(store.get(id)));
+        }
+        if(action==='listen'){
+          if(part&&['GET','HEAD'].includes(method))return await streamFile(req,res,deck.file(p,part));
+          if(part&&method==='DELETE'){await deck.discard(part,id);return json(res,{ok:true});}
+          if(!part&&method==='POST'){
+            const cancel=new AbortController(),abort=()=>{if(!res.writableEnded)cancel.abort();};
+            res.once('close',abort);
+            try{return json(res,await deck.generate(p,await readJson(req),cancel.signal));}
+            finally{res.off('close',abort);}
+          }
         }
         if(action==='edits'&&method==='POST'){const b=await readJson(req);return json(res,disclose(store.apply(id,b.baseRevision,b.commands,'user')));}
         if(action==='history'&&!part&&method==='GET')return json(res,store.history(id));
@@ -591,7 +603,7 @@ export async function startStudio({root=defaultRoot(),port=0,legacyRoot,dependen
   authority='127.0.0.1:'+server.address().port;queue.recover();
   return {url:'http://'+authority+'/open/'+token,store,queue,async close(){if(stopped)return;stopped=true;shortlist.stop();const done=new Promise(r=>server.close(r));for(const streams of subscribers.values())for(const stream of streams)stream.end();server.closeIdleConnections();const installer=installChild;const settled=installer?once(installer,'close').catch(()=>{}):Promise.resolve();installer?.kill('SIGTERM');
     for(const controller of versionsInFlight.keys())controller.abort();
-    await Promise.all([settled,...versionsInFlight.values(),artwork.close(),exportsQueue.close(),queue.close(),drafts.close(),proxies.close()]);await director.close?.();await done;store.close();await release();}};
+    await Promise.all([settled,...versionsInFlight.values(),artwork.close(),exportsQueue.close(),queue.close(),drafts.close(),proxies.close()]);await director.close?.();await done;await deck.close();store.close();await release();}};
 }
 async function pinnedStyle(styles,selector){const pin=selectedStyle(selector);await styles.get(pin.id,pin.version);return pin;}
 if(process.argv[1]&&import.meta.url===pathToFileURL(path.resolve(process.argv[1])).href){

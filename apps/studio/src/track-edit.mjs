@@ -1,3 +1,4 @@
+import {validateBuses,audible,route} from '../www/mix-routing.js';
 import {compositionOrder,overlapOnStage} from './viewport.mjs';
 import {copyAttributes} from '../www/library-tools.js';
 import {validateAdjustments} from '../www/adjustments.js';
@@ -35,8 +36,18 @@ function checkMarker(m,p){
   check(exact(m,markers)&&validId(m.id)&&Number.isSafeInteger(m.frame)&&m.frame>=0&&m.frame<p.profile.fps*86400&&
     typeof m.label==='string'&&m.label.length<=90&&validColor(m.color),'请提供有效的标记时间和名称。');
 }
+function mixAffects(c,p,left={},right={}){
+  const {buses:a={},...masterA}=left,{buses:b={},...masterB}=right;
+  if(!same(masterA,masterB))return true;
+  const asset=p.assets?.find(x=>x.id===c.assetId);
+  if(c.muted||!asset?.hasAudio)return false;
+  const id=route(c,asset);
+  const changes=k=>!same(a[k],b[k])||audible(a,k)!==audible(b,k);
+  return changes(id)||id==='music'&&c.ducking!==false&&changes('voice');
+}
 function checkMaster(m){
-  check(exact(m,['gainDb','limiter','compression'])&&finite(m.gainDb??0,-60,12)&&finite(m.limiter??-0.35,-24,0)&&finite(m.compression??0,0,100),'主输出混音范围无效。');
+  try{validateBuses(m?.buses);}catch(e){fail(e.message);}
+  check(exact(m,['gainDb','limiter','compression','buses'])&&finite(m.gainDb??0,-60,12)&&finite(m.limiter??-0.35,-24,0)&&finite(m.compression??0,0,100),'主输出混音范围无效。');
 }
 function entries(list,limit){
   check(Array.isArray(list)&&list.length<=limit,'时间线轨道或标记数量无效。');
@@ -161,7 +172,7 @@ export function changeLayout(p,cmd,actor){
       lanes.splice(pos,1);lanes.splice(cmd.index,0,lane);
     }
   }else if(op==='master'){
-    check(exact(cmd.changes,['gainDb','limiter','compression']),'无效的主输出设置。');
+    check(exact(cmd.changes,['gainDb','limiter','compression','buses']),'无效的主输出设置。');
     const mix={...t.master,...cmd.changes};checkMaster(mix);t.master=mix;
   }else if(op==='marker'||op==='marker-remove'){
     const list=t.markers??=[];
@@ -329,7 +340,7 @@ export function protectTracks(before,p,actor='user'){
         fail('上层画面变化会改变已锁定镜头的可见范围。',409);
       if(c.track==='video'&&!c.hidden&&c.enabled!==false&&(left.length||right.length)&&!same(over(left,c),over(right,c)))
         fail('调节层将改变已锁定镜头的画面，请避开其区间。',409);
-      if(!same(c,current.get(c.id))||audioRole(c.track)&&!same(before.master,p.timeline.master))
+      if(!same(c,current.get(c.id))||audioRole(c.track)&&mixAffects(c,p,before.master,p.timeline.master))
         fail('该操作会改变已锁定片段的输出。',409);
     }
   }

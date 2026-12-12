@@ -450,6 +450,7 @@ document.addEventListener('click',e=>{
   if(e.target.closest('.clip-rhythm'))timeline?.command('rhythm');
   if(e.target.closest('.open-graphics'))timeline?.command('graphics');
   if(e.target.closest('.clip-graphics'))timeline?.command('editGraphic');
+  if(e.target.closest('.open-bus-mixer'))timeline?.command('bus-mixer');
   if(e.target.closest('.open-recorder'))timeline?.command('voice');
   if(e.target.closest('.clip-envelope'))timeline?.command('keyframes');
   if(e.target.closest('.export-menu')&&s.p){

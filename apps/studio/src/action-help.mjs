@@ -1,3 +1,4 @@
+import {busNames,busRanges} from '../www/mix-routing.js';
 import {textModes,alignments,typeKeys,plainTypeKeys} from '../www/type-design.js';
 import {lensEffects} from '../www/lens-effects.js';
 import {effectIndex} from '../www/effect-gallery.js';
@@ -90,11 +91,17 @@ export const actionHelp={
   'motion.scene':edit('由动作帧驱动的风格模板和绑定音效','clipId template actionFrame start duration text followup subject visualSteps soundEnabled soundGain soundAssetId',
     {clipId,template:'action-result',actionFrame:8,start:0,duration:55,text:'动作开始',followup:'结果',subject:{x:.45,y:.6},soundEnabled:true},
     '按工程风格选 action-result 或 step-reveal，动作帧必须真的能看到目标镜头。'),
-  'audio.mix':edit('片段混音、均衡、降噪、声道、淡入淡出和避让','clipId gain muted ducking audioAdjust',
+  'audio.mix':edit('片段混音、均衡、降噪、声道、淡入淡出和避让','clipId gain muted ducking mixBus audioAdjust',
     {clipId,gain:.85,audioAdjust:{fadeIn:.1,lowCut:true,presence:2,denoise:5}},
     'gain 为线性振幅，电平曲线用 motion.envelope。声道可选 stereo、mono、left、right、swap，支持 invertPhase 和淡化形状 tri 或 qsin。',audioRanges),
-  'audio.meter':read('测量原速混音、单轨响度和真峰值','fromFrame toFrame laneId offset',{fromFrame:0,toFrame:90},'返回局部测量值，不代表主观听感。'),
+  'audio.bus':edit('人声、配乐、环境声和音效总线','bus changes ids reset',{bus:'voice',changes:{deess:34,compression:25,lowCut:true}},
+    'ids 指派片段。changes 还可传 muted、solo、lowCut 布尔值，automation 为工程帧的 dB 关键帧数组，null 恢复默认。duck/attack/release 仅用于 music。',{busNames,busRanges}),
+  'audio.score':edit('选择台词与动作段落压低配乐或环境音','ids bus depth lead tail',{ids,bus:'music',depth:-6,lead:5,tail:14},
+    '根据旁白、字幕或同期声片段编号生成平滑音量关键帧，合并重叠窗口。depth 单位 dB，lead/tail 以帧计。可与自动避让叠用。'),
+  'audio.meter':read('测量原速混音、单轨响度和真峰值','fromFrame toFrame laneId busId offset',{fromFrame:0,toFrame:90},'返回局部测量值，不代表主观听感。'),
   'audio.rhythm':read('检测内部停顿、节拍、风险区及可删窗口','clipId threshold margin minMs contrast spacing offset',{clipId,threshold:-40,minMs:550,margin:130},'threshold 单位 dB，时间单位毫秒，返回片段内帧。'),
+  'audio.fit':edit('分析配乐的重拍，保留原曲收尾，等功率交叉剪接','clipId duration fadeFrames tailFrames',
+    {clipId,duration:1500,fadeFrames:4,tailFrames:20},'单位为帧。恒速配乐可缩短或循环，保留首尾和原音高，返回实测 BPM、可信度和接点。matched=false 表示按响度和频谱择点，需回听。'),
   'audio.rhythmEdit':edit('标记节拍、停顿或波纹删除静音','clipId method threshold margin minMs contrast spacing indices moveMarkers merge',
     {clipId,method:'remove',indices:[0]},'method 为 beats、pauses 或 remove。删除仅限明确选择且无冲突的停顿，序号按 audio.rhythm 结果从 0 起。'),
   'audio.speak':run('按工程音色添加一句本地旁白和逐句字幕','text start laneId captionLaneId captions',

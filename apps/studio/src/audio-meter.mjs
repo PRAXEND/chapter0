@@ -10,7 +10,7 @@ import {lanesOf,audioRole} from '../www/tracks.js';
 const db=n=>Number.isFinite(n)?Math.round(n*10)/10:null;
 // A peak is the maximum sample in a 100 ms block. Integrated loudness and
 // true peak are measured by FFmpeg on the actual rendered stereo output.
-export async function measureAudio(p,directory,{baseRevision,fromFrame=0,toFrame=endFrame(p),laneId=null},signal){
+export async function measureAudio(p,directory,{baseRevision,fromFrame=0,toFrame=endFrame(p),laneId=null,busId=null},signal){
   if(baseRevision!==p.revision)throw fault('当前工程已更新。',409);
   const {fps}=p.profile;
   if(!Number.isInteger(fromFrame)||!Number.isInteger(toFrame)||fromFrame<0||fromFrame>=toFrame||
@@ -18,7 +18,7 @@ export async function measureAudio(p,directory,{baseRevision,fromFrame=0,toFrame
   if(laneId!==null&&!lanesOf(p).some(l=>l.id===laneId&&audioRole(l.role)))throw fault('请指定音频通道。',422);
   return scratch(directory,async dir=>{
     const output=path.join(dir,'measure.wav'),window={fromFrame,toFrame};
-    const {samples}=await renderSoundFile(p,{directory,output,window,laneId,signal});
+    const {samples}=await renderSoundFile(p,{directory,output,window,laneId,busId,signal});
     const filter='apad=whole_len='+Math.ceil(samples/4800)*4800+',ebur128=metadata=1:peak=true,'+
       'astats=metadata=1:reset=1:measure_perchannel=Peak_level:measure_overall=none,ametadata=print:file=levels.txt';
     await run(await requiredTool('ffmpeg'),[...ffBase,...inputArgs(output),'-af',filter,'-f','null','-'],{cwd:dir,signal});
@@ -33,7 +33,7 @@ export async function measureAudio(p,directory,{baseRevision,fromFrame=0,toFrame
     }
     signal?.throwIfAborted();
     const loudness=samples>=19200&&current.I>-70?db(current.I):null;
-    return {revision:p.revision,laneId,fromFrame,toFrame,fps,readings,loudness,
+    return {revision:p.revision,laneId,busId,fromFrame,toFrame,fps,readings,loudness,
       truePeak:db(20*Math.log10(current.true_peak)),range:samples>=144000&&loudness!=null?db(current.LRA):null};
   });
 }
