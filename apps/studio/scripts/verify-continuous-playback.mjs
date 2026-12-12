@@ -1,29 +1,26 @@
 // macOS. Usage: node scripts/verify-continuous-playback.mjs 1080 10 auto
 // Generated sources only. Measures presented frame callbacks, not physical display or speaker latency.
-import {execFileSync} from 'node:child_process';
+import {execFile,execFileSync} from 'node:child_process';
+import assert from 'node:assert/strict';
 import path from 'node:path';
 import {mkdtemp,rm,writeFile} from 'node:fs/promises';
 import os from 'node:os';
 import * as media from '../src/media.mjs';
 import {ffBase,requiredTool} from '../src/media-runtime.mjs';
 import {fileURLToPath} from 'node:url';
-import {createProxyStore} from '../src/proxies.mjs';
+import {createProxyStore,previewProject} from '../src/proxies.mjs';
 import {draftPreviews} from '../src/draft-preview.mjs';
 import {timelinePlayback} from '../src/timeline-playback.mjs';
-import {startStudio} from "../src/server.mjs";
-import {execFile} from "node:child_process";
-import {promisify} from "node:util";
+import {startStudio} from '../src/server.mjs';
+import {promisify} from 'node:util';
 const dir=await mkdtemp(path.join(os.tmpdir(),'studio-web-perf-'));
 const launch=()=>startStudio({root:dir,dependencies:{director:{account:async()=>({available:true,connected:false}),close(){}}},owner:false});
 let server=await launch();
 const store=server.store;
 const proxies=createProxyStore(store,media),drafts=draftPreviews(store,media),player=timelinePlayback(store,media,drafts,proxies);
 const {signal}=new AbortController();
-
-
-
-import assert from 'node:assert/strict';
-const spec=process.argv[2]||'1080',uhd=spec==='uhd',n=spec==='single'?1:2;
+const spec=process.argv[2]||'1080',uhd=spec.startsWith('uhd'),n=spec.endsWith('single')?1:2;
+assert.ok(['1080','single','uhd','uhd-single'].includes(spec));
 const width=uhd?3840:1920,height=uhd?2160:1080;
 process.env.VIDEO_STUDIO_MOTION_CACHE=path.join(dir,'motion-cache');
 const ff=await requiredTool('ffmpeg');
@@ -50,6 +47,7 @@ try{
  const rounds=Number(process.argv[3]||1);
  if(!Number.isInteger(rounds)||rounds<1||rounds>30)throw Error('测试轮数须为 1 到 30。');
  const quality=process.argv[4]||'auto';
+ log('sequence',{layers:n,input:p.profile,preview:previewProject(p,quality).profile,quality});
  if(quality==='proxy')for(const a of assets)assert.ok((await proxies.apply(p,{id:a.id,op:'prepare'},signal)).ready);
  for(let frame=0;frame<1800;frame+=180){
    const d=await run('prepare-'+frame,()=>player.describe(p,{revision:p.revision,frame,mode:'append',quality,signal}));
@@ -88,20 +86,32 @@ try{
      const start=now();
      await transport.play();
      await wait(()=>transport.displayedFrame>0);
-     let last=now(),frame=transport.displayedFrame,max=0,over=[],seams=[];
+     let last=now(),frame=transport.displayedFrame,max=0,over=[],seams=[],paints=[],waiting=[];
+     // Distinguish an event-loop stall from an actual decoder underrun.
+     // Both count toward the gap threshold. The native frame counters are
+     // reported independently and checked even when callbacks are coalesced.
+     let paint=last;
+     for(const v of panel.querySelectorAll('video')){
+       for(const event of ['stalled','waiting'])v.addEventListener(event,()=>{
+         if(transport.playing)waiting.push([event,transport.displayedFrame,v.currentTime,v.readyState]);
+       });
+     }
      const first=last-start,stream=!!st.output?.stream;
      while(transport.playing){
        await tick();
        if(st?.error||now()-start>86000)throw Error(st?.error||'播放超时 '+transport.displayedFrame);
+       const stamp=now();
+       if(stamp-paint>=65)paints.push([transport.displayedFrame,stamp-paint]);
+       paint=stamp;
        const f=transport.displayedFrame;
        if(frame===f)continue;
-       const current=now(),gap=current-last;
+       const current=stamp,gap=current-last;
        if(gap>100)over.push([frame,f,gap]);
        if(Math.floor(f/180)!==Math.floor(frame/180))seams.push(gap);
        max=Math.max(gap,max);
        last=current;frame=f;
      }
-     const result={quality,stream,first,frame,elapsed:now()-start-first,max,over,seams,seekP95:seeks.sort((a,b)=>a-b)[18],counts:st.counts};
+     const result={quality,stream,first,frame,elapsed:now()-start-first,max,over,seams,paints,waiting,seekP95:seeks.sort((a,b)=>a-b)[18],counts:st.counts};
      transport.destroy();send(result);
    }catch(error){send({error:String(error),stack:error.stack});}
  `);
@@ -114,7 +124,7 @@ try{
    assert.equal(result.stream,true);
    assert.equal(result.frame,1799);
    assert.equal(result.seams.length,9);
-   if(result.first>=500||result.seekP95>=100||result.over.length)ok=false;
+   if(result.first>=500||result.seekP95>=100||result.over.length||result.counts?.dropped)ok=false;
  }
  if(!ok)process.exitCode=2;
 } catch(e){console.error(e.stdout||e,e.stderr||'');process.exitCode=1;}
