@@ -10,6 +10,7 @@ import {maskEditor} from './mask-editor.js';
 import {envelopeEditor} from './envelope-editor.js';
 import {precisionEditor} from './precision.js';
 import {displayOptions} from './workspace.js';
+import {graphicRoom} from './graphic-room.js';
 import {lanesOf,laneOf,groupsOf,activeClips,isLocked,targetLane,linkedIds,groupSelection,timelineRows,dropLane} from './tracks.js';
 import {laneHead,laneEditor,markerEditor,groupEditor} from './track-panel.js';
 import {icon,assetMime,editRange} from './desk.js';
@@ -456,6 +457,12 @@ export function timelineView({record,root,p,view,title,seek,select,commit,action
   }
   function command(id,detail){
     if(buttons[id]?.disabled||dead)return;
+    if(id==='graphics'||id==='editGraphic'){
+      const layer=byId.get(selected);
+      if(id==='editGraphic'&&(!layer||layer.track!=='graphic'||layer.adjustment||layer.motion))return;
+      player()?.pause();
+      return graphicRoom(context,id==='graphics'?null:layer,format,select);
+    }
     if(id==='voice')return record?.(events.signal);
     if(id==='rhythm'){
       const c=byId.get(selected);

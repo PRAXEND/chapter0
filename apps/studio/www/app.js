@@ -398,6 +398,8 @@ document.addEventListener('click',e=>{
     return;
   }
   if(e.target.closest('.clip-rhythm'))timeline?.command('rhythm');
+  if(e.target.closest('.open-graphics'))timeline?.command('graphics');
+  if(e.target.closest('.clip-graphics'))timeline?.command('editGraphic');
   if(e.target.closest('.open-recorder'))timeline?.command('voice');
   if(e.target.closest('.clip-envelope'))timeline?.command('keyframes');
   if(e.target.closest('.export-menu')&&s.p){
@@ -429,7 +431,7 @@ function mountTimeline(p){
           s.p=project;s.clip='take-'+requestId;draw();await pickClip(s.clip,false);notice('旁白已放入独立录音轨。');
         }});
     },root:document.querySelector('section.timeline'),p,view:editorView,title:clipTitle,
-    seek,select:(id,focus)=>pickClip(id,focus).catch(onError),commit:edit,action:timelineAction,player:()=>transport,
+    seek,select:(id,focus)=>s.p?.id===p.id&&s.tab==='edit'?pickClip(id,focus).catch(onError):null,commit:edit,action:timelineAction,player:()=>transport,
     report:onError,history:()=>proj('/history')});
 }
 function directorActions(active,clips){
@@ -503,7 +505,12 @@ function drawEdit(){
   <div class="bin-search">${icon('search')}<input type="search" id="media-query" placeholder="搜索素材" aria-label="搜索工程素材">
   ${select('media-filter',[['','全部'],['video','视频'],['image','图片'],['audio','音频']],'','筛选素材类型')}</div>
   <div id="media-list"></div>
-  <div class="add-row">${btn('insert-caption','字幕')}<button type="button" class="open-captions" title="批量编辑字幕、查找替换、合并与断句">字幕表</button><label class="import-pick" title="导入 SRT、VTT、ASS 或 SSA">导入<span>字幕</span><input id="subtitle-import" type="file" accept=".srt,.vtt,.ass,.ssa"></label>${btn('insert-adjustment','调节层')}</div>
+  <div class="add-row">
+    <button type="button" class="open-graphics" title="添加标题、箭头或指示框">${icon('fx')}图文</button>
+    <div class="caption-split">${btn('insert-caption','字幕')}<button type="button" popovertarget="cue-options" aria-label="字幕表与导入字幕" title="字幕表与导入字幕">${icon('down')}</button></div>
+    <div id="cue-options" popover><button type="button" class="open-captions" title="批量编辑字幕、查找替换、合并与断句">${icon('caption')}打开字幕表</button>
+      <label class="import-pick" title="导入 SRT、VTT、ASS 或 SSA">${icon('plus')}导入字幕<input id="subtitle-import" type="file" accept=".srt,.vtt,.ass,.ssa"></label></div>
+    ${btn('insert-adjustment','调节层')}</div>
   <div class="placement"><label for="placement">放入方式</label>${select('placement',[['overlay','叠加'],['insert','插入并后移同轨'],['insertAll','插入并后移全轨'],['overwrite','覆盖同轨']],editorView.placement||'overlay')}</div>
   <div class="insert-tools">${insertTools(p)}</div></aside>
   <div class="monitor" id="project-monitor" role="region" aria-label="工程预览"><div class="monitor-viewport"><div class="screen"><video id="player" playsinline preload="metadata"></video>
@@ -525,6 +532,19 @@ function drawEdit(){
   <section class="timeline" aria-label="工程时间线"></section></div>`;
   unbindDesk=bindWorkspace(editorView);mediaShelf(p,editorView,esc);
   setMonitorProfile(p.profile);bindMonitor();updateActivity(active||s.jobs[0]);
+  const cueMenu=el('cue-options'),cueButton=document.querySelector('[popovertarget=cue-options]');
+  cueMenu.addEventListener('beforetoggle',e=>{
+    if(e.newState!=='open')return;
+    const r=cueButton.getBoundingClientRect();
+    const top=r.top>innerHeight-120?r.top-94:r.bottom+5;
+    Object.assign(cueMenu.style,{top:Math.max(8,Math.min(innerHeight-110,top))+'px',
+      left:Math.max(8,Math.min(innerWidth-164,r.right-124))+'px'});
+  });
+  cueMenu.addEventListener('click',e=>{
+    if(e.target.closest('.open-captions')||e.target.id==='subtitle-import'){
+      if(cueMenu.matches(':popover-open'))cueMenu.hidePopover();
+    }
+  });
   mountTimeline(p);
   transport=createTimelinePlayer({project:p,jobs:s.jobs,quality:displayOptions().preview,
     range:()=>editorView.loop?[editorView.inFrame??0,editorView.outFrame]:null,video:el('player'),frame:editorView.frame,
@@ -646,13 +666,14 @@ function inspector(c){
   const shortcut=(type,label,title,svg)=>`<button type="button" title="${title}" class="clip-${type}">${icon(svg)}${label}</button>`;
   return `<section class="card inspector" data-property-role="${c.track}"><div class="hrow space"><h3 title="${esc(clipTitle(c))}">${icon(({video:'picture',narration:'sound',music:'music',caption:'caption',graphic:'fx'})[c.track])}${esc(clipTitle(c))}</h3>${btn('lock',c.locked?'解锁片段':'锁定片段','',c.id)}</div>
   ${modes.length>1?`<nav class="property-tabs" aria-label="片段属性分类">${modes.map(([k,v])=>`<button type="button" data-property-mode="${k}" aria-pressed="${k===active}">${v}</button>`).join('')}</nav>`:''}
+  ${c.track==='graphic'&&text&&!isLocked(s.p,c)?`<div class="clip-launch graphic-edit">${shortcut('graphics','画面上编辑','拖拽图文、轮廓与关键帧','fx')}</div>`:''}
   ${c.adjustment?`<div class="clip-launch">${shortcut('grade','调色台','色轮、分色和曲线','grade')+shortcut('mask','局部蒙版','指定调节区域','layers')}</div>
     <p class="help">对时间范围内的合成画面生效，保留上方字幕和图文原色。用蒙版限制作用区域。</p>`:''}
   ${(video||sound)&&!c.soundBinding?`<div class="clip-launch">
     ${shortcut('envelope','关键帧',video?'画面与声音关键帧':'音量关键帧','keyframes')}
     ${video?shortcut('mask','蒙版','蒙版与钢笔','layers')+shortcut('grade','调色台','调色与示波器','grade'):''}</div>`:''}
   ${section('time',`
-  ${c.motion?componentFields(c):text?field('文字',area('clip-text',c.text,2)):''}
+  ${c.motion?componentFields(c):text?`<div ${!c.text&&c.geometry?.width?'hidden':''}>${field('文字',area('clip-text',c.text,2))}</div>`:''}
   <div class="three">${[['起点（秒）','at',c.start/fps],['长度（秒）','len',c.duration/fps],['原片入点（秒）','in',(c.sourceIn||0)/fps],[c.timeMap?'改为固定速率（当前为时间曲线）':'速率','speed',c.speed??1],['音量','gain',c.gain??1]].filter((_,i)=>i<2||(i<4?timed:asset?.hasAudio)).map(([label,id,v])=>field(label,input('clip-'+id,Number(v.toFixed(4)),'number','step="any" min="0"'))).join('')}</div>
   ${c.cameraAngles&&video&&!c.timeMap&&(c.speed??1)===1?field('切换机位 · 保留同期声',select('clip-camera',c.cameraAngles.map((a,i)=>[a.id,(i+1)+' · '+assetName(a.id)]),c.assetId)):''}
   ${choices.length>1&&!c.soundBinding?field(canSwitchAudioTrack?'音频轨道':'所在轨道',select('clip-audio-track',choices.map(l=>[l.id,l.name+(l.locked?' · 已锁定':'')]),laneOf(c))):''}
@@ -666,7 +687,7 @@ function inspector(c){
   ${section('color',video||c.adjustment?`<div class="lut-pick"><span>3D 查找表</span><label class="import-pick">${icon('plus')} 导入 LUT<input type="file" id="lut-import" accept=".cube"></label></div>${adjustmentPanel(c,asset,'color').replace('<details ','<details open ')}`:'')}
   ${section('audio',sound?'<div class="clip-sound-tools">'+btn('clip-mute',c.muted?'恢复原声':'静音片段','',c.id)+(!c.soundBinding&&!c.muted&&c.enabled!==false&&!c.hidden&&(c.gain??1)>0?shortcut('rhythm','停顿与节拍','在本机查找停顿、试听接缝或为音乐打点','sound'):'')+'</div>'+adjustmentPanel(c,asset,'audio').replace('<details>','<details open>'):'')}
   ${section('text',text?`${adjustmentPanel(c,asset,'text')}
-  ${c.shape==='polygon'?field('轮廓顶点（图层内 x、y，范围 0–1）',area('clip-points',JSON.stringify(c.geometry.points),3)):''}
+  ${c.shape==='polygon'?`<details><summary>轮廓顶点数据</summary>${field('图层内 x、y，范围 0–1',area('clip-points',JSON.stringify(c.geometry.points),3))}</details>`:''}
   ${text?`<details><summary>图层位置与关键帧</summary><div class="three">${field('水平位置 0–1',input('clip-x',c.geometry?.x??.5,'number','step=".01"'))}${field('垂直位置 0–1',input('clip-y',c.geometry?.y??(c.track==='caption'?.86:.28),'number','step=".01"'))}${field('字号（像素）',input('clip-font',c.style?.fontSize||48,'number','min="1"'))}</div>${field('关键帧（帧、位置、缩放、透明度及顺时针角度 rotation）',area('clip-keys',JSON.stringify(c.keyframes||[]),2))}</details>`:''}`:'')}
   ${section('motion',`<div id="clip-automation"></div>
   ${c.track==='video'?`<div class="form-grid">${field('替换画面素材',select('replace-asset',s.p.assets.filter(a=>['image','video'].includes(a.kind)).map(a=>[a.id,a.name]),c.assetId))}${field('入场方式',select('clip-transition',[['fade','叠化'],['wipe-right','向右擦除'],['wipe-left','向左擦除'],['wipe-up','向上擦除'],['wipe-down','向下擦除'],['iris','圆形展开'],['curtain','中间开幕'],['whip-pan','热点 · 甩镜'],['organic-dissolve','热点 · 纹理溶解']],['wipe-right','wipe-left','wipe-up','wipe-down','iris','curtain','whip-pan','organic-dissolve'].includes(c.transition?.type)?c.transition.type:'fade'))}${field('转场时长（帧）',input('clip-fade',c.transition?.duration||0,'number','min="0"'))}</div>${shakeInspector(c)}`:''}`)}

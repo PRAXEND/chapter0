@@ -26,7 +26,8 @@ import {planeImage,followPoint} from './source-plane.mjs';
 import {validFraming} from './framing.mjs';
 import {deriveClip} from './derived-media.mjs';
 import {validateAdjustments} from '../www/adjustments.js';
-import {createStore,defaultRoot,fault} from './project.mjs';
+import {compileGraphic} from '../www/graphic-layer.js';
+import {createStore,defaultRoot,fault,validateClip} from './project.mjs';
 import {createQueue} from './jobs.mjs';
 import {createProxyStore} from './proxies.mjs';
 import {timelinePlayback} from './timeline-playback.mjs';
@@ -139,7 +140,7 @@ export async function startStudio({root=defaultRoot(),port=0,legacyRoot,dependen
       }
       if(parts[0]!=='api'){
         const name=url.pathname==='/'?'index.html':url.pathname.slice(1);
-        const pageFiles=['index.html','app.js','motion-clock.js','timeline-player.js','timeline.js','studio.css','timeline.css','workbench.css','guide.js','guide-data.js','guide-controls.js','control-state.js','clip-automation.js','advanced-inspector.js','advanced-inspector.css','adjustments.js','desk.js','splice.js','workspace.js','tracks.js','track-panel.js','precision.js','monitor-tools.js','monitor-guides.js','plane-editor.js','voice-room.js','voice-input.js','punch-processor.js','envelopes.js','envelope-editor.js','mask-editor.js','frame-tools.js','color-grade.js','color-room.js','caption-room.js','captions.js','library-tools.js','library-room.js','export-model.js','export-room.js','audio-meter.js','clip-rhythm.js','rhythm-room.js','style-desk.js','media-page.js','angles.js','camera-room.js','glass.css'];
+        const pageFiles=['index.html','app.js','motion-clock.js','timeline-player.js','timeline.js','studio.css','timeline.css','workbench.css','guide.js','guide-data.js','guide-controls.js','control-state.js','clip-automation.js','advanced-inspector.js','advanced-inspector.css','adjustments.js','desk.js','splice.js','workspace.js','tracks.js','track-panel.js','precision.js','monitor-tools.js','monitor-guides.js','plane-editor.js','voice-room.js','voice-input.js','punch-processor.js','envelopes.js','envelope-editor.js','mask-editor.js','frame-tools.js','color-grade.js','color-room.js','caption-room.js','captions.js','library-tools.js','library-room.js','export-model.js','export-room.js','audio-meter.js','clip-rhythm.js','rhythm-room.js','style-desk.js','media-page.js','angles.js','graphic-layer.js','graphic-room.js','camera-room.js','glass.css'];
         const helpImage=/^guide\/(new|edit|inspector|advanced|assets|style|settings|deliver|tools|blind)\.jpg$/.test(name);
         if((!pageFiles.includes(name)&&!helpImage)||method!=='GET')throw fault('页面不存在。',404);
         res.setHeader('Content-Type',helpImage?'image/jpeg':name.endsWith('.css')?'text/css; charset=utf-8':name.endsWith('.js')?'text/javascript; charset=utf-8':'text/html; charset=utf-8');
@@ -308,7 +309,7 @@ export async function startStudio({root=defaultRoot(),port=0,legacyRoot,dependen
             return json(res,await playback.describe(p,{revision:integer('revision'),frame:integer('frame'),mode:url.searchParams.get('mode'),quality:url.searchParams.get('quality'),signal:cancel.signal}));
           }finally{res.off('close',aborted);}
         }
-        if(['derive','adjust-frame','plane-image','track-point'].includes(action)&&!part&&method==='POST'){
+        if(['derive','adjust-frame','graphic-frame','plane-image','track-point'].includes(action)&&!part&&method==='POST'){
           const b=await readJson(req),controller=new AbortController(),signal=controller.signal;
           const abort=()=>{if(!res.writableEnded)controller.abort();};
           res.once('close',abort);
@@ -318,24 +319,34 @@ export async function startStudio({root=defaultRoot(),port=0,legacyRoot,dependen
               const result=await deriveClip(store,p,b,signal);
               return json(res,{project:disclose(result.project),clipId:result.id});
             }
-            const c=p.timeline.clips.find(c=>c.id===b.clipId);
-            if(!c||c.track!=='video'&&!c.adjustment||isLocked(p,c)||!Number.isSafeInteger(b.frame)||b.frame<c.start||b.frame>=c.start+c.duration)
-              throw fault('请选择未锁定的画面和片段内的帧。');
-            if(action==='plane-image'||action==='track-point'){
-              const result=await (action==='plane-image'?planeImage:followPoint)(p,c,b,store.paths(id).cache,signal);
-              if(store.get(id).revision!==p.revision)throw fault('工程已更改，请重试。',409);
-              if(action==='track-point')return json(res,result);
-              res.writeHead(200,{'Content-Type':'image/png','Cache-Control':'no-store'});return res.end(result);
+            if(action==='graphic-frame'){
+              try{
+                const {clip}=compileGraphic(p,b.graphic);
+                validateClip(clip,p);
+                if(!Number.isInteger(b.frame)||b.frame<clip.start||b.frame>=clip.start+clip.duration)throw Error('预览帧需在图层内。');
+                if(b.graphic.edit)p.timeline.clips[p.timeline.clips.findIndex(c=>c.id===clip.id)]=clip;
+                else p.timeline.clips.push(clip);
+              }catch(e){throw fault(e.message,422);}
+            }else{
+              const c=p.timeline.clips.find(c=>c.id===b.clipId);
+              if(!c||c.track!=='video'&&!c.adjustment||isLocked(p,c)||!Number.isSafeInteger(b.frame)||b.frame<c.start||b.frame>=c.start+c.duration)
+                throw fault('请选择未锁定的画面和片段内的帧。');
+              if(action==='plane-image'||action==='track-point'){
+                const result=await (action==='plane-image'?planeImage:followPoint)(p,c,b,store.paths(id).cache,signal);
+                if(store.get(id).revision!==p.revision)throw fault('工程已更改，请重试。',409);
+                if(action==='track-point')return json(res,result);
+                res.writeHead(200,{'Content-Type':'image/png','Cache-Control':'no-store'});return res.end(result);
+              }
+              if(Object.hasOwn(b,'framing')){
+                if(c.track!=='video'||b.framing!=null&&!validFraming(b.framing,c.duration))throw fault('取景轨迹无效。');
+                c.framing=b.framing;
+              }
+              // p is a detached read. Only accept visual values, never a path or a filter expression.
+              c.pictureAdjust=b.pictureAdjust;c.layer=b.layer;
+              if(Object.hasOwn(b,'envelope'))c.envelope=b.envelope;
+              if(Object.hasOwn(b,'mask'))c.mask=b.mask;
+              try{validateMask(c.mask);validateAdjustments(c,p.assets.find(a=>a.id===c.assetId));}catch(e){throw fault(e.message);}
             }
-            if(Object.hasOwn(b,'framing')){
-              if(c.track!=='video'||b.framing!=null&&!validFraming(b.framing,c.duration))throw fault('取景轨迹无效。');
-              c.framing=b.framing;
-            }
-            // p is a detached read. Only accept visual values, never a path or a filter expression.
-            c.pictureAdjust=b.pictureAdjust;c.layer=b.layer;
-            if(Object.hasOwn(b,'envelope'))c.envelope=b.envelope;
-            if(Object.hasOwn(b,'mask'))c.mask=b.mask;
-            try{validateMask(c.mask);validateAdjustments(c,p.assets.find(a=>a.id===c.assetId));}catch(e){throw fault(e.message);}
             const still=await drafts.still(p,b.frame,signal);
             const bytes=await readFile(path.join(store.paths(id).cache,'drafts',still.name));
             if(store.get(id).revision!==p.revision)throw fault('工程已更改，请重试。',409);

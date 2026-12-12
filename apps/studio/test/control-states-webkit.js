@@ -684,5 +684,43 @@ try{
    truth((await projectNow()).revision===p.revision,'缩放框选不改变版本');
    ok('轨道框选、排除锁定与鼠标锚点缩放');
  }
+ {
+   const trigger=document.querySelector('[popovertarget=cue-options]');
+   trigger.click();await wait(()=>el('cue-options').matches(':popover-open'),'字幕操作菜单');
+   const r=el('cue-options').getBoundingClientRect();truth(r.top>=0&&r.bottom<innerHeight,'字幕菜单位置 '+JSON.stringify([r,innerHeight,trigger.getBoundingClientRect()]));
+   trigger.click();
+   const p=await projectNow(),q=s=>document.querySelector('.editor-sheet:has(.graphic-room) '+s);
+   const field=(name,value)=>{const n=q('[name="'+name+'"]');n.value=value;n.dispatchEvent(new Event('input',{bubbles:true}));};
+   document.querySelector('.open-graphics').click();
+   await wait(()=>q('[data-look=arrow]'),'图文面板');
+   q('[data-look=arrow]').click();q('[data-layer=nodes]').click();
+   q('[data-layer=insert]').click();
+   truth(q('.draw-stage').querySelectorAll('.vertex').length===8,'可编辑顶点');
+   q('[data-layer=nodes]').click();
+   field('angle',32);field('length',24);q('[data-layer=key]').click();
+   field('local',10);
+   await wait(()=>q('.draw-stage')?.getBoundingClientRect().width>10,'等待图层绘制');
+   const canvas=q('.draw-stage'),bounds=canvas.getBoundingClientRect();
+   const event=(key,x)=>new PointerEvent(key,{pointerId:117,clientX:bounds.left+bounds.width*x,clientY:bounds.top+bounds.height/2,bubbles:true,button:0,cancelable:true});
+   q('.draw-outline').dispatchEvent(event('pointerdown',.5));
+   canvas.dispatchEvent(event('pointermove',.66));canvas.dispatchEvent(event('pointerup',.66));
+   await wait(()=>q('.draw-status')?.innerText.includes('合成帧')&&q('.draw-frame img')?.naturalWidth>0,'图形预览',15000);
+   truth((await projectNow()).revision===p.revision,'试排不写入');
+   const res=await committed(()=>q('button[type=submit]').click(),'落图形与关键帧');
+   const added=res.timeline.clips.find(c=>!p.timeline.clips.some(k=>k.id===c.id));
+   truth(added.shape==='polygon'&&added.geometry.points.length===8&&added.duration===24,'图形与时间');
+   const k=added.keyframes.find(k=>k.frame===10);
+   truth(k&&k.rotation===32&&Math.abs(k.x-.66)<.006,'位移和旋转 '+JSON.stringify([bounds,k,added.keyframes.slice(0,4)]));
+   await wait(()=>document.querySelector('.clip-graphics'),'图形属性');
+   document.querySelector('.clip-graphics').click();
+   await wait(()=>q('[data-look=serif]'),'再次编辑');q('[data-look=serif]').click();field('copy','送别');
+   const check=await committed(()=>q('button[type=submit]').click(),'文字图层');
+   const title=check.timeline.clips.find(c=>c.id===added.id);
+   truth(title.text==='送别'&&title.style.fontFamily==='Songti SC'&&title.keyframes.some(k=>k.frame===10&&Math.abs(k.x-.66)<.006),'换标题保留关键帧');
+   await wait(()=>!tool('undo').disabled,'撤销图层');
+   const restored=await committed(()=>tool('undo').click(),'恢复图形');
+   truth(restored.timeline.clips.find(x=>x.id===added.id).shape==='polygon','撤销只影响图层');
+   ok('画面上编排标题与图形、手柄添加顶点、拖动记录关键帧、合成预览、应用与撤销');
+ }
  report({passed:true,checks:checked});
 }catch(error){report({error:error.message,phase:document.querySelector('.rh-status small,.style-screen output')?.textContent,video:[...document.querySelectorAll('#project-monitor video')].map(v=>[v.readyState,v.networkState,v.paused,v.seeking,v.currentTime,v.duration,v.error?.code,v.style.display]),checks:checked,screen:document.getElementById('current-title')?.textContent,notice:document.getElementById('notice')?.textContent,monitor:el('monitor-status')?.textContent,frame:el('monitor-seek')?.value});}
