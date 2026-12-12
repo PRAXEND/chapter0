@@ -118,7 +118,7 @@ function newSettings(mode, supplied={},style) {
   for(const field of ['voiceReferenceAssetId','narrationAssetId','musicAssetId'])if(s[field])checkId(s[field]);
   return s;
 }
-const sortClips=clips=>clips.sort((a,b)=>a.start-b.start||tracks.indexOf(a.track)-tracks.indexOf(b.track)||a.id.localeCompare(b.id));
+export const sortClips=clips=>clips.sort((a,b)=>a.start-b.start||tracks.indexOf(a.track)-tracks.indexOf(b.track)||a.id.localeCompare(b.id));
 export function createStore(root=defaultRoot(),{probeMedia,onRevision}={}) {
   root=path.resolve(root);
   mkdirSync(root,{recursive:true,mode:0o700});
@@ -516,7 +516,7 @@ export function createStore(root=defaultRoot(),{probeMedia,onRevision}={}) {
           const before=copy(p.timeline);
           syncMotionSounds(p,p.timeline.clips.map(c=>({...c})),[],paths(id).assets,'user',true);
           checkLayout(p);protectTracks(before,p);
-          p.timeline.clips.sort((a,b)=>a.start-b.start||tracks.indexOf(a.track)-tracks.indexOf(b.track)||a.id.localeCompare(b.id));
+          sortClips(p.timeline.clips);
         }
         if(p.settings.voiceReferenceAssetId!==previous.voiceReferenceAssetId){
           if(changes.settings?.voiceConsent!==true)p.settings.voiceConsent=false;

@@ -25,6 +25,14 @@ function synthesized(template) {
   const value={wav,sha256:createHash('sha256').update(wav).digest('hex')};cache.set(template,value);return value;
 }
 
+// Same-revision user previews and insertion must have identical layer IDs.
+// The storyboard producer still allocates new IDs for every separate scene.
+export function editorSceneFactory(styles,p){
+  const seed=createHash('sha256').update(JSON.stringify([p.id,p.revision])).digest('hex').slice(0,28);
+  return {compileScene:(scene,profile)=>styles.compileScene(scene,profile).map((layer,n)=>(
+    {...layer,id:'scene-'+seed+'-'+String(n).padStart(4,'0')}
+  ))};
+}
 export async function compileSceneWithSound(styles,store,project,scene,stageAsset) {
   const clips=styles.compileScene(scene,project.profile),template=scene.template||clips[0]?.template,preset=presets[template];
   const quiet=project.settings?.sceneSound===false||scene.soundEnabled===false||scene.soundGain===0||project.mode==='interview'&&scene.soundEnabled!==true;

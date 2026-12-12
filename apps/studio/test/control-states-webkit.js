@@ -722,7 +722,10 @@ try{
    truth(k&&k.rotation===32&&Math.abs(k.x-.66)<.006,'位移和旋转 '+JSON.stringify([bounds,k,added.keyframes.slice(0,4)]));
    await wait(()=>document.querySelector('.clip-graphics'),'图形属性');
    document.querySelector('.clip-graphics').click();
-   await wait(()=>q('[data-look=serif]'),'再次编辑');q('[data-look=serif]').click();field('copy','送别');
+   await wait(()=>q('[data-look=serif]'),'再次编辑');
+   truth(Math.abs(Number(q('[name=x]').value)-k.x*100)<.01&&Number(q('[name=angle]').value)===32,'重开显示当前关键帧位置');
+   q('[data-layer=midX]').click();truth(Number(q('[name=x]').value)===50,'可居中所在帧');
+   q('[data-layer=reset]').click();q('[data-look=serif]').click();field('copy','送别');
    const check=await committed(()=>q('button[type=submit]').click(),'文字图层');
    const title=check.timeline.clips.find(c=>c.id===added.id);
    truth(title.text==='送别'&&title.style.fontFamily==='Songti SC'&&title.keyframes.some(k=>k.frame===10&&Math.abs(k.x-.66)<.006),'换标题保留关键帧');

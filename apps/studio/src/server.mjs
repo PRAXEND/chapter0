@@ -27,13 +27,13 @@ import {validFraming} from './framing.mjs';
 import {deriveClip} from './derived-media.mjs';
 import {validateAdjustments} from '../www/adjustments.js';
 import {compileGraphic} from '../www/graphic-layer.js';
-import {createStore,defaultRoot,fault,validateClip} from './project.mjs';
+import {createStore,defaultRoot,fault,sortClips,validateClip} from './project.mjs';
 import {createQueue} from './jobs.mjs';
 import {createProxyStore} from './proxies.mjs';
 import {timelinePlayback} from './timeline-playback.mjs';
 import {draftPreviews} from './draft-preview.mjs';
 import {currentStyle,selectedStyle} from './style-catalog.mjs';
-import {compileSceneWithSound} from './scene-sound.mjs';
+import {editorSceneFactory,compileSceneWithSound} from './scene-sound.mjs';
 import {legacyLibrary} from './library.mjs';
 import {createMusic} from './music.mjs';
 import {alignAngles} from './angle-sync.mjs';
@@ -326,6 +326,7 @@ export async function startStudio({root=defaultRoot(),port=0,legacyRoot,dependen
                 if(!Number.isInteger(b.frame)||b.frame<clip.start||b.frame>=clip.start+clip.duration)throw Error('预览帧需在图层内。');
                 if(b.graphic.edit)p.timeline.clips[p.timeline.clips.findIndex(c=>c.id===clip.id)]=clip;
                 else p.timeline.clips.push(clip);
+                sortClips(p.timeline.clips);
               }catch(e){throw fault(e.message,422);}
             }else{
               const c=p.timeline.clips.find(c=>c.id===b.clipId);
@@ -395,6 +396,7 @@ export async function startStudio({root=defaultRoot(),port=0,legacyRoot,dependen
           const position=sourceAt(selected,b.actionFrame-selected.start);
           if(!asset||asset.kind==='video'&&(!Number.isFinite(position)||position<0||position>=Math.ceil(asset.duration*p.profile.fps)))
             throw fault('动作落点超出已登记的素材，请检查所选原片。',422);
+          const factory=editorSceneFactory(styles,p);
           const scene={...b,style,anchorAssetId:selected.assetId,anchorSourceFrame:asset.kind==='image'?0:Math.floor(position)};
           if(!(part==='preview'&&b.stage==='source')){
             if(!Number.isSafeInteger(scene.duration)||scene.start+scene.duration>86400*p.profile.fps)throw fault('场景时长超出工程范围。',422);
@@ -409,11 +411,12 @@ export async function startStudio({root=defaultRoot(),port=0,legacyRoot,dependen
               if(b.stage!=='source'){
                 // Compile into the detached snapshot only. Do not generate or
                 // import sound, write timeline history or create any jobs.
-                const layers=styles.compileScene(scene,p.profile);
+                const layers=factory.compileScene(scene,p.profile);
                 const hit=b.stage==='end'?layers.at(-1):layers[0];
                 if(!hit)throw fault('该模板没有可预览的图层。');
                 frame=hit.start+Math.min(hit.duration-1,Math.round(p.profile.fps*.32));
-                p.timeline.clips.push(...layers);
+                for(const layer of layers)validateClip(layer,p);
+                p.timeline.clips.push(...layers);sortClips(p.timeline.clips);
               }
               if(!Number.isSafeInteger(frame)||frame<0||frame>=86400*p.profile.fps)throw fault('请选择片段内的帧。');
               const still=await drafts.still(p,frame,controller.signal);
@@ -423,7 +426,7 @@ export async function startStudio({root=defaultRoot(),port=0,legacyRoot,dependen
               return res.end(bytes);
             }finally{res.off('close',abort);}
           }
-          const out=await store.placeScene(id,p.revision,stage=>compileSceneWithSound(styles,store,p,scene,stage));
+          const out=await store.placeScene(id,p.revision,stage=>compileSceneWithSound(factory,store,p,scene,stage));
           return json(res,disclose(out));}
         if(action==='legacy'&&method==='POST'){const b=await readJson(req);const a=await legacy.item(b.projectId,b.itemId);return json(res,await store.addAsset(id,a.path,{...a.source,name:a.name,legacyProject:b.projectId,legacyItem:a.id,legacyStatus:a.status}),201);}
         if(action==='cloud-music'&&method==='POST')return json(res,await music.compose(id,await readJson(req)),201);

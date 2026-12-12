@@ -25,7 +25,7 @@ function content(p,existing,lanes){
       <div class="draw-controls">
         <div class="point-track"><div></div><input type="range" name="local" aria-label="图层内预览帧" min="0" step="1"></div>
         <div class="draw-nav"><output></output>${pill('back','‹','上一个关键帧')}${pill('key','◇','记录或移除当前帧的变换')}${pill('next','›','下一个关键帧')}
-          <select name="animation" aria-label="图层动画">${options({...(existing&&{keep:'保留原有动画'}),none:'静止',...animationNames,hand:'编辑关键帧'})}</select></div>
+          <select name="animation" aria-label="图层动画">${options({none:'静止',...animationNames,hand:'编辑关键帧'})}</select></div>
       </div>
       <div class="look-book">
         <div class="letter-styles">${Object.entries(titleLooks).map(([id,[name]])=>`<button type="button" data-look="${id}"><b>${name}</b></button>`).join('')}</div>
@@ -133,7 +133,10 @@ export function graphicRoom({p,view,commit,signal},prior,format,select){
         const duration=prior?.duration??Math.max(1,Math.min(fps*3,fps*86400-start));
         spec={id,start,duration,edit:!!prior,angle:0,scale:1,opacity:1,
           laneId:prior?laneOf(prior):lanes.find(l=>l.id===target)?.id||lanes[0].id,
-          values:prior?layerValues(p,prior):graphicDefaults(p),animation:prior?.keyframes?.length?'keep':'none'};
+          values:prior?layerValues(p,prior):graphicDefaults(p),animation:'none'};
+        if(prior?.keyframes?.length){
+          spec.animation='hand';spec.waypoints=graphicKeys(prior);
+        }
         local=prior?clamp(view.frame-start,0,duration-1):0;
         fill();
       }
@@ -267,7 +270,7 @@ export function graphicRoom({p,view,commit,signal},prior,format,select){
           if(mode==='hand'&&!clip){e.target.value=spec.animation;return;}
           if(mode==='hand')hand();
           else{delete spec.waypoints;spec.animation=mode;}
-          if(!['hand','keep','none'].includes(mode))local=Math.floor((spec.duration-1)/2);
+          if(!['hand','none'].includes(mode))local=Math.floor((spec.duration-1)/2);
           coordinates();
         }
         if(k==='x'||k==='y'||k==='scale')setPoint({[k]:v(k)/100});

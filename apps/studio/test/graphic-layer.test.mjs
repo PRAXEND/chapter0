@@ -5,6 +5,7 @@ import {execFileSync} from 'node:child_process';
 import os from 'node:os';
 import path from 'node:path';
 import {compileGraphic,graphicDefaults,layerPoint,layerValues,shapeLooks,titleLooks,graphicStage} from '../www/graphic-layer.js';
+import {startStudio} from '../src/server.mjs';
 import {createStore,validateClip} from '../src/project.mjs';
 import {renderProject,renderProjectFrame,probeMedia} from '../src/media.mjs';
 import {requiredTool,ffBase} from '../src/media-runtime.mjs';
@@ -79,4 +80,36 @@ test('editable shapes through store, draft and rendered movie have the same posi
   const replaced=store.apply(id,next.revision,[change.command]);
   assert.equal(replaced.timeline.clips[1].shape,null);
   assert.deepEqual(store.undo(id,replaced.revision).timeline,next.timeline);
+});
+
+test('graphic frame endpoint preserves the eventual ASS z-order with a later overlapping foreground',async t=>{
+  const root=await mkdtemp(path.join(os.tmpdir(),'studio-z-order-'));
+  const service=await startStudio({root,dependencies:{director:{close(){}}}}),{store}=service;
+  t.after(async()=>{await service.close();await rm(root,{recursive:true,force:true});});
+  const origin=new URL(service.url).origin,entry=await fetch(service.url,{redirect:'manual'});
+  const headers={cookie:entry.headers.get('set-cookie').split(';')[0],origin,'content-type':'application/json'};
+  const p=store.create({mode:'script',profile:{width:320,height:180,fps:24}});
+  const api=body=>fetch(origin+'/api/projects/'+p.id+'/graphic-frame',{method:'POST',headers,body:JSON.stringify(body)});
+  const tool=await requiredTool('ffmpeg');
+  const run=(...args)=>execFileSync(tool,[...ffBase,...args]);
+  const back=path.join(root,'base.png');
+  run('-f','lavfi','-i','color=c=black:size=320x180','-frames:v','1',back);
+  const a=await store.addAsset(p.id,back);
+  const fg={...layer(p,'rect'),id:'red',start:10};fg.values.style.color='#ff0000';
+  const bg={...layer(p,'rect'),id:'blue'};bg.values.style.color='#0000ff';
+  const edit=store.apply(p.id,store.get(p.id).revision,[{op:'add',clip:{id:'source',track:'video',assetId:a.id,start:0,duration:40}},compileGraphic(p,fg).command]);
+  const body={baseRevision:edit.revision,graphic:bg,frame:15};
+  for(const patch of [{graphic:{...bg,values:{...bg.values,x:'bad'}}},{frame:24},{baseRevision:p.revision}])
+    assert.equal((await api({...body,...patch})).status,'baseRevision' in patch?409:422);
+  const ghost=await api(body);assert.ok(ghost.ok,ghost.ok?'':await ghost.text());
+  const picture=Buffer.from(await ghost.arrayBuffer());
+  assert.deepEqual(store.get(p.id),edit);
+  const final=store.apply(p.id,body.baseRevision,[compileGraphic(edit,bg).command]);
+  const output=path.join(root,'shot.jpg');
+  await renderProjectFrame(final,{directory:root,output,frame:15});
+  for(const args of [[['-i','-'],{input:picture}],[['-i',output],{}]]){
+    const rgb=execFileSync(tool,[...ffBase,...args[0],'-vf','scale=320:180','-pix_fmt','rgb24','-f','rawvideo','-'],args[1]);
+    const at=(90*320+160)*3;
+    assert.ok(rgb[at]>220&&rgb[at+2]<20,'later red clip is in front');
+  }
 });
