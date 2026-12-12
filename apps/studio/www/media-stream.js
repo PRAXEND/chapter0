@@ -27,7 +27,8 @@ function wait(target,event,signal,action,timeout=5800){
   });
 }
 
-export async function openStream({video,first,at,request,describe,signal,failed}){
+export async function openStream({video,first,at,request,describe,signal,failed,reserve}){
+  signal.throwIfAborted();
   const Source=streamSupport(video),source=new Source(),url=URL.createObjectURL(source);
   const scope=new AbortController(),stop=()=>scope.abort();
   const cancel=scope.signal;
@@ -90,7 +91,10 @@ export async function openStream({video,first,at,request,describe,signal,failed}
     if(video.error)throw Error('连续播放不可用。');
     video.addEventListener('error',bail);
     ready=true;
-    feed().catch(bail);
+    // A standby decoder only holds the first interval. Do not request the
+    // rest of the timeline until the user actually presses play.
+    const startFeed=()=>feed().catch(bail);
+    if(reserve)reserve(startFeed);else startFeed();
     return {...first,stream:true,url,toFrame:length};
   }finally{
     if(!ready)stop();

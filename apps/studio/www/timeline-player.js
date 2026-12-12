@@ -54,6 +54,50 @@ export function createTimelinePlayer({project:initial,jobs=[],video,onFrame=()=>
   function present(index){visible='video';for(const img of images)img.style.display='none';videos.forEach((v,i)=>{v.style.display=i===index?'':'none';v.style.visibility=i===index?'visible':'hidden';});}
   function blank(){visible=null;displayedFrame=null;for(const img of images)img.style.display='none';for(const v of videos)v.style.visibility='hidden';}
   function stopTick(){if(tick!==null){videos[front].cancelVideoFrameCallback?.(tick);tick=null;}}
+  // A prepared window can be decoded into the spare video element while
+  // we keep the exact paused frame on screen. It owns a separate cancel
+  // scope since a seek within that window does not change its media bytes.
+  let parked=null;
+  function dropPark(){
+    const standby=parked;
+    if(!standby)return;
+    parked=null;
+    standby.controller.abort(aborted());
+    if(!slots[standby.index]&&standby.index!==front){
+      standby.video.removeAttribute('src');standby.video.load();
+    }
+  }
+  function prime(d,f){
+    if(!preload||streamError||playing||dead||scrubbing||doc.hidden||!host.isConnected||
+       d.source!=='window'||d.toFrame>=length||!streamSupport(videos[0])||parked?.url===d.url)return;
+    dropPark();
+    const index=1-front,video=videos[index],controller=new AbortController();
+    const standby=parked={index,video,controller,url:d.url};
+    slots[index]=null;
+    const failed=e=>{
+      if(standby.fail)standby.fail(e);
+      else if(parked===standby)dropPark();
+    };
+    standby.pending=openStream({video,first:d,at:f,request,describe,signal:controller.signal,failed,
+      reserve:begin=>{standby.begin=begin;}}).catch(()=>{if(parked===standby)dropPark();return null;});
+  }
+  async function adopt(standby,d,f,signal,failed){
+    parked=null;
+    const {controller,video}=standby;
+    const stop=()=>controller.abort(aborted());
+    signal.addEventListener('abort',stop,{once:true});
+    standby.fail=failed;
+    const stream=await standby.pending;
+    signal.throwIfAborted();
+    if(!stream||controller.signal.aborted){signal.removeEventListener('abort',stop);return;}
+    try{
+      const at=(f-d.fromFrame)/d.fps;
+      if(Math.abs(video.currentTime-at)>.0001)video.currentTime=at;
+      await waitFor(video,['seeked','loadeddata','canplay','timeupdate'],
+        ()=>!video.seeking&&video.readyState>=2&&Math.abs(video.currentTime-at)<.5/d.fps,signal);
+      signal.throwIfAborted();standby.begin();return stream;
+    }catch(e){stop();throw e;}
+  }
   function warm(){
     if(!preload||!doc.defaultView||!length||dead||playing||scrubbing||full||doc.hidden)return;
     const f=position;
@@ -68,6 +112,7 @@ export function createTimelinePlayer({project:initial,jobs=[],video,onFrame=()=>
           if(signal.aborted||playing||doc.hidden||dead||!host.isConnected)return;
           const d=await describe(next,i?'append':'play',signal);
           if(d.source!=='window')return;
+          if(!i&&!signal.aborted&&position===f)prime(d,f);
           next=d.toFrame;
         }
       }catch{ /* An offline item surfaces on actual playback, not on prefetch. */ }
@@ -102,6 +147,7 @@ export function createTimelinePlayer({project:initial,jobs=[],video,onFrame=()=>
   async function loadVideo(index,d,f,paused,signal){
     const v=videos[index],reuse=slots[index]?.url===d.url;
     if(!reuse){
+      if(parked?.index===index)dropPark();
       v.pause();slots[index]=d;v.preload='auto';v.src=d.url;v.load();
     }
     await waitFor(v,['loadedmetadata','durationchange','loadeddata'],()=>v.readyState>=1,signal);
@@ -145,7 +191,7 @@ export function createTimelinePlayer({project:initial,jobs=[],video,onFrame=()=>
         await loadVideo(index,d,f,true,signal);if(!mayPresent(f,n))return;
         front=index;present(front);
       }
-      displayedFrame=f;notify(scrubbing?'scrubbing':'paused',d.source);warm();
+      displayedFrame=f;notify(scrubbing?'scrubbing':'paused',d.source);prime(d,f);warm();
     }catch(e){if(!scrubbing||position===f)handle(e,n);}
   }
   function pump(gesture){
@@ -162,7 +208,7 @@ export function createTimelinePlayer({project:initial,jobs=[],video,onFrame=()=>
     const f=Math.max(0,Math.min(length-1,Math.round(raw)));if(!Number.isFinite(f))return;
     ended=false;
     if(scrub){
-      if(!scrubbing){const n=invalidate();playing=false;scrubbing={epoch:n,latest:null,busy:false};notify('scrubbing',source);}
+      if(!scrubbing){dropPark();const n=invalidate();playing=false;scrubbing={epoch:n,latest:null,busy:false};notify('scrubbing',source);}
       mark(f);scrubbing.latest=f;pump(scrubbing);return;
     }
     const n=invalidate();playing=false;mark(f);
@@ -269,7 +315,8 @@ export function createTimelinePlayer({project:initial,jobs=[],video,onFrame=()=>
     playing=true;notify('loading',source);
     try{
       const d=await describe(f,'play',signal);if(!alive(n))return;
-      const index=slots[front]?.url===d.url?front:slots[1-front]?.url===d.url?1-front:visible==='video'?1-front:front;
+      if(parked?.url!==d.url)dropPark();
+      const index=parked?.index??(slots[front]?.url===d.url?front:slots[1-front]?.url===d.url?1-front:visible==='video'?1-front:front);
       if(!streamError&&d.source==='window'&&d.toFrame<length&&streamSupport(videos[index])){
         const failed=e=>{
           if(!alive(n)||!playing)return;
@@ -278,7 +325,8 @@ export function createTimelinePlayer({project:initial,jobs=[],video,onFrame=()=>
         };
         slots[index]=null;
         try{
-          const streamed=await openStream({video:videos[index],first:d,at:f,request,describe,signal,failed});
+          const staged=parked&&await adopt(parked,d,f,signal,failed);
+          const streamed=staged||await openStream({video:videos[index],first:d,at:f,request,describe,signal,failed});
           if(!alive(n)||!playing)return;
           slots[index]=streamed;
           return await run(index,streamed,f,n);
@@ -324,12 +372,12 @@ export function createTimelinePlayer({project:initial,jobs=[],video,onFrame=()=>
     v.addEventListener('ended',end);v.addEventListener('timeupdate',time);
     return ()=>{v.removeEventListener('ended',end);v.removeEventListener('timeupdate',time);};
   });
-  function clearSources(){for(const v of videos){v.pause();v.removeAttribute('src');v.load();}slots=[null,null];for(const img of images)img.removeAttribute('src');known.clear();full=null;}
+  function clearSources(){dropPark();for(const v of videos){v.pause();v.removeAttribute('src');v.load();}slots=[null,null];for(const img of images)img.removeAttribute('src');known.clear();full=null;}
   function setProject(next,nextJobs=[],frame){
     if(dead)return;
     const stamp=nextJobs.filter(j=>j.status==='done'&&(Array.isArray(j.files)?j.files.includes('video'):j.files?.video)).map(j=>j.id).join('/');
     if(p&&next?.id===p.id&&next.revision===p.revision){
-      p=next;if(stamp!==jobStamp){known.clear();full=null;jobStamp=stamp;}
+      p=next;if(stamp!==jobStamp){dropPark();known.clear();full=null;jobStamp=stamp;}
       return;
     }
     streamError=null;
