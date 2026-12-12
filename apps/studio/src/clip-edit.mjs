@@ -1,3 +1,4 @@
+import {laneOf} from '../www/tracks.js';
 import {sectionAudio} from '../www/adjustments.js';
 import {timeSection,setTimeMap,sourceAt,remapFocus,focusKeys,framingFor} from '../www/clip-automation.js';
 import {splitGraphicKeys} from './graphic-keys.mjs';
@@ -136,7 +137,7 @@ export function* timelineCommands(commands,project) {
     if(cmd.op==='move'){yield move(clip,cmd.start);continue;}
     if(cmd.op==='ripple-remove'){
       // A bound event follows its picture/graphic, even when that owner is on another track.
-      const others=clips.filter(c=>c!==clip&&c.track===clip.track&&!c.soundBinding);
+      const others=clips.filter(c=>c!==clip&&laneOf(c)===laneOf(clip)&&!c.soundBinding);
       if(others.some(c=>c.start<end(clip)&&clip.start<end(c)))fail('同轨片段重叠，不能波纹删除。可先分割重叠区间，或只删除所选片段。',409);
       const later=others.filter(c=>c.start>=end(clip));
       if(later.some(c=>c.locked))fail('同轨后方有已锁定片段，无法移动。',409);

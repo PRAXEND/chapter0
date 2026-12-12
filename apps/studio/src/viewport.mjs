@@ -29,6 +29,8 @@ export function compositionOrder(items, getClip=item=>item) {
   const key=c=>c.start-(c.stackOrigin?.offsetFrames||0);
   return [...items].sort((a,b)=>{
     const ca=getClip(a), cb=getClip(b), time=key(ca)-key(cb);
+    const lane=(ca.laneOrder||0)-(cb.laneOrder||0);
+    if(lane)return lane;
     const layer=(ca.layer??0)-(cb.layer??0);
     if(layer)return layer;
     if(time) return time;

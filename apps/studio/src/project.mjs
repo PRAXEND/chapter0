@@ -1,3 +1,5 @@
+import {laneFor,isLocked} from '../www/tracks.js';
+import {structureOps,changeLayout,linkedMoves,checkLayout,reconcileGroups,protectTracks} from './track-edit.mjs';
 import {intentHash,validRequestId} from './request-key.mjs';
 import {validateAdjustments} from '../www/adjustments.js';
 import {selectedStyle} from './style-catalog.mjs';
@@ -206,12 +208,15 @@ export function createStore(root=defaultRoot(),{probeMedia,onRevision}={}) {
   function apply(id,baseRevision,commands,actor='user',sceneMeta) {
     if(!Number.isInteger(baseRevision)||!Array.isArray(commands)||!commands.length||commands.length>10000)throw fault('请提供起始版本和剪辑指令。');
     return mutate(id,baseRevision,p=>{
-      const clips=p.timeline.clips, before=copy(clips), expanded=[], direct=new Set(commands);
+      commands=linkedMoves(p,commands,actor);
+      const timelineBefore=copy(p.timeline),clips=p.timeline.clips,before=timelineBefore.clips,expanded=[],direct=new Set(commands);
       for(const cmd of timelineCommands(commands,p)){
         if(!cmd||typeof cmd!=='object')throw fault('剪辑指令无效。');
+        if(structureOps.has(cmd.op)){changeLayout(p,cmd,actor);continue;}
         expanded.push(cmd);
         const found=clips.findIndex(c=>c.id===(cmd.id??cmd.clip?.id));
         const before=clips[found];
+        if(before&&laneFor(p,before)?.locked)throw fault('来源轨道已锁定。',409);
         if(cmd.op==='lock'){
           if(actor!=='user'||!before||typeof cmd.locked!=='boolean')throw fault('只有用户可以锁定或解锁已有片段。',409);
           before.locked=cmd.locked;continue;
@@ -224,6 +229,10 @@ export function createStore(root=defaultRoot(),{probeMedia,onRevision}={}) {
         if(cmd.op==='update'&&(!cmd.changes||typeof cmd.changes!=='object'||Array.isArray(cmd.changes)))throw fault('请提供要修改的片段属性。');
         if(cmd.op==='update'&&(cmd.changes?.id!==undefined||cmd.changes?.locked!==undefined))throw fault('编号和锁定状态须单独修改。');
         const candidate=cmd.op==='add'?{...copy(cmd.clip),locked:false}:{...before,...copy(cmd.changes)};
+        if(before&&candidate.track!==before.track&&!Object.hasOwn(cmd.changes||{},'laneId'))delete candidate.laneId;
+        const lane=laneFor(p,candidate);
+        if(!lane||lane.role!==candidate.track)throw fault('片段和目标轨道的用途不匹配。');
+        if(lane.locked)throw fault('目标轨道已锁定。',409);
         // Source-only state cannot survive a switch to a still or silent recording.
         // Keep normalization inside the edit transaction so Undo restores the old ramp and mix.
         if(before&&candidate.assetId!==before.assetId&&candidate.track==='video'){
@@ -258,14 +267,15 @@ export function createStore(root=defaultRoot(),{probeMedia,onRevision}={}) {
             out(candidate)>Math.ceil(a.duration*p.profile.fps-1e-8)+1e-7)throw fault('剪辑超出原片的可用窗口。');
         }
         if(actor!=='user' && candidate.assetId!==before?.assetId && dedicatedVoiceReference(p.assets.find(a=>a.id===candidate.assetId)))throw fault('专用音色参考不能被自动加入本片剪辑。',409);
-        if(actor!=='user'&&clips.some(c=>c.locked&&c.track===candidate.track&&spans(c,candidate)&&overlapOnStage(c,candidate,p.profile)))throw fault('本次修改会覆盖已锁定的轨道区间。',409);
+        if(actor!=='user'&&clips.some(c=>isLocked(p,c)&&c.track===candidate.track&&spans(c,candidate)&&overlapOnStage(c,candidate,p.profile)))throw fault('本次修改会覆盖已锁定的轨道区间。',409);
         if(cmd.op==='add')clips.push(candidate);else clips[found]=candidate;
       }
       if(sceneMeta)Object.assign(p,copy(sceneMeta));
       syncMotionSounds(p,before,expanded,paths(id).assets,actor);
-      sortClips(clips);
+      reconcileGroups(p,commands);
+      sortClips(clips);checkLayout(p);protectTracks(timelineBefore,p);
       if(actor==='user'){
-        if(!isDeepStrictEqual(before,clips))journal.record(p,commands);
+        if(!isDeepStrictEqual(timelineBefore,p.timeline))journal.record(p,commands);
         else if(!sceneMeta)return false;
       }
     });
@@ -303,7 +313,9 @@ export function createStore(root=defaultRoot(),{probeMedia,onRevision}={}) {
       if(changes.settings||changes.style){
         const previous=p.settings;p.settings=newSettings(p.mode,{...previous,...changes.settings},p.style);
         if(changes.settings?.sceneSound!==undefined && p.settings.sceneSound!==previous.sceneSound){
+          const before=copy(p.timeline);
           syncMotionSounds(p,p.timeline.clips.map(c=>({...c})),[],paths(id).assets,'user',true);
+          checkLayout(p);protectTracks(before,p);
           p.timeline.clips.sort((a,b)=>a.start-b.start||tracks.indexOf(a.track)-tracks.indexOf(b.track)||a.id.localeCompare(b.id));
         }
         if(p.settings.voiceReferenceAssetId!==previous.voiceReferenceAssetId){
@@ -352,6 +364,7 @@ export function createStore(root=defaultRoot(),{probeMedia,onRevision}={}) {
       const assets=[];
       for(const a of validated){checkId(a.id);const dest=path.join(dirs.assets,a.sha256+path.extname(a.path));await copyFile(a.path,dest,constants.COPYFILE_FICLONE);assets.push({...a,path:dest});}
       const p={...data,id,assets,revision:1,profile:profileOf(data.profile),settings:newSettings(data.mode,data.settings),createdAt:now(),updatedAt:now()};
+      checkLayout(p);
       for(const clip of p.timeline.clips)validateClip(clip,p);
       delete p.threadId;delete p.directorThreadStore;delete p.previousDirectorThreads;delete p.directorState;
       if(p.style?.manifest){

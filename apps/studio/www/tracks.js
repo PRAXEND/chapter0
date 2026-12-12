@@ -1,0 +1,98 @@
+// A lane has a stable identity. The role stays compatible with style and audio
+// routing even when two cameras or several music stems occupy separate lanes.
+export const roles={video:'画面',narration:'旁白',music:'音乐',caption:'字幕',graphic:'动效'};
+const factory=Object.entries(roles).map(([id,name])=>Object.freeze({id,role:id,name}));
+export const stockLanes=Object.freeze(factory);
+export const lanesOf=p=>p.timeline?.lanes??stockLanes;
+export const laneOf=c=>c.laneId??c.track;
+export const laneFor=(p,c)=>lanesOf(p).find(l=>l.id===laneOf(c));
+export const groupsOf=p=>p.timeline?.groups||[];
+export const groupOf=(p,id)=>groupsOf(p).find(g=>g.members.includes(id));
+export const audioRole=key=>key==='narration'||key==='music'||key==='video';
+export const accepts=(role,target)=>role===target||(['music','narration'].includes(role)&&['music','narration'].includes(target));
+export const isLocked=(p,c)=>!!(c?.locked||c&&laneFor(p,c)?.locked);
+export const decibels=value=>Math.pow(10,value/20);
+export function linkedIds(p,ids,isolated=null){
+  const expanded=new Set(ids);
+  for(const g of groupsOf(p)){
+    if(g.id===isolated||!g.members.some(k=>expanded.has(k)))continue;
+    for(const id of g.members)expanded.add(id);
+  }
+  return expanded;
+}
+export function activeClips(p){
+  const lanes=lanesOf(p),groups=groupsOf(p);
+  if(!p.timeline?.lanes&&!groups.length)return p.timeline?.clips||[];
+  const laneMap=new Map(lanes.map(l=>[l.id,l])),members=new Map(),orders=new Map();
+  for(const g of groups)for(const id of g.members)members.set(id,g);
+  // The topmost video lane is the foreground. Changing the order of audio
+  // lanes or adding an empty track cannot affect the compositing order.
+  const used=new Set(p.timeline.clips.map(laneOf));
+  const counts=new Map();
+  for(const l of [...lanes].reverse()){
+    if(!used.has(l.id))continue;
+    const z=counts.get(l.role)||0;orders.set(l.id,z);counts.set(l.role,z+1);
+  }
+  const solo=lanes.some(l=>l.solo&&audioRole(l.role));
+  return p.timeline.clips.map(c=>{
+    const lane=laneMap.get(laneOf(c)),group=members.get(c.id);
+    if(!lane)return c;
+    const next={...c};
+    if(lane.locked)next.locked=true;
+    if(lane.hidden||group?.hidden)next.hidden=true;
+    if(audioRole(c.track)){
+      if(lane.muted||group?.muted||solo&&!lane.solo)next.muted=true;
+      if(lane.gainDb||group?.gainDb)next.gain=Math.min(16,(c.gain??1)*decibels((lane.gainDb||0)+(group?.gainDb||0)));
+      if(lane.pan)next.busPan=lane.pan;
+      if(lane.compression)next.busCompression=lane.compression;
+    }
+    if(!['music','narration'].includes(c.track)&&orders.get(lane.id))next.laneOrder=orders.get(lane.id);
+    return next;
+  });
+}
+const resolved=Symbol('output timeline');
+export function outputView(p){
+  if(p[resolved]||!p.timeline?.lanes&&!p.timeline?.groups?.length)return p;
+  return {...p,[resolved]:true,timeline:{...p.timeline,clips:activeClips(p)}};
+}
+export function targetLane(p,role,selected){
+  const choice=lanesOf(p).find(l=>l.id===selected&&l.role===role);
+  return choice?.id??role;
+}
+export function groupSelection(p,ids,kind='link',name=''){
+  const selected=linkedIds(p,ids);
+  const clips=p.timeline.clips.filter(c=>selected.has(c.id)&&!c.soundBinding);
+  if(clips.length<2)throw Error('请按住 Shift 选择至少两个片段。');
+  if(clips.some(c=>isLocked(p,c)))throw Error('选区中有锁定片段。');
+  return [...groupsOf(p).filter(g=>g.members.some(id=>selected.has(id))).map(g=>({op:'ungroup',id:g.id})),
+    {op:'group',group:{id:crypto.randomUUID(),kind,name:name.trim()||(kind==='compound'?'复合片段':'关联片段'),members:clips.map(c=>c.id)}}];
+}
+export function groupBounds(p,g){
+  const ids=new Set(g.members),items=p.timeline.clips.filter(c=>ids.has(c.id));
+  return {start:Math.min(...items.map(c=>c.start)),end:Math.max(...items.map(c=>c.start+c.duration)),items};
+}
+
+// A compound is a presentation of existing members, never a baked movie. Retain
+// original ids in the inspector, renderer, lock checks and undo records.
+export function timelineRows(p,isolated){
+  const lanes=lanesOf(p),groups=groupsOf(p),clips=p.timeline.clips;
+  const members=new Map(),display=new Map(clips.map(c=>[c.id,c]));
+  const rank=new Map(lanes.map((l,i)=>[l.id,i]));
+  const linked=new Map();
+  for(const g of groups){
+    for(const id of g.members)linked.set(id,g);
+    if(g.kind!=='compound'||isolated===g.id)continue;
+    const items=g.members.map(id=>display.get(id)).filter(Boolean);
+    if(!items.length)continue;
+    const top=items.reduce((a,b)=>rank.get(laneOf(a))<=rank.get(laneOf(b))?a:b);
+    const start=Math.min(...items.map(c=>c.start)),end=Math.max(...items.map(c=>c.start+c.duration));
+    for(const c of items){display.delete(c.id);members.set(c.id,top.id);}
+    display.set(top.id,{...top,start,duration:end-start,folded:g});
+  }
+  return {members,display,linked};
+}
+export function dropLane(p,c,l){
+  if(!l||l.locked||isLocked(p,c)||c.soundBinding||!accepts(c.track,l.role)||c.speechGroup&&l.role!==c.track)return null;
+  if(laneOf(c)===l.id)return null;
+  return {op:'update',id:c.id,changes:{laneId:l.id,track:l.role}};
+}

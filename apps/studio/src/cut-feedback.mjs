@@ -1,3 +1,4 @@
+import {outputView} from '../www/tracks.js';
 import {hasAlpha} from '../www/adjustments.js';
 import {sourceAt} from '../www/clip-automation.js';
 // Timeline intervals in this report are half-open. Source intervals use seconds on the identified original.
@@ -216,6 +217,7 @@ function audioFeedback(project,clips,assets,evidence){
 }
 
 export function cutFeedback(project,qa){
+  project=outputView(project);
   const clips=project.timeline.clips.filter(active),profile=project.profile,fps=profile.fps;
   const frames=clips.reduce((n,c)=>Math.max(n,end(c)),0),assets=new Map(project.assets.map(a=>[a.id,a]));
   const differentProject=qa?.projectId&&project.id&&qa.projectId!==project.id;

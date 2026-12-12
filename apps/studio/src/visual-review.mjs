@@ -1,3 +1,4 @@
+import {outputView} from '../www/tracks.js';
 import {sourceAt,localAtSource,curveRuns} from '../www/clip-automation.js';
 import {execFile} from 'node:child_process';
 import {promisify} from 'node:util';
@@ -446,6 +447,7 @@ function relevantRange(project,first,last) {
 }
 
 export async function reviewVisualEvidence(project,{videoPath,ffmpeg,signal,styleSpec,hashFile,previousCandidate}) {
+  project=outputView(project);
   const stage=reviewStage(project),stageProject=stage.viewport?{...project,profile:stage.profile}:project;
   const readOutput=(frame,width,height)=>decodePixels(ffmpeg,videoPath,frame/project.profile.fps,width,height,signal,stage.rect(null));
   const requirements=visualRequirements(project),findings=[];

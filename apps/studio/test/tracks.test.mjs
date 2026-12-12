@@ -1,0 +1,185 @@
+import {precisionPlan} from '../www/precision.js';
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {mkdtemp,rm,writeFile,readFile} from 'node:fs/promises';
+import {execFileSync} from 'node:child_process';
+import path from 'node:path';
+import os from 'node:os';
+import {createStore} from '../src/project.mjs';
+import {ffBase,requiredTool} from '../src/media-runtime.mjs';
+import {probeMedia,renderProject,renderProjectFrame} from '../src/media.mjs';
+import {pictureIdentity,playbackIdentity} from '../src/playback-identity.mjs';
+import {groupSelection,activeClips,groupOf,lanesOf,timelineRows,dropLane,targetLane} from '../www/tracks.js';
+import {separateAudio,editRange,placeMedia} from '../www/desk.js';
+import {workspaceOptions} from '../www/workspace.js';
+
+const profile={width:160,height:90,fps:24};
+const lane=(id,role='video',index=0)=>({op:'lane-add',lane:{id,role,name:id},index});
+const update=(id,changes)=>({op:'lane-update',id,changes});
+const add=(assetId,id,props={})=>({op:'add',clip:{id,assetId,track:'video',start:0,duration:24,...props}});
+const clip=(p,id)=>p.timeline.clips.find(k=>k.id===id);
+async function fixture(t,real=false){
+  const dir=await mkdtemp(path.join(os.tmpdir(),'studio-buses-'));
+  const options={probeMedia:real?probeMedia:async()=>({kind:'video',duration:4,width:160,height:90,hasAudio:true})};
+  let db=createStore(dir,options);
+  const {id}=db.create({mode:'script',profile});
+  t.after(async()=>{db.close();await rm(dir,{recursive:true,force:true});});
+  const file=path.join(dir,'a.mp4');
+  if(real){
+    const ff=await requiredTool('ffmpeg');
+    execFileSync(ff,[...ffBase,'-f','lavfi','-i','color=red:s=160x90:r=24:d=1','-f','lavfi','-i','sine=f=1000:r=48000:d=1',
+      '-c:v','libx264','-pix_fmt','yuv420p','-c:a','aac',file]);
+  }else await writeFile(file,'source');
+  const asset=await db.addAsset(id,file);
+  const get=()=>db.get(id);
+  return {dir,asset,get,id,get db(){return db;},reopen(){db.close();db=createStore(dir,options);},
+    apply:(commands,actor)=>db.apply(id,get().revision,commands,actor),
+    undo:()=>db.undo(id,get().revision),redo:()=>db.redo(id,get().revision)};
+}
+
+test('new lanes stay independently targetable, keep role, obey locks and support recovery and portable imports',async t=>{
+  const f=await fixture(t),a=f.asset.id;
+  let p=f.apply([lane('cam'),add(a,'top',{laneId:'cam'}),add(a,'under')]);
+  assert.equal(lanesOf(p)[0].id,'cam');
+  const hash=playbackIdentity(p);
+  const marker={id:'beat',frame:9,label:'剪点',color:'#aeccfa'};
+  p=f.apply([update('cam',{name:'特写',locked:true}),{op:'marker',marker}]);
+  assert.equal(playbackIdentity(p),hash);
+  assert.throws(()=>f.apply([{op:'move',id:'top',start:12}]),/锁/);
+  assert.throws(()=>f.apply([update('cam',{locked:false})],'codex'),/锁/);
+  assert.throws(()=>f.apply([{op:'lane-move',id:'video',index:0}]),/锁/);
+  assert.throws(()=>f.apply([add(a,'invalid',{laneId:'cam'})]),/锁/);
+  assert.throws(()=>f.apply([update('cam',{locked:false,hidden:true})]),/锁/);
+  assert.equal(f.get().revision,p.revision);
+  f.reopen();assert.equal(f.get().timeline.markers[0].label,'剪点');
+  assert.equal(f.undo().timeline.lanes[0].name,'cam');
+  assert.equal(f.redo().timeline.lanes[0].name,'特写');
+  p=f.apply([update('cam',{locked:false}),{op:'marker',marker:{...marker,frame:12}}]);
+  assert.equal(p.timeline.markers.length,1);
+  const portable=path.join(f.db.paths(f.id).directory,'check.vstudio.json');
+  f.db.snapshot(p,portable);const opened=await f.db.importSnapshot(portable);
+  assert.deepEqual(opened.timeline,p.timeline);
+  const raw=JSON.parse(await readFile(portable));raw.timeline.master={gainDb:'1,volume=999'};
+  await writeFile(portable,JSON.stringify(raw));await assert.rejects(f.db.importSnapshot(portable),/主输出/);
+  assert.throws(()=>f.apply([{op:'lane-remove',id:'cam'}]),/片段/);
+  const dest=lanesOf(p).find(l=>l.role==='video'&&l.id!=='cam');
+  p=f.apply([dropLane(p,clip(p,'top'),dest),{op:'lane-remove',id:'cam'},{op:'marker-remove',id:'beat'}]);
+  assert.equal(clip(p,'top').laneId,'video');assert.equal(p.timeline.markers.length,0);
+  assert.equal(targetLane(p,'video','cam'),'video');
+  assert.throws(()=>f.apply([lane('bad','invalid')]));
+  assert.throws(()=>f.apply([update('video',{pan:1000})]));
+  assert.throws(()=>f.apply([lane('video')]));
+  assert.throws(()=>f.apply([update('music',{hidden:true})]));
+  assert.throws(()=>f.apply([add(a,'wrong',{laneId:'caption'})]));
+  assert.throws(()=>f.apply([add(a,'wrong',{laneOrder:5})]));
+  assert.throws(()=>f.apply([{op:'marker',marker},{op:'marker',marker:{...marker,id:'double'}}]));
+});
+
+test('link, cut into sync pairs, isolate, compound, undo and refuse lost/locked members',async t=>{
+  const f=await fixture(t),a=f.asset.id;
+  let p=f.apply([add(a,'v',{sourceIn:4})]);
+  const [mute,sound]=separateAudio(clip(p,'v'),f.asset),sid=sound.clip.id;
+  const group={id:'sync',kind:'link',name:'原声',members:['v',sid]};
+  p=f.apply([mute,sound,{op:'group',group}]);
+  p=f.apply([{op:'move',id:'v',start:4}]);
+  assert.equal(clip(p,sid).start,4);
+  assert.throws(()=>f.apply([{op:'move',id:'v',start:7},{op:'move',id:sid,start:13}]));
+  p=f.apply([{op:'split',id:'v',atFrame:16,newId:'v2'},{op:'split',id:sid,atFrame:16,newId:'sound2'}]);
+  assert.equal(p.timeline.groups.length,2);
+  assert.deepEqual(groupOf(p,'v2').members,['v2','sound2']);
+  p=f.apply([{op:'move',id:'sound2',start:20}]);
+  assert.equal(clip(p,'v2').start,20);assert.equal(clip(p,'v').start,4);
+  p=f.apply([{op:'move',id:'sound2',start:21,individual:true}]);
+  assert.equal(clip(p,'v2').start,20);
+  p=f.apply(groupSelection(p,['v2','v'],'compound'));
+  const g=p.timeline.groups[0],folded=timelineRows(p);
+  assert.equal(folded.display.size,1);assert.equal([...folded.display.values()][0].duration,29);
+  assert.equal(timelineRows(p,g.id).display.size,4);
+  assert.equal(f.undo().timeline.groups.length,2);p=f.redo();
+  p=f.apply([update('narration',{locked:true})]);
+  assert.throws(()=>f.apply([{op:'move',id:'v2',start:24}]),/锁/);
+  assert.throws(()=>f.apply([{op:'ungroup',id:g.id}]),/锁/);
+  f.apply([update('narration',{locked:false}),{op:'ungroup',id:g.id}]);
+  assert.throws(()=>f.apply([{op:'group',group:{...group,members:['absent','v']}}]));
+  assert.throws(()=>f.apply([{op:'group',group:{...group,members:['v','v']}}]));
+});
+
+test('insert/overwrite/ripple are lane-specific and the sync switch excludes only opted out lanes',async t=>{
+  const f=await fixture(t),a=f.asset.id;
+  let p=f.apply([lane('v2'),add(a,'a',{laneId:'v2',start:20}),add(a,'b',{start:20})]);
+  p=f.apply(placeMedia(p,add(a,'c',{laneId:'v2',duration:6}).clip,'insert'));
+  assert.equal(clip(p,'a').start,26);assert.equal(clip(p,'b').start,20);
+  p=f.apply([{op:'ripple-remove',id:'c'}]);
+  assert.equal(clip(p,'a').start,20);assert.equal(clip(p,'b').start,20);
+  p=f.apply([update('v2',{sync:false})]);
+  p=f.apply(editRange(p,15,20,true));
+  assert.equal(clip(p,'a').start,20);assert.equal(clip(p,'b').start,15);
+  assert.throws(()=>workspaceOptions({theme:'wrong'}));
+  assert.throws(()=>workspaceOptions({left:1.4}));
+  assert.equal(workspaceOptions({layout:'mix'}).theme,'graphite');
+});
+
+test('foreground, hidden lanes, pan, solo and master gain affect decoded output without changing clip values',async t=>{
+  const f=await fixture(t,true),ff=await requiredTool('ffmpeg');
+  const run=(...args)=>execFileSync(ff,[...ffBase,...args],{maxBuffer:16*1024*1024});
+  const blue=path.join(f.dir,'blue.png');
+  run('-f','lavfi','-i','color=blue:s=160x90:r=24:d=0.2','-frames:v','1',blue);
+  const b=await f.db.addAsset(f.id,blue);
+  let p=f.apply([lane('v2'),lane('voice','narration'),add(f.asset.id,'red',{muted:true}),
+    add(b.id,'blue',{laneId:'v2'}),add(f.asset.id,'tone',{track:'narration',laneId:'voice'}),
+    add(f.asset.id,'music',{track:'music',ducking:false})]);
+  const frame=async p=>{
+    const output=path.join(f.dir,'frame-'+p.revision+'.jpg');
+    await renderProjectFrame(p,{output,directory:f.dir,frame:6});
+    return run('-i',output,'-vf','scale=1:1','-frames:v','1','-pix_fmt','rgb24','-f','rawvideo','-');
+  };
+  assert.ok((await frame(p))[2]>210,'blue in front');
+  p=f.apply([update('v2',{hidden:true})]);assert.ok((await frame(p))[0]>210,'hidden');
+  p=f.apply([update('v2',{hidden:false}),{op:'lane-move',id:'v2',index:2}]);
+  assert.ok((await frame(p))[0]>210,'now behind');
+  const image=pictureIdentity(p),sound=playbackIdentity(p);
+  p=f.apply([update('voice',{pan:-100,gainDb:-6,compression:20,solo:true}),{op:'master',changes:{gainDb:-4,limiter:-1}}]);
+  assert.equal(image,pictureIdentity(p));assert.notEqual(sound,playbackIdentity(p));
+  assert.ok(activeClips(p).find(c=>c.id==='music').muted);
+  assert.ok(!clip(p,'music').muted&&!clip(p,'tone').busPan);
+  async function measure(){
+    const output=path.join(f.dir,'mix-'+p.revision+'.mp4');
+    await renderProject(p,{output,directory:f.dir});
+    const samples=run('-ss','0.2','-i',output,'-t','0.4','-vn','-ac','2','-f','f32le','-');
+    const peak=[0,0];
+    for(let i=0;i<samples.length;i+=4)peak[(i/4)%2]=Math.max(peak[(i/4)%2],Math.abs(samples.readFloatLE(i)));
+    return peak;
+  }
+  const [l,r]=await measure();
+  assert.ok(l>.01&&r<l*.04,'left only');
+  p=f.apply([{op:'master',changes:{gainDb:-10}}]);
+  const [quiet]=await measure();assert.ok(quiet/l>.46&&quiet/l<.55,'-6 dB');
+  p=f.apply([update('voice',{muted:true})]);assert.ok((await measure()).every(x=>x<1e-5));
+});
+
+
+test('precision roll, slip, slide and centered overlap use real source handles in a single edit',async t=>{
+  const f=await fixture(t),a=f.asset.id;
+  const shot=(id,start)=>add(a,id,{start,duration:24,sourceIn:12});
+  const base=f.apply([shot('l',0),shot('m',24),shot('r',48)]);
+  const plan=(type,amount)=>precisionPlan(f.get(),'m',type).build(amount);
+  let p=f.apply(plan('roll',5).ops);
+  assert.equal(clip(p,'m').duration,29);assert.equal(clip(p,'r').sourceIn,17);
+  assert.equal(clip(p,'r').duration,19);assert.equal(clip(p,'r').start,53);
+  assert.deepEqual(f.undo().timeline,base.timeline);
+  p=f.apply(plan('slide',-5).ops);
+  assert.equal(clip(p,'m').start,19);assert.equal(clip(p,'m').duration,24);
+  assert.equal(clip(p,'l').duration,19);assert.equal(clip(p,'r').start,43);
+  assert.equal(clip(p,'r').sourceIn,7);assert.equal(clip(p,'r').duration,29);
+  assert.deepEqual(f.undo().timeline,base.timeline);
+  p=f.apply(plan('slip',-4).ops);
+  assert.equal(clip(p,'m').sourceIn,8);assert.equal(clip(p,'m').start,24);
+  assert.throws(()=>plan('slip',-90));assert.deepEqual(f.undo().timeline,base.timeline);
+  p=f.apply(plan('transition',12).ops);
+  assert.equal(clip(p,'m').duration,30);assert.equal(clip(p,'r').start,42);
+  assert.equal(clip(p,'r').duration,30);assert.equal(clip(p,'r').sourceIn,6);
+  assert.deepEqual(clip(p,'r').transition,{duration:12,type:'fade'});
+  assert.deepEqual(f.undo().timeline,base.timeline);
+  f.apply([{op:'lock',id:'m',locked:true}]);
+  assert.throws(()=>plan('slide',3),/锁/);
+});

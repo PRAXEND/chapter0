@@ -110,7 +110,7 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
       const transform = p => `\\fscx${scalePercent(p)}\\fscy${scalePercent(p)}${turns ? '\\frz' + precise(-p.rotation) : ''}\\1a${alpha(p.opacity * fg.opacity)}\\3a${alpha(p.opacity * bg.opacity)}`;
       const motion = (a.scale !== b.scale || a.opacity !== b.opacity || a.rotation !== b.rotation) ? `\\t(${t1},${t2},${transform(b)})` : '';
       const tags = `{\\an${anchorWidth ? 7 : 5}${pos}${shape?'':type}\\fs${font}\\1c${fg.rgb}\\3c${bg.rgb}\\bord${shape ? 0 : outline.toFixed(2)}${transform(a)}${motion}}`;
-      lines.push(`Dialogue: ${isCaption ? 2 : 1},${clock(clip.start + a.frame, fps, true)},${clock(clip.start + b.frame, fps, true)},${boxed ? 'Box' : 'Caption'},,0,0,0,,${tags}${drawing}`);
+      lines.push(`Dialogue: ${(isCaption ? 2 : 1)+(clip.laneOrder||0)*2},${clock(clip.start + a.frame, fps, true)},${clock(clip.start + b.frame, fps, true)},${boxed ? 'Box' : 'Caption'},,0,0,0,,${tags}${drawing}`);
     }
   }
   return head + lines.join('\n') + '\n';

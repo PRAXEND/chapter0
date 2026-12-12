@@ -1,3 +1,6 @@
+import {lanesOf,laneOf,groupOf,targetLane,isLocked} from './tracks.js';
+import {mountMixer} from './track-panel.js';
+import {displayOptions,changeDisplay,workspaceMenu,initDisplay} from './workspace.js';
 import {icon,adjustmentPanel,readAdjustments,refreshAdjustments,bindWorkspace,showPane,mediaShelf,addMedia,placeMedia,separateAudio,parseSrt} from './desk.js';
 import {actionGate,activeJob,formDrafts,syncControls} from './control-state.js';
 import {motionCues,defaultMotionGeometry,motionGeometry,hasMotionText,contentStage} from './motion-clock.js';
@@ -48,7 +51,7 @@ const playhead=()=>transport?.frame??editorView?.frame??0;
 const el=id=>document.getElementById(id);
 const esc=value=>String(value??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const urlPart=encodeURIComponent;
-const btn=(act,label,cls='',id='')=>`<button type="button" data-act="${esc(act)}" data-id="${esc(id)}" class="${esc(cls)}">${esc(label)}</button>`;
+const btn=(act,label,cls='',id='')=>`<button type="button" data-act="${esc(act)}" data-id="${esc(id)}" class="${esc(cls)}">${({render:icon("render"),preview:icon("preview"),"save-clip":icon("save"),"insert-caption":icon("caption")})[act]||""}${esc(label)}</button>`;
 const field=(label,control)=>`<label class="field">${label}${control}</label>`;
 const input=(id,value='',kind='text',extra='')=>`<input id="${id}" type="${kind}" value="${esc(value)}" ${extra}>`;
 const area=(id,value='',rows=3,ph='')=>`<textarea id="${id}" rows="${rows}" placeholder="${esc(ph)}">${esc(value)}</textarea>`;
@@ -141,6 +144,7 @@ const toggleDrawer=open=>{
   el('library-toggle').setAttribute('aria-expanded',String(open));
 };
 el('library-toggle').innerHTML=icon('menu');
+el('layout-control').innerHTML=workspaceMenu(icon);
 el('library-toggle').onclick=()=>toggleDrawer(!document.body.classList.contains('drawer-open'));
 document.addEventListener('click',e=>{
   if(!e.target.closest('#library-toggle')&&(!e.target.closest('#drawer')||e.target.closest('button,a')))toggleDrawer(false);
@@ -341,7 +345,7 @@ function viewportFields(c){
 }
 function mountAdvanced(p,clip){
   advanced?.dispose();advanced=null;
-  if(!clip)return;
+  if(!clip||isLocked(p,clip))return;
   advanced=mountClipInspector({element:el('clip-automation'),project:p,clip,frame:playhead(),
     commit:commands=>{if(s.p?.id!==p.id||s.clip!==clip.id)throw Error('选区已改变，请重新选择要编辑的片段。');return edit(commands,JSON.stringify(s.p.timeline.clips.find(c=>c.id===clip.id))===JSON.stringify(clip)?s.p.revision:p.revision);},
     seek:frame=>transport?.seek(frame),getFrameSurface:f=>transport?.currentImage(f)});
@@ -356,6 +360,7 @@ function insertTools(p){
 }
 function mountTimeline(p){
   const onError=e=>{notice(e?.message||String(e));if(e?.status===409&&s.p?.id===p.id)reload().catch(e=>notice(e.message));};
+  mountMixer(el('mixer'),p,editorView,edit,onError);
   const seek=(frame,scrub=false)=>{timeline?.frame(frame);return Promise.resolve(transport?.seek(frame,{scrub})).catch(onError);};
   timeline=timelineView({root:document.querySelector('section.timeline'),p,view:editorView,title:clipTitle,
     seek,select:(id,focus)=>pickClip(id,focus).catch(onError),commit:edit,action:timelineAction,player:()=>transport,
@@ -411,7 +416,7 @@ function drawEdit(){
   const p=s.p,clips=p.timeline.clips,fps=p.profile.fps;
   const active=s.jobs.find(j=>['running','queued','pausing'].includes(j.status));
   const chosen=clips.find(c=>c.id===s.clip);
-  if(editorProject!==p.id){editorProject=p.id;editorView={frame:0,zoom:1,scroll:0,snap:true,clipboard:null};}
+  if(editorProject!==p.id){editorProject=p.id;editorView={pane:displayOptions().layout==='mix'?'mixer':'conversation',frame:0,zoom:1,scroll:0,snap:true,clipboard:null};}
   editorView.selected=s.clip;
   el('view').innerHTML=`<div class="edit-layout workspace">
   <aside class="media-bin glass" aria-label="工程素材">
@@ -430,12 +435,13 @@ function drawEdit(){
   <aside class="right-deck glass">
   <div class="panel-tabs"><button type="button" data-pane="conversation">${icon('codex')}Codex</button>
   <button type="button" data-pane="properties">${icon('settings')}片段属性</button>
+  <button type="button" data-pane="mixer">${icon('sound')}混音</button>
   <button class="guide-link" aria-label="剪辑台操作说明" title="剪辑台操作说明" data-guide="edit">?</button></div>
   <div class="card director" data-panel="conversation">
   <div class="compose">${field('本次要求',area('instruction','',3,'例如，把选中镜头换成操作特写，旁白保留。'))}</div>
   <div id="director-actions">${directorActions(active,clips)}</div>
   <div id="activity"></div></div>
-  <div id="inspect" data-id="${esc(chosen?.id)}" data-panel="properties">${inspector(chosen)}</div></aside>
+  <div id="mixer" data-panel="mixer"></div><div id="inspect" data-id="${esc(chosen?.id)}" data-panel="properties">${inspector(chosen)}</div></aside>
   <div id="deck-grip" tabindex="0" role="separator" aria-label="调整时间线高度，双击还原" aria-orientation="horizontal"></div>
   <section class="timeline" aria-label="工程时间线"></section></div>`;
   unbindDesk=bindWorkspace(editorView);mediaShelf(p,editorView,esc);
@@ -462,9 +468,15 @@ function drawEdit(){
     el('inspect').scrollTop=state.scroll;
   }
 }
-async function insertAt(p,id,frame,track,range){
+function routeClip(p,clip,laneId){
+  if(s.tab!=='edit'||editorProject!==p.id)return clip;
+  const chosen=targetLane(p,clip.track,laneId||editorView.targets?.[clip.track]);
+  if(chosen!==clip.track)clip.laneId=chosen;
+  return clip;
+}
+async function insertAt(p,id,frame,track,range,laneId){
   const a=p.assets.find(a=>a.id===id);if(!a||p.id!==s.p?.id)throw Error('这份素材已不可用。');
-  const clip=addMedia(a,frame,p.profile.fps,track);
+  const clip=routeClip(p,addMedia(a,frame,p.profile.fps,track),laneId);
   if(range)Object.assign(clip,range);
   // The assets page always appends to its target track. Only use the
   // placement selector while it is visible in this project's editor.
@@ -473,12 +485,19 @@ async function insertAt(p,id,frame,track,range){
   if(s.p?.id===p.id&&s.tab==='edit')await pickClip(clip.id,true);
 }
 async function timelineAction(act,id){
-  if(act==='drop')return insertAt(s.p,id.id,id.frame,id.track);
+  if(act==='expand'){draw();return pickClip(id,false);}
+  if(act==='drop')return insertAt(s.p,id.id,id.frame,id.track,null,id.laneId);
   if(act==='detach')return runAction('detach',id);
   if(act==='undo'||act==='redo'){
     const p=s.p,result=await commitTimeline(p,()=>projectApi(p.id,'/'+act,{baseRevision:p.revision}));if(currentResult(result)){s.p=result;s.clip=result.timeline.clips.some(c=>c.id===s.clip)?s.clip:null;draw();}return;
   }
-  if(act==='paste'){s.clip=id[0].id;await edit(id.map(clip=>({op:'add',clip})));return pickClip(id[0].id,false);}
+  if(act==='paste'){
+    const {clips,groups}=id;
+    await edit([...clips.map(clip=>({op:'add',clip})),...groups.map(group=>({op:'group',group}))],s.p.revision,()=>{
+      s.clip=clips[0].id;editorView.ids=clips.map(k=>k.id);
+    });
+    return pickClip(clips[0].id,false);
+  }
   if(act==='split')return runAction('split-clip',id);
   if(act==='ripple')return edit([{op:'ripple-remove',id}]);
   if(act==='remove')return runAction(act,id);
@@ -533,9 +552,10 @@ function inspector(c){
   if(!c)return '<p class="help">选择片段可修剪、锁定或调整声音。拖动时间线上的片段可移动起点。</p>';
   const fps=frameRate(),asset=s.p.assets.find(a=>a.id===c.assetId),timed=asset&&asset.kind!=='image';
   const canSwitchAudioTrack=['narration','music'].includes(c.track)&&!c.soundBinding&&!c.speechGroup;
+  const choices=lanesOf(s.p).filter(l=>l.role===c.track||canSwitchAudioTrack&&['music','narration'].includes(l.role));
   return `<section class="card inspector"><div class="hrow space"><h3>${esc(clipTitle(c))}</h3>${btn('lock',c.locked?'解锁片段':'锁定片段','',c.id)}</div>
   <div class="three">${[['起点（秒）','at',c.start/fps],['长度（秒）','len',c.duration/fps],['原片入点（秒）','in',(c.sourceIn||0)/fps],[c.timeMap?'改为固定速率（当前为时间曲线）':'速率','speed',c.speed??1],['音量','gain',c.gain??1]].filter((_,i)=>i<2||(i<4?timed:asset?.hasAudio)).map(([label,id,v])=>field(label,input('clip-'+id,Number(v.toFixed(4)),'number','step="any" min="0"'))).join('')}</div>
-  ${canSwitchAudioTrack?field('音频轨道',select('clip-audio-track',[['narration','旁白'],['music','配乐']],c.track)):''}
+  ${choices.length>1&&!c.soundBinding?field(canSwitchAudioTrack?'音频轨道':'所在轨道',select('clip-audio-track',choices.map(l=>[l.id,l.name+(l.locked?' · 已锁定':'')]),laneOf(c))):''}
   ${asset?.hasAudio?btn('clip-mute',c.muted?'恢复原声':'静音片段','',c.id):''}
   ${c.track==='video'&&asset?.kind==='video'?`<div class="actions clip-special">${btn('freeze','叠加定格','',c.id)}${btn('reverse','片段倒放','',c.id)}${asset.hasAudio?btn('detach','分离音频','',c.id):''}</div>`:''}
   ${c.motion?componentFields(c):['caption','graphic'].includes(c.track)?field('文字',area('clip-text',c.text,2)):''}
@@ -555,6 +575,9 @@ async function edit(commands,baseRevision=s.p.revision,accepted){
   if(!currentResult(result))return;
   const changed=commands.find(cmd=>cmd.op!=='lock');
   if(changed)s.lastEdit={projectId:previous.id,clipId:changed.id||changed.clip?.id,previous:previous.revision,revision:result.revision};
+  if(s.tab==='edit'&&timeline&&commands.every(cmd=>['marker','marker-remove','lane-update','lane-move','lane-remove','lane-add','master','group-update','group','ungroup'].includes(cmd.op))){
+    updateEditingProject(result);return;
+  }
   s.p=result;draw();
 }
 let selectionWrite=Promise.resolve();
@@ -833,6 +856,10 @@ async function runAction(act,id){
  }
  case 'detach':{
     const c=p.timeline.clips.find(c=>c.id===id),ops=separateAudio(c,p.assets.find(a=>a.id===c?.assetId));
+    const g=groupOf(p,id),audio=ops.slice(1).map(op=>routeClip(p,op.clip));
+    if(g)ops.push({op:'ungroup',id:g.id});
+    ops.push({op:'group',group:{id:crypto.randomUUID(),kind:'link',name:'画面与同期声',...g,
+      members:[...(g?.members||[id]),...audio.map(c=>c.id)]}});
     await edit(ops);if(stillHere())await pickClip(ops[1].clip.id,false);return;
  }
  case 'insert-here':return insertAt(p,id,playhead());
@@ -849,7 +876,7 @@ async function runAction(act,id){
    const props=Object.fromEntries(spec.fields.filter(f=>f.type==='text').map(f=>[f.key,newText[f.key]??p.title]));
    const clip={id:crypto.randomUUID(),track:'graphic',start,duration,geometry:defaultMotionGeometry(spec,contentStage(p.profile,p.style)),
      motion:{componentId:spec.id,version:spec.version,props,cueFrames:motionCues(spec,duration,frameRate())}};
-   await edit([{op:'add',clip}]);return pickClip(clip.id);
+   await edit([{op:'add',clip:routeClip(p,clip)}]);return pickClip(clip.id);
  }
  case 'add-cue':case 'drop-cue':{
    const box=el('cue-0').closest('fieldset'),sliders=box.querySelectorAll('[data-cue]'),i=sliders.length;
@@ -880,6 +907,11 @@ async function runAction(act,id){
   const changed=key=>drafts.changed(el(key)),changes=readAdjustments(c,changed),commands=[];
   const move=changed('clip-at'),resize=changed('clip-len');
   const start=Math.round(Number(val('clip-at'))*f),duration=Math.round(Number(val('clip-len'))*f);
+  if(changed('clip-audio-track')){
+    const next=lanesOf(p).find(l=>l.id===val('clip-audio-track'));
+    if(!next||next.locked)throw Error('目标轨道不可用或已锁定。');
+    changes.track=next.role;changes.laneId=next.id;
+  }
   if(changed('clip-in'))changes.sourceIn=Number((Number(val('clip-in'))*f).toFixed(8));
   if(changed('clip-gain'))changes.gain=Number(val('clip-gain'));
   if(c.motion){
@@ -909,7 +941,6 @@ async function runAction(act,id){
       changes.soundDesign=soundDesign;
     }
   }else{
-    if(changed('clip-audio-track'))changes.track=val('clip-audio-track');
     if(['caption','graphic'].includes(c.track)){
       if(changed('clip-text'))changes.text=val('clip-text');
       const position=['x','y'].filter(k=>changed('clip-'+k)),manualKeys=changed('clip-keys');
@@ -988,7 +1019,7 @@ async function runAction(act,id){
  }
  case 'insert-caption':{
    const clip={id:crypto.randomUUID(),track:'caption',start:playhead(),duration:frameRate()*2,text:'新字幕'};
-   s.clip=clip.id;await edit([{op:'add',clip}]);await pickClip(clip.id,false);el('clip-text')?.select();return;
+   s.clip=clip.id;await edit([{op:'add',clip:routeClip(p,clip)}]);await pickClip(clip.id,false);el('clip-text')?.select();return;
  }
  case 'insert-asset':return insertAt(p,val('insert-asset'),playhead());
  case 'add-asset-clip':{
@@ -1077,7 +1108,7 @@ document.addEventListener('change',safeAction(async e=>{
    const p=s.p,file=e.target.files[0];e.target.value='';
    if(!file)return;
    if(file.size>4*1024*1024)throw Error('请选择不超过 4 MB 的 UTF-8 SRT 文件。');
-   const ops=parseSrt(await file.text(),p.profile.fps);
+   const ops=parseSrt(await file.text(),p.profile.fps);for(const op of ops)routeClip(p,op.clip);
    if(p.id!==s.p?.id||s.tab!=='edit')return;
    await edit(ops,p.revision);if(s.p?.id===p.id)notice('已按工程时间码导入 '+ops.length+' 条字幕。');
  }
@@ -1133,7 +1164,7 @@ function updateEditingProject(project){
   const selected=p=>p.timeline.clips.find(c=>c.id===s.clip);
   const before=selected(previous),after=selected(project);
   const inspect=el('inspect'),tools=document.querySelector('.insert-tools');
-  const inspectChanged=JSON.stringify(before)!==JSON.stringify(after)||JSON.stringify(previous.style)!==JSON.stringify(project.style)||
+  const inspectChanged=JSON.stringify(previous.timeline.lanes)!==JSON.stringify(project.timeline.lanes)||JSON.stringify(before)!==JSON.stringify(after)||JSON.stringify(previous.style)!==JSON.stringify(project.style)||
     (after?.track==='video'&&previous.assets.length!==project.assets.length)||
     (after?.track==='caption'&&previous.settings.captionDisplay!==project.settings.captionDisplay);
   drafts.capture(tools);if(inspectChanged)drafts.capture(inspect);
@@ -1201,7 +1232,12 @@ async function refreshJobs(){
   }
  }catch{}finally{s.polling=false;}
 }
-async function init(){const epoch=viewEpoch;[s.styles,s.voices,s.components]=await Promise.all([api('/api/styles'),api('/api/voices'),api('/api/motion-components')]);await refreshList();if(viewEpoch===epoch){if(s.projects.length)await choose(s.projects[0].id);else newPage();}setInterval(refreshJobs,1800);}
+async function init(){const epoch=viewEpoch;
+  await initDisplay(api,e=>notice(e.message),patch=>{
+    if(editorView&&patch.layout)editorView.pane=patch.layout==='mix'?'mixer':editorView.pane==='mixer'?'conversation':editorView.pane;
+    if(s.p&&s.tab==='edit'&&('layout' in patch||'density' in patch||'preview' in patch))draw();
+  });
+  [s.styles,s.voices,s.components]=await Promise.all([api('/api/styles'),api('/api/voices'),api('/api/motion-components')]);await refreshList();if(viewEpoch===epoch){if(s.projects.length)await choose(s.projects[0].id);else newPage();}setInterval(refreshJobs,1800);}
 window.addEventListener('pagehide',()=>{stopRevisions();releaseEditor();});
 window.addEventListener('pageshow',e=>{if(e.persisted&&s.p){draw();watchRevisions(s.p.id);}});
 safeAction(init)();

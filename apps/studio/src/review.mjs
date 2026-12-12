@@ -1,3 +1,4 @@
+import {outputView} from '../www/tracks.js';
 import {localAtSource} from '../www/clip-automation.js';
 import {portraitFindings} from './presentation.mjs';
 import {execFile} from 'node:child_process';
@@ -262,6 +263,7 @@ function currentDirectorFindings(project) {
   return problems;
 }
 export async function reviewProject(project,{videoPath,srtPath,findings=[],signal,preview=false,comparePreview,styleSpec,styleMusicResource,previousCandidate,resolveTool=defaultResolver}={}) {
+  project=outputView(project);
   const problems=[...findings,...currentDirectorFindings(project)],evidence={audio:[],decode:false};
   const meta={revision:project.revision,frameRate:project.profile.fps,artifactSha256:null,subtitleSha256:null,candidatePlayable:false,evidence,
     limitations:['波形与抽帧提供技术证据。音色自然度、发音、节奏偏好和未标注的动作语义需要原速观看或试听。']};

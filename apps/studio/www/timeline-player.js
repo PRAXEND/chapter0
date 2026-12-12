@@ -1,6 +1,7 @@
+import {activeClips} from './tracks.js';
 // All public positions are integer frames on the project clock, including when a video
 // element happens to be playing a six-second local window.
-const lengthOf=p=>(p?.timeline?.clips||[]).reduce((n,c)=>c.hidden||c.enabled===false?n:Math.max(n,c.start+c.duration),0);
+const lengthOf=p=>(p?activeClips(p):[]).reduce((n,c)=>c.hidden||c.enabled===false?n:Math.max(n,c.start+c.duration),0);
 const aborted=()=>new DOMException('播放请求已取代','AbortError');
 const matches=(d,f)=>d&&d.source!=='frame'&&d.fromFrame<=f&&f<d.toFrame;
 function waitFor(element,events,ready,signal){

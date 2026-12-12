@@ -1,3 +1,4 @@
+import {outputView} from '../www/tracks.js';
 import {hasAlpha} from '../www/adjustments.js';
 import {localAtSource} from '../www/clip-automation.js';
 import {portraitLayout,headline} from './presentation.mjs';
@@ -29,7 +30,7 @@ export function usesVisualStages(style) {
 }
 export const shotFingerprint = (p) =>
   createHash('sha256')
-    .update(JSON.stringify([p.profile, p.timeline.clips,...(p.settings?.captionDisplay==='sidecar'?['sidecar']:[]),...(portraitLayout(p)?[p.style,headline(p)]:[])]))
+    .update(JSON.stringify([p.profile, outputView(p).timeline.clips,...(p.settings?.captionDisplay==='sidecar'?['sidecar']:[]),...(portraitLayout(p)?[p.style,headline(p)]:[])]))
     .digest('hex');
 const signature = (buffer) => createHash('sha256').update(buffer).digest('hex');
 
@@ -58,6 +59,7 @@ export function motionPolicy(style, project, message = '') {
 }
 
 export function motionCoverage(p, sourceFrames, policy, queries = [], reason = '') {
+  p=outputView(p);
   if (!policy) return null;
   const fps = p.profile.fps,
     clips = compositionOrder(p.timeline.clips.filter((c) => c.track === 'video' && c.enabled !== false && !c.hidden)),
@@ -294,6 +296,7 @@ export async function readVisualFrame(deps, project, requested, signal) {
 }
 
 export function currentReviewWindows(p) {
+  p=outputView(p);
   const active = p.timeline.clips.filter((c) => c.enabled !== false && !c.hidden);
   const pictures = active.filter((c) => c.track === 'video'),
     assets = new Map(p.assets.map((a) => [a.id, a]));

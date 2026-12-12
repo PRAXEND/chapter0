@@ -217,8 +217,9 @@ try{
  tool('play').click();await wait(()=>tool('play').textContent==='▶','暂停循环');
  tool('clearRange').click();await wait(()=>!document.querySelector('.work-area'),'清除入出点');
  document.querySelector('.tl-scroll').dispatchEvent(new KeyboardEvent('keydown',{key:'[',bubbles:true}));
- await wait(()=>el('monitor-seek').value==='9','返回临时标记');
+ await wait(()=>el('monitor-seek').value==='9','返回工程标记');
  ok('工程抽屉、素材筛选、小窗口高度、标记及区间');
+ truth((await projectNow()).timeline.markers[0].frame===9,'标记随工程保存');
  const revisionBefore=version();
  input('fx-brightness',35);input('fx-contrast',10);input('fx-rotate',90);
  await wait(()=>el('trial-frame')?.naturalWidth,'暂停帧试调',15000);
@@ -231,6 +232,7 @@ try{
  truth(!el('trial-frame'),'旧试调清理');
  seekDesk(10);
  live=await committed(()=>click('detach','monitor-source'),'分离音频');
+ truth(live.timeline.groups[0].members.includes('monitor-source')&&live.timeline.groups[0].kind==='link','分离后关联原画面');
  truth(live.timeline.clips.some(c=>c.track==='narration'&&c.audioAdjust.fadeIn===.45)&&live.timeline.clips.find(c=>c.id==='monitor-source').muted,'分离后静音原音轨');
  await wait(()=>!tool('undo').disabled);live=await committed(()=>tool('undo').click(),'撤销分离');
  truth(live.timeline.clips.length===1&&!live.timeline.clips[0].muted,'单次撤销');
@@ -281,6 +283,44 @@ try{
  live=await committed(()=>tool('undo').click(),'撤销全轨波纹删除');
  truth(JSON.stringify(live.timeline.clips)===JSON.stringify(beforeRange),'一次恢复所有轨道');
  ok('标记区间、全轨同步删除与撤销');
+ {
+ const rail=(op,id)=>[...document.querySelectorAll('[data-track-op]')].find(n=>n.dataset.trackOp===op&&n.dataset.id===id);
+ const sheet=()=>document.querySelector('.editor-sheet[open] form');
+ rail('add').click();await wait(sheet,'新建轨道弹窗');sheet().elements.title.value='特写';
+ live=await committed(()=>sheet().querySelector('button.primary').click(),'添加画面轨');
+ const cam=live.timeline.lanes.find(l=>l.name==='特写').id;
+ truth(rail('target',cam).getAttribute('aria-pressed')==='true','新增轨道成为目标');
+ const other=live.timeline.clips.find(c=>c.track==='video'&&c.id!=='monitor-source');
+ const block=()=>document.querySelector('[data-clip="'+CSS.escape(other.id)+'"]');
+ const source=block().getBoundingClientRect(),dest=document.querySelector('[data-lane="'+cam+'"]').getBoundingClientRect();
+ await committed(()=>{
+   const event=(type,y)=>block().dispatchEvent(new PointerEvent(type,{pointerId:15,clientX:source.left+5,clientY:y,button:0,bubbles:true}));
+   event('pointerdown',source.y+4);event('pointermove',dest.y+5);event('pointerup',dest.y+5);
+ },'横向不动，垂直换轨');
+ truth(block().parentElement.dataset.lane===cam,'跨轨移动');
+ await committed(()=>rail('lock',cam).click(),'锁定轨道');
+ truth(block().classList.contains('lock')&&el('clip-at').disabled,'轨道锁同步检查器');
+ await committed(()=>rail('lock',cam).click(),'解锁轨道');
+ await committed(()=>rail('toggle',cam).click(),'隐藏画面轨');
+ truth(block().classList.contains('quiet'),'轨道隐藏状态');
+ await committed(()=>rail('toggle',cam).click(),'还原画面轨');
+ document.querySelector('button[data-pane="mixer"]').click();
+ const channel=()=>document.querySelector('[data-channel="'+cam+'"]');
+ truth(inspectPane()==='mixer'&&!el('mixer').inert,'显示独立混音面板');
+ live=await committed(()=>{
+   const bar=channel().querySelector('[data-mix=pan]');bar.value='40';
+   bar.dispatchEvent(new Event('input',{bubbles:true}));bar.dispatchEvent(new Event('change',{bubbles:true}));
+ },'推子更新');
+ truth(live.timeline.lanes.find(l=>l.id===cam).pan===40,'声像保存');
+ live=await committed(()=>channel().querySelector('[data-mix-key=solo]').click(),'独听');
+ truth(live.timeline.lanes.find(l=>l.id===cam).solo,'独听写入工程');
+ live=await committed(()=>channel().querySelector('[data-mix-key=reset]').click(),'复位混音');
+ truth(!live.timeline.lanes.find(l=>l.id===cam).solo,'清除独听');
+ const go=()=>rail('markers').click();go();await wait(sheet);
+ sheet().elements.label.value='审片';live=await committed(()=>sheet().querySelector('button.primary').click(),'保存标记');
+ truth(live.timeline.markers[0].label==='审片','非临时备注');
+ ok('新增轨、跨轨拖动、轨道锁与可见性、混音与持久标记');
+ }
  const musicBefore=live.timeline.clips.filter(c=>c.track==='music');
  const endVideo=Math.max(...live.timeline.clips.filter(c=>c.track==='video').map(c=>c.start+c.duration));
  truth(musicBefore.some(c=>c.start+c.duration>endVideo),'回归需要长于画面的配乐');
@@ -298,4 +338,4 @@ try{
  truth(JSON.stringify(live.timeline.clips.filter(c=>c.track==='music'))===JSON.stringify(musicBefore),'追加不切断更长的音乐');
  ok('素材页追加不继承隐藏的全轨插入设置');
  report({passed:true,checks:checked});
-}catch(error){report({error:error.message,checks:checked,screen:document.getElementById('current-title')?.textContent,notice:document.getElementById('notice')?.textContent,monitor:el('monitor-status')?.textContent,frame:el('monitor-seek')?.value});}
+}catch(error){report({error:error.message,video:[...document.querySelectorAll('#project-monitor video')].map(v=>[v.readyState,v.networkState,v.paused,v.seeking,v.currentTime,v.duration,v.error?.code,v.style.display]),checks:checked,screen:document.getElementById('current-title')?.textContent,notice:document.getElementById('notice')?.textContent,monitor:el('monitor-status')?.textContent,frame:el('monitor-seek')?.value});}

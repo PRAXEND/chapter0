@@ -1,3 +1,4 @@
+import {isLocked} from '../www/tracks.js';
 import {sourceAt} from '../www/clip-automation.js';
 import {v8Readiness} from './v8-readiness.mjs';
 import {sourceSelection} from './source-selection.mjs';
@@ -16,6 +17,7 @@ import {once} from 'node:events';
 import {voiceLibrary} from './voices.mjs';
 import {createReadStream} from 'node:fs';
 import {readFile,writeFile,mkdir,rm,stat,readdir,realpath,open} from 'node:fs/promises';
+import {workspaceOptions} from '../www/workspace.js';
 import {deriveClip} from './derived-media.mjs';
 import {validateAdjustments} from '../www/adjustments.js';
 import {createStore,defaultRoot,fault} from './project.mjs';
@@ -68,6 +70,7 @@ export async function startStudio({root=defaultRoot(),port=0,legacyRoot,dependen
     }
   }
   const store=createStore(root,{probeMedia:dependencies.probeMedia||media.probeMedia,onRevision});
+  store.db.exec('CREATE TABLE IF NOT EXISTS studio_preferences (key TEXT PRIMARY KEY, value TEXT NOT NULL)');
   const styles=dependencies.styles||createStyleLibrary(root);
   const artwork=trackArtwork();
   const shortlist=sourceSelection(store,dependencies.sourceSelection);
@@ -122,13 +125,20 @@ export async function startStudio({root=defaultRoot(),port=0,legacyRoot,dependen
       }
       if(parts[0]!=='api'){
         const name=url.pathname==='/'?'index.html':url.pathname.slice(1);
-        const pageFiles=['index.html','app.js','motion-clock.js','timeline-player.js','timeline.js','studio.css','timeline.css','workbench.css','guide.js','guide-data.js','guide-controls.js','control-state.js','clip-automation.js','advanced-inspector.js','advanced-inspector.css','adjustments.js','desk.js','glass.css'];
+        const pageFiles=['index.html','app.js','motion-clock.js','timeline-player.js','timeline.js','studio.css','timeline.css','workbench.css','guide.js','guide-data.js','guide-controls.js','control-state.js','clip-automation.js','advanced-inspector.js','advanced-inspector.css','adjustments.js','desk.js','workspace.js','tracks.js','track-panel.js','precision.js','glass.css'];
         const helpImage=/^guide\/(new|edit|inspector|advanced|assets|style|settings|deliver|tools|blind)\.jpg$/.test(name);
         if((!pageFiles.includes(name)&&!helpImage)||method!=='GET')throw fault('页面不存在。',404);
         res.setHeader('Content-Type',helpImage?'image/jpeg':name.endsWith('.css')?'text/css; charset=utf-8':name.endsWith('.js')?'text/javascript; charset=utf-8':'text/html; charset=utf-8');
         res.setHeader('Cache-Control','no-store');return res.end(await readFile(path.join(web,name)));
       }
       const [,kind,id,action,part,leaf]=parts;
+      if(kind==='workspace'&&!id&&['GET','POST'].includes(method)){
+        const key='interface-v1';
+        if(method==='GET')return json(res,workspaceOptions(JSON.parse(store.db.prepare('SELECT value FROM studio_preferences WHERE key=?').get(key)?.value||'{}')));
+        const value=workspaceOptions(await readJson(req));
+        store.db.prepare('INSERT OR REPLACE INTO studio_preferences VALUES(?,?)').run(key,JSON.stringify(value));
+        return json(res,value);
+      }
       if(kind==='motion-components'&&!id&&method==='GET')return json(res,motionCatalog);
       if(kind==='status'&&method==='GET')return json(res,{media:await media.mediaCapabilities(),audio:await audio.audioCapabilities(),install,cloudMusic:music.connected()});
       if(kind==='prepare'&&method==='POST'){
@@ -226,7 +236,7 @@ export async function startStudio({root=defaultRoot(),port=0,legacyRoot,dependen
               return json(res,{project:disclose(result.project),clipId:result.id});
             }
             const c=p.timeline.clips.find(c=>c.id===b.clipId);
-            if(!c||c.track!=='video'||c.locked||!Number.isSafeInteger(b.frame)||b.frame<c.start||b.frame>=c.start+c.duration)
+            if(!c||c.track!=='video'||isLocked(p,c)||!Number.isSafeInteger(b.frame)||b.frame<c.start||b.frame>=c.start+c.duration)
               throw fault('请选择未锁定的画面和片段内的帧。');
             // p is a detached read. Only accept visual values, never a path or a filter expression.
             c.pictureAdjust=b.pictureAdjust;c.layer=b.layer;

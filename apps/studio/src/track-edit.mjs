@@ -1,0 +1,188 @@
+import {randomUUID} from 'node:crypto';
+import {isDeepStrictEqual as same} from 'node:util';
+import {lanesOf,roles,laneOf,laneFor,groupsOf,audioRole,stockLanes} from '../www/tracks.js';
+
+const fail=(s,status=422)=>{throw Object.assign(Error(s),{status});};
+const check=(ok,s)=>{if(!ok)fail(s);};
+const validId=id=>typeof id==='string'&&/^[\w-][\w.-]{0,99}$/.test(id)&&!['__proto__','prototype','constructor'].includes(id);
+const title=(s,limit=64)=>typeof s==='string'&&s.trim()&&s.length<=limit&&!/[\x00-\x1f]/.test(s);
+const finite=(v,min,max)=>Number.isFinite(v)&&v>=min&&v<=max;
+const optional=(o,fields)=>fields.every(k=>!Object.hasOwn(o,k)||typeof o[k]==='boolean');
+const exact=(o,keys)=>!!o&&typeof o==='object'&&!Array.isArray(o)&&Object.keys(o).every(k=>keys.includes(k));
+const laneFields=['id','role','name','locked','hidden','muted','solo','gainDb','pan','sync','compression','color'];
+const groupFields=['id','name','kind','members','hidden','muted','gainDb'];
+const markers=['id','frame','label','color'];
+const validColor=s=>s===undefined||/^#[0-9a-f]{6}$/i.test(s);
+export const metaKeys=['lanes','groups','markers','master'];
+export const structureOps=new Set(['lane-add','lane-update','lane-remove','lane-move','marker','marker-remove','group','ungroup','group-update','master']);
+
+function checkLane(l){
+  check(exact(l,laneFields)&&validId(l.id)&&Object.hasOwn(roles,l.role)&&title(l.name),'轨道名称、编号或用途无效。');
+  check(optional(l,['locked','muted','hidden','solo','sync'])&&validColor(l.color),'轨道开关或颜色无效。');
+  check(finite(l.gainDb??0,-60,12)&&finite(l.pan??0,-100,100)&&finite(l.compression??0,0,100),'轨道混音范围无效。');
+  if(!audioRole(l.role))check(!(l.solo||l.gainDb||l.pan||l.compression||l.muted),'文字轨道没有音频总线。');
+  if(['music','narration'].includes(l.role))check(!l.hidden,'音轨请用静音。');
+}
+function checkGroup(g){
+  check(exact(g,groupFields)&&validId(g.id)&&title(g.name)&&['link','compound'].includes(g.kind)&&
+    optional(g,['muted','hidden'])&&finite(g.gainDb??0,-60,12)&&Array.isArray(g.members)&&g.members.length>=2,'片段组的类型、名称或成员无效。');
+}
+function checkMarker(m,p){
+  check(exact(m,markers)&&validId(m.id)&&Number.isSafeInteger(m.frame)&&m.frame>=0&&m.frame<p.profile.fps*86400&&
+    typeof m.label==='string'&&m.label.length<=90&&validColor(m.color),'请提供有效的标记时间和名称。');
+}
+function checkMaster(m){
+  check(exact(m,['gainDb','limiter','compression'])&&finite(m.gainDb??0,-60,12)&&finite(m.limiter??-0.35,-24,0)&&finite(m.compression??0,0,100),'主输出混音范围无效。');
+}
+function entries(list,limit){
+  check(Array.isArray(list)&&list.length<=limit,'时间线轨道或标记数量无效。');
+  check(new Set(list.map(l=>l?.id)).size===list.length,'时间线有重复编号。');
+  return list;
+}
+export function checkLayout(p){
+  const {timeline:t}=p;
+  const lanes=entries(lanesOf(p),128);
+  for(const l of lanes)checkLane(l);
+  const index=new Map(lanes.map(l=>[l.id,l]));
+  for(const l of stockLanes)check(index.get(l.id)?.role===l.role,'缺少内建用途轨。');
+  const clips=new Map();
+  for(const c of t.clips){
+    check(index.get(laneOf(c))?.role===c.track,'片段的目标轨道与用途不匹配。');
+    check(!['busPan','busCompression','laneOrder'].some(k=>Object.hasOwn(c,k)),'轨道参数只允许在混音台或轨道上调整。');
+    clips.set(c.id,c);
+  }
+  const members=new Set();
+  for(const g of entries(t.groups??[],10000)){
+    checkGroup(g);
+    for(const id of g.members){
+      check(clips.has(id)&&!clips.get(id).soundBinding&&!members.has(id),'组内片段缺失、重复或为绑定音效。');
+      members.add(id);
+    }
+  }
+  const frames=new Set();
+  for(const m of entries(t.markers??[],10000)){
+    checkMarker(m,p);check(!frames.has(m.frame),'同一帧已有标记。');frames.add(m.frame);
+  }
+  if(t.master!==undefined)checkMaster(t.master);
+}
+
+function unlockedGroup(p,group){
+  const ids=new Set(group.members);
+  if(p.timeline.clips.some(c=>ids.has(c.id)&&(c.locked||laneFor(p,c)?.locked)))fail('组内有锁定片段或锁定轨道。',409);
+}
+
+export function changeLayout(p,cmd,actor){
+  const t=p.timeline,{op,id}=cmd,user=actor==='user';
+  if(op.startsWith('lane-')){
+    const lanes=t.lanes??=structuredClone(stockLanes);
+    const pos=lanes.findIndex(l=>l.id===id),lane=lanes[pos];
+    if(op==='lane-add'){
+      const item=structuredClone(cmd.lane);checkLane(item);
+      if(item.locked&&!user)fail('锁定轨道仅限用户操作。',409);
+      if(lanes.some(l=>l.id===item.id))fail('该轨道编号已存在。',409);
+      const at=cmd.index??lanes.length;
+      check(Number.isInteger(at)&&at>=0&&at<=lanes.length,'请选择有效的插入位置。');
+      lanes.splice(at,0,item);return;
+    }
+    if(!lane)fail('轨道已改变，请刷新。',409);
+    if(lane.locked&&!(user&&op==='lane-update'&&cmd.changes?.locked===false&&Object.keys(cmd.changes).length===1))
+      fail('请先解锁轨道「'+lane.name+'」。',409);
+    if(op==='lane-update'){
+      const patch=cmd.changes;
+      check(exact(patch,laneFields.slice(2)),'轨道用途和编号不能更改。');
+      if('locked' in patch&&!user)fail('锁定轨道仅限用户操作。',409);
+      const next={...lane,...patch};checkLane(next);lanes[pos]=next;
+    }else if(op==='lane-remove'){
+      if(stockLanes.some(l=>l.id===id))fail('内建轨道用于自动剪辑，请保留此轨。');
+      if(t.clips.some(c=>laneOf(c)===id))fail('请先将轨道内的片段移走。',409);
+      lanes.splice(pos,1);
+    }else{
+      check(Number.isInteger(cmd.index)&&cmd.index>=0&&cmd.index<lanes.length,'轨道位置无效。');
+      const crossed=lanes.slice(Math.min(pos,cmd.index),Math.max(pos,cmd.index)+1);
+      if(crossed.some(l=>l.role===lane.role&&l.locked))fail('无法跨过已锁定的同类轨道。',409);
+      lanes.splice(pos,1);lanes.splice(cmd.index,0,lane);
+    }
+  }else if(op==='master'){
+    check(exact(cmd.changes,['gainDb','limiter','compression']),'无效的主输出设置。');
+    const mix={...t.master,...cmd.changes};checkMaster(mix);t.master=mix;
+  }else if(op==='marker'||op==='marker-remove'){
+    const list=t.markers??=[];
+    if(op==='marker'){
+      const item=structuredClone(cmd.marker);checkMarker(item,p);
+      const i=list.findIndex(m=>m.id===item.id);
+      if(i<0)list.push(item);else list[i]=item;
+      list.sort((a,b)=>a.frame-b.frame);
+    }else{
+      const i=list.findIndex(m=>m.id===id);
+      if(i<0)fail('该标记已删除。',409);list.splice(i,1);
+    }
+  }else{
+    const groups=t.groups??=[];
+    if(op==='group'){
+      const g=structuredClone(cmd.group);checkGroup(g);unlockedGroup(p,g);
+      const available=new Set(t.clips.filter(c=>!c.soundBinding).map(c=>c.id));
+      for(const prev of groups)for(const k of prev.members)available.delete(k);
+      check(!groups.some(prev=>prev.id===g.id)&&g.members.every(id=>available.delete(id)),'关联的编号重复或片段不在可用选区。');
+      groups.push(g);return;
+    }
+    const index=groups.findIndex(g=>g.id===id),g=groups[index];
+    if(!g)fail('片段组已改变，请刷新。',409);
+    unlockedGroup(p,g);
+    if(op==='ungroup')groups.splice(index,1);
+    else{
+      check(exact(cmd.changes,['name','muted','hidden','gainDb']),'组内成员需要重新编组。');
+      const next={...g,...cmd.changes};checkGroup(next);groups[index]=next;
+    }
+  }
+}
+
+// Only direct moves auto-follow a linked selection. A splice operation already
+// computes the destination of each survivor and must never move a second time.
+export function linkedMoves(p,commands,actor){
+  if(!groupsOf(p).length||!commands.every(c=>c?.op==='move'))return commands;
+  const live=new Map(p.timeline.clips.map(c=>[c.id,c])),edits=new Map(commands.map(c=>[c.id,c]));
+  for(const group of groupsOf(p)){
+    if(actor==='user'&&group.members.some(k=>edits.has(k))&&group.members.every(k=>!edits.has(k)||edits.get(k).individual===true))continue;
+    const deltas=group.members.filter(k=>edits.has(k)&&live.has(k)).map(k=>edits.get(k).start-live.get(k).start);
+    if(!deltas.length)continue;
+    if(!deltas.every(n=>n===deltas[0]))fail('关联片段应按相同距离移动，若要单独调整请先解除关联。');
+    for(const id of group.members)if(!edits.has(id)&&live.has(id))edits.set(id,{op:'move',id,start:live.get(id).start+deltas[0]});
+  }
+  return [...edits.values()];
+}
+export function reconcileGroups(p,commands){
+  if(!p.timeline.groups?.length)return;
+  const clips=new Map(p.timeline.clips.map(c=>[c.id,c]));
+  const splits=commands.filter(c=>c.op==='split');
+  p.timeline.groups=p.timeline.groups.flatMap(g=>{
+    const members=new Set(g.members),cuts=new Set();
+    for(const cut of splits)if(members.has(cut.id)){members.add(cut.newId);cuts.add(cut.atFrame);}
+    const remain=[...members].filter(id=>clips.has(id));
+    if(remain.length<2)return [];
+    // Cutting a linked picture and its sync sound together creates two independent
+    // pairs. A one-sided cut or an insert that closes a gap keeps the group intact.
+    const points=[...cuts].filter(at=>remain.every(id=>{
+      const c=clips.get(id);return c.start>=at||c.start+c.duration<=at;
+    })).sort((a,b)=>a-b);
+    const bins=Array.from({length:points.length+1},()=>[]);
+    for(const id of remain)bins[points.filter(n=>n<=clips.get(id).start).length].push(id);
+    if(bins.some(list=>list.length<2))return [{...g,members:remain}];
+    return bins.map((parts,i)=>({...g,id:i?randomUUID():g.id,members:parts}));
+  });
+}
+export function protectTracks(before,p){
+  // Also run after implicit sound regeneration and on history replay.
+  const old=new Map(before.clips.map(c=>[c.id,c])),now=new Map(p.timeline.clips.map(c=>[c.id,c]));
+  const locked=new Set(lanesOf({timeline:before}).filter(l=>l.locked).map(l=>l.id));
+  const remaining=new Set(lanesOf(p).filter(l=>l.locked).map(l=>l.id));
+  for(const id of locked){
+    if(!remaining.has(id))continue;
+    for(const c of [...old.values(),...now.values()])if(laneOf(c)===id&&!same(old.get(c.id),now.get(c.id)))
+      fail('修改会影响已锁定的轨道或绑定声音。',409);
+  }
+  for(const g of before.groups||[]){
+    if(!g.members.some(id=>old.get(id)?.locked||old.has(id)&&locked.has(laneOf(old.get(id)))))continue;
+    if(!g.members.every(id=>same(old.get(id),now.get(id))||same({...old.get(id),locked:false},now.get(id))))
+      fail('不能间接移动已锁定的组内成员。',409);
+  }
+}

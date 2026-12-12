@@ -1,0 +1,142 @@
+import {sourceAt,localAtSource} from './clip-automation.js';
+import {laneOf,groupOf,isLocked} from './tracks.js';
+import {escapeText,sheet} from './track-panel.js';
+
+const end=c=>c.start+c.duration;
+const integer=x=>Math.floor(x+1e-7);
+const check=(ok,m)=>{if(!ok)throw Error(m);};
+const bounded=(v,min,max)=>Math.max(min,Math.min(v,max));
+const modes={roll:'滚动剪辑',slip:'滑移原片',slide:'滑动片段',transition:'双镜头转场'};
+const descriptions={
+  roll:'移动两镜之间的剪点，保持整段长度。负值让前一镜更短。',
+  slip:'保留片段位置与长度，同时调整原片的入点和出点。',
+  slide:'左右推移中间镜头，两侧片段自动修剪，整段长度不变。',
+  transition:'从前后原片的余量中取帧，生成真实重叠。默认以原剪点为中心。'};
+const transitions={fade:'交叉溶解','wipe-right':'向右擦除','wipe-left':'向左擦除','wipe-up':'向上擦除','wipe-down':'向下擦除',
+  iris:'圆形展开',curtain:'中间开幕','whip-pan':'甩镜','organic-dissolve':'纹理溶解'};
+const trim=(c,edge,atFrame)=>({op:'trim',id:c.id,edge,atFrame});
+const update=(c,changes)=>({op:'update',id:c.id,changes});
+export function editHandles(p,c){
+  const asset=p.assets.find(a=>a.id===c.assetId);
+  const cap=p.profile.fps*86400;
+  if(!asset||asset.kind==='image')return {head:c.start,tail:cap-end(c)};
+  return {head:Math.min(c.start,integer(-localAtSource(c,0))),
+    tail:Math.max(0,integer(localAtSource(c,Math.ceil(asset.duration*p.profile.fps-1e-8))-c.duration))};
+}
+
+// Reject ambiguous stacks. A cut has exactly one outgoing and one incoming shot.
+// All operations are expanded to the usual revision-checked transaction.
+export function precisionPlan(p,id,kind,edge='end'){
+  const c=p.timeline.clips.find(k=>k.id===id),{fps}=p.profile;
+  check(c&&Object.hasOwn(modes,kind),'请选择要精剪的片段。');
+  const media=k=>p.assets.find(a=>a.id===k.assetId);
+  function usable(k){
+    check(k,'请选择同一轨道上首尾相接的片段。');
+    check(!isLocked(p,k),'请先解锁相邻片段和轨道。');
+    check(!k.motion&&!k.soundBinding&&!groupOf(p,k.id),'请先解除关联或选择没有独立时钟的片段。');
+  }
+  usable(c);
+  if(kind==='slip'){
+    const asset=media(c);check(asset&&asset.kind!=='image','滑移需要有时长的原片。');
+    const min=-integer(c.sourceIn??0),max=integer(Math.ceil(asset.duration*fps-1e-8)-sourceAt(c,c.duration));
+    check(min<0||max>0,'原片没有可供滑移的余量。');
+    return {min,max,initial:bounded(0,min,max),build(n){
+      check(Number.isInteger(n)&&n>=min&&n<=max,'滑移越过原片端点。');
+      return {samples:[[c,(c.sourceIn||0)+n,'新入点'],[c,sourceAt(c,c.duration-1)+n,'新出点']],
+        ops:n?[update(c,{sourceIn:(c.sourceIn||0)+n})]:[]};
+    }};
+  }
+  const neighbors=p.timeline.clips.filter(k=>k.id!==id&&laneOf(k)===laneOf(c));
+  const adjacent=left=>{
+    const list=neighbors.filter(k=>left?end(k)===c.start:k.start===end(c));
+    check(list.length===1,'剪点两侧需要各有一个相接的片段。');return list[0];
+  };
+  const slide=kind==='slide',a=slide||edge==='start'?adjacent(true):c,b=slide||edge==='end'?adjacent(false):c;
+  usable(a);usable(b);
+  check(!neighbors.some(k=>k!==a&&k!==b&&k.start<end(b)&&end(k)>a.start),'请先把重叠片段移到独立轨道。');
+  const {tail}=editHandles(p,a),{head}=editHandles(p,b),at=end(a);
+  const sample=(k,f,label)=>[k,sourceAt(k,f-k.start),label];
+  if(kind==='transition'){
+    check(a.track==='video'&&b.track==='video','双镜头转场需要同轨画面。');
+    check((a.layer||0)<=(b.layer||0)&&!b.stackOrigin?.offsetFrames,'请先将后一镜设为同层或更上层的独立镜头。');
+    check(!a.viewport&&!b.viewport,'分屏画面请分别调整入场效果。');
+    const pre=Math.max(0,Math.min(head,a.duration-1-(a.transition?.duration||0)));
+    const post=Math.max(0,Math.min(tail,b.duration-1));
+    const max=Math.min(fps*5,pre+post);
+    check(max>0,'剪点两边都没有余量，请先修短一侧原片。');
+    return {min:1,max,initial:Math.min(max,Math.round(.4*fps)||1),build(n,type='fade'){
+      check(Number.isInteger(n)&&n>0&&n<=max&&Object.hasOwn(transitions,type),'请选择有效的转场和重叠时长。');
+      const before=bounded(Math.floor(n/2),Math.max(0,n-post),pre),after=n-before;
+      const ops=[];
+      if(after)ops.push(trim(a,'end',at+after));
+      if(before)ops.push(trim(b,'start',at-before));
+      ops.push(update(b,{transition:{type,duration:n}}));
+      return {samples:[sample(a,at+after-1,'左镜末帧'),sample(b,at-before,'右镜首帧')],ops,cut:at,overlap:[before,after]};
+    }};
+  }
+  const min=-Math.min(a.duration-1,head),max=Math.min(b.duration-1,tail);
+  check(min<0||max>0,'没有可用的原片余量。请先用修剪手柄留出空间。');
+  return {min,max,initial:0,build(n){
+    check(Number.isInteger(n)&&n>=min&&n<=max,'调整超出原片余量。');
+    const right=b.start+n,left=end(a)+n;
+    const ops=n?[trim(a,'end',left),trim(b,'start',right)]:[];
+    if(slide&&n)ops.push({op:'move',id:c.id,start:c.start+n});
+    return {ops,cut:left,samples:[sample(a,left-1,'左镜末帧'),sample(b,right,'右镜首帧')]};
+  }};
+}
+
+export function precisionEditor({p,commit,signal},id,kind,format){
+  const c=p.timeline.clips.find(k=>k.id===id);
+  const current=kind==='roll'||kind==='transition';
+  let timer,plan;
+  const getPlan=f=>precisionPlan(p,id,kind,current?f.elements.edge.value:'end');
+  const item=(key,text)=>`<option value="${key}">${text}</option>`;
+  const content=`<p class="help">${descriptions[kind]}</p>
+    ${current?`<label>剪点<select name="edge">${item('end','所选片段与下一镜')}${item('start','上一镜与所选片段')}</select></label>`:''}
+    ${kind==='transition'?`<label>入场效果<select name="type">${Object.entries(transitions).map(([k,text])=>item(k,text)).join('')}</select></label>`:''}
+    <div class="trim-frames"></div>
+    <div class="trim-values"><input type="range" name="scrub" aria-label="调整帧数"><input type="number" name="delta" required step="1" aria-label="精确帧数"><span>帧</span></div>
+    <p class="help" data-measure></p>`;
+  const d=sheet({signal,title:modes[kind],content,confirm:'应用精剪',
+    init(f){
+      const {scrub,delta,edge,type}=f.elements,figures=f.querySelector('.trim-frames'),note=f.querySelector('[data-measure]'),save=f.querySelector('.primary');
+      function update(){
+        clearTimeout(timer);
+        try{
+          if(!delta.value)throw Error('请输入帧数。');
+          const {samples,ops,cut,overlap}=plan.build(Number(delta.value),type?.value);
+          save.disabled=!ops.length;scrub.value=delta.value;
+          note.textContent=(cut!=null?'剪点 '+format(cut)+'　':'')+(overlap?'向前 '+overlap[0]+' 帧 · 向后 '+overlap[1]+' 帧':'范围 '+plan.min+' 至 '+plan.max+' 帧');
+          timer=setTimeout(()=>{
+            if(!f.isConnected)return;
+            figures.innerHTML=samples.map(([k,n,label])=>{
+              const asset=p.assets.find(a=>a.id===k.assetId);
+              const visual=['video','image'].includes(asset?.kind);
+              const src=visual?'/api/projects/'+encodeURIComponent(p.id)+'/assets/'+encodeURIComponent(k.assetId)+'/thumb?ms='+(asset.kind==='image'?0:Math.max(0,Math.round(n/p.profile.fps*1000))):'';
+              return `<figure>${visual?`<img src="${src}" alt="${label}">`:`<div>${escapeText(k.text||asset?.name)}</div>`}<figcaption>${label} · ${format(Math.max(0,Math.round(n)))}</figcaption></figure>`;
+            }).join('');
+          },65);
+        }catch(e){save.disabled=true;note.textContent=e.message;}
+      }
+      function reset(){
+        try{
+          plan=getPlan(f);
+          for(const n of [scrub,delta]){n.disabled=false;n.min=plan.min;n.max=plan.max;n.value=plan.initial;}
+          update();
+        }catch(e){
+          clearTimeout(timer);figures.replaceChildren();note.textContent=e.message;
+          save.disabled=scrub.disabled=delta.disabled=true;
+        }
+      }
+      if(current){
+        if(!p.timeline.clips.some(k=>laneOf(k)===laneOf(c)&&k.start===end(c)))edge.value='start';
+        edge.onchange=reset;
+      }
+      scrub.oninput=()=>{delta.value=scrub.value;update();};delta.oninput=update;reset();
+    },
+    submit(f){
+      const {ops}=getPlan(f).build(Number(f.elements.delta.value),f.elements.type?.value);
+      if(ops.length)return commit(ops,p.revision);
+    }});
+  d.addEventListener('close',()=>clearTimeout(timer),{once:true});
+}

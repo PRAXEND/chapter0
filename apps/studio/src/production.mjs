@@ -1,3 +1,4 @@
+import {lanesOf,groupsOf,isLocked,outputView} from '../www/tracks.js';
 import {requestedDurationRange} from './duration.mjs';
 import {contentStage} from '../www/motion-clock.js';
 import {hasV8Presentation,portraitLayout} from './presentation.mjs';
@@ -370,7 +371,7 @@ function selectedStyle(s) {
   };
 }
 const clipFields = [
-  'id',
+  'id','laneId',
   'track',
   'assetId',
   'start',
@@ -401,7 +402,7 @@ const projectClip = (c, shareText = true) =>
       .map((k) => [k, k==='motion' && !shareText ? {...c.motion,props:Object.fromEntries(Object.entries(c.motion.props||{}).filter(([,value])=>typeof value!=='string'))} : c[k]])
   ),...(c.style?{style:Object.fromEntries(Object.entries(c.style).filter(([key])=>['fontSize','color','fontFamily','backgroundColor','borderColor','strokeWidth','outlineColor','outlineWidth','bold','italic','letterSpacing'].includes(key)))}:{})});
 function timelineTiming(project) {
-  const visible=project.timeline.clips.filter(c=>!c.hidden&&c.enabled!==false);
+  const visible=outputView(project).timeline.clips.filter(c=>!c.hidden&&c.enabled!==false);
   const end=rows=>rows.reduce((max,c)=>Math.max(max,c.start+c.duration),0);
   const fps=project.profile.fps, frames=end(visible);
   const display=f=>Number((f/fps).toFixed(3));
@@ -460,7 +461,11 @@ async function context(deps, project, selection) {
         .map((r) => ({ sourceFrame: r.sourceFrame, label: trim(r.label) })),
       source: publicSource(a.source),
     })),
-    timeline: { clips: project.timeline.clips.map((c) => projectClip(c, shared)) },
+    timeline: { clips: project.timeline.clips.map((c) => projectClip(c, shared)),
+      lanes:lanesOf(project).map(({name,...lane})=>shared?{name,...lane}:lane),
+      groups:groupsOf(project).map(({name,...group})=>shared?{name,...group}:group),
+      markers:(project.timeline.markers||[]).map(({label,...m})=>shared?{label,...m}:m),master:project.timeline.master },
+    trackEditing:'track is the semantic role. laneId defaults to track. Higher video lanes in timeline.lanes are in front. Respect locked, muted and hidden lanes. A linked move must use the same delta for all members. Use lane-add(lane:{id,role,name},index), lane-update(id,changes:{name,gainDb,pan,compression}), marker(marker:{id,frame,label}) and group(group:{id,name,kind:link|compound,members:[ids]}) when requested. Do not change user locks.',
     adjustmentFields:'studio_edit update changes: for video, layer (integer -10000..10000; higher is in front), pictureAdjust {rotate:0|90|180|270,mirrorX,mirrorY,left,right,top,bottom (crop %, keep >=5% each axis),opacity:0..100,brightness,contrast,saturation,temperature (-100..100),hue:-180..180,sharpness:0..100,blur:0..40,keyColor:#RRGGBB,similarity:1..100,softness:0..100}. For clips with audio, audioAdjust {fadeIn,fadeOut (seconds 0..60),bass,treble (-12..12 dB),balance:-100..100,lowCut:boolean}. Merge with existing nested values, null clears. For a new fade remove offsetFrames/totalFrames. Do not change permissions or locked clips.',
     editOperations:'studio_edit also accepts move(id,start), trim(id,edge:"start"|"end",atFrame), split(id,atFrame,newId), speed(id,speed), and ripple-remove(id). Use time-map(id, points:[{frame,sourceFrame}]) on video to preserve both endpoints while varying speed. Points are relative to the visible cut, from (0,0) to (duration, visible source span); consecutive slopes must be 0.125–8. Set points:null for constant speed. Video mask={shape:rectangle|ellipse,x,y,width,height,feather,invert}, normalized relative to its own pane, x/y center. For a multi-point camera move use framing={from:{x,y,zoom},to:{x,y,zoom},keys:[{frame,x,y,zoom}]} with interior local frames. Unlocked native text/graphic keyframes accept frame,x,y,scale,opacity,rotation. Use portraitPlacement:free to explicitly position a v8 portrait caption. Move/split use absolute project frames and an exclusive end. Speed keeps both source endpoints. A same-track ripple refuses overlapping or locked pieces. Move intact JSX components or edit their cues with studio_component.',
     storyboard:(project.storyboard||[]).map(b=>({videoClipId:b.videoClipId,assetId:b.assetId,start:b.start,duration:b.duration,
@@ -499,6 +504,12 @@ function allowedCommands(commands, p) {
   if (!Array.isArray(commands) || !commands.length || commands.length > 600)
     throw new Error('局部编辑命令数量无效。');
   for (const cmd of commands) {
+    if(['lane-add','lane-update','marker','group'].includes(cmd?.op)){
+      const data=cmd.op==='lane-update'?cmd.changes:cmd.lane;
+      const allowed=cmd.op==='lane-update'?['name','gainDb','pan','compression']:['name','role','id'];
+      if(data&&Object.keys(data).some(k=>!allowed.includes(k)))throw Error('不能修改用户的轨道开关。');
+      continue;
+    }
     if (!['add', 'update', 'remove', 'split', 'trim', 'move', 'speed', 'time-map', 'ripple-remove'].includes(cmd?.op))
       throw new Error('Codex 不能修改工程权限或解锁用户的编辑。');
     const data = cmd.op === 'add' ? cmd.clip : cmd.changes;
@@ -526,7 +537,7 @@ function allowedCommands(commands, p) {
     )
       throw new Error('命令中的属性不属于时间线编辑。');
     const existing = p.timeline.clips.find((c) => c.id === cmd.id);
-    if (existing?.locked) throw new Error('片段被用户锁定。');
+    if (existing&&isLocked(p,existing)) throw new Error('片段被用户锁定。');
     if(!data)continue;
     if(Object.hasOwn(data,'timeMap'))throw Error('使用 time-map 指令设置时间曲线，工作台会保留其源窗口。');
     if(['graphic','caption'].includes(data.track||existing?.track)){

@@ -1,3 +1,4 @@
+import {isLocked} from '../www/tracks.js';
 import path from 'node:path';
 import {writeFile,unlink} from 'node:fs/promises';
 import {randomUUID} from 'node:crypto';
@@ -73,7 +74,7 @@ async function bake(clip,asset,profile,kind,frame,dir,signal){
 export async function deriveClip(store,p,{baseRevision,clipId,kind,frame},signal){
   const c=p.timeline.clips.find(c=>c.id===clipId);
   const asset=p.assets.find(a=>a.id===c?.assetId);
-  if(p.revision!==baseRevision||!c||c.locked)throw fault('片段已改变或锁定，请重新选择。',409);
+  if(p.revision!==baseRevision||!c||isLocked(p,c))throw fault('片段已改变或锁定，请重新选择。',409);
   if(c.track!=='video'||asset?.kind!=='video'||!['freeze','reverse'].includes(kind))throw fault('请选择录像片段。');
   const frozen=kind==='freeze';
   if(frozen&&(!Number.isSafeInteger(frame)||frame<c.start||frame>=c.start+c.duration))throw fault('请将播放头定位到片段内。');

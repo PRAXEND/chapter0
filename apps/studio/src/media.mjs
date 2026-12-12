@@ -1,3 +1,4 @@
+import {decibels,outputView} from '../www/tracks.js';
 import {validateAdjustments,hasAlpha,sectionAudio} from '../www/adjustments.js';
 import {transformSource,grade,matteChain,audioFilters} from './adjustments.mjs';
 import {fileURLToPath} from 'node:url';
@@ -243,6 +244,7 @@ function tempo(rate) {
   return filters;
 }
 
+const compression=amount=>'acompressor=threshold=0.15:ratio='+rounded(1+7*amount/100)+':attack=12:release=150';
 export function audioDecode(clip,fps,first,end) {
   const sampleAt=frame=>Math.round(frame*48000/fps);
   const rate=clip.speed??1,clock=sampleClock(clip);
@@ -252,11 +254,16 @@ export function audioDecode(clip,fps,first,end) {
   const source=clock.sourceIn/fps+seek/48000;
   const duration=rate*clock.duration/fps-seek/48000;
   const filter=[`atrim=duration=${rounded(duration)}`,'asetpts=PTS-STARTPTS','aresample=48000',...tempo(rate),
-    `volume=${rounded(clip.gain??1)}`,'apad',`atrim=start_sample=${skip-seek}:end_sample=${skip-seek+count}`,'asetpts=PTS-STARTPTS',...audioFilters(clip,fps,first)].join(',');
-  return {source,filter};
+    `volume=${rounded(clip.gain??1)}`,'apad',`atrim=start_sample=${skip-seek}:end_sample=${skip-seek+count}`,'asetpts=PTS-STARTPTS',...audioFilters(clip,fps,first)];
+  if(clip.busPan){
+    const pan=clip.busPan/100;
+    filter.push('aformat=channel_layouts=stereo','pan=stereo|c0='+rounded(1-Math.max(0,pan))+'*c0|c1='+rounded(1+Math.min(0,pan))+'*c1');
+  }
+  if(clip.busCompression)filter.push(compression(clip.busCompression));
+  return {source,filter:filter.join(',')};
 }
 
-async function renderMix(clips, media, work, fps, mixStart, mixEnd, ffmpeg, signal, ending) {
+async function renderMix(clips, media, work, fps, mixStart, mixEnd, ffmpeg, signal, ending, master={}) {
   const audioClips = clips.filter(c => ['video', 'narration', 'music'].includes(c.track) && media.get(c.assetId)?.hasAudio && (c.gain ?? 1) > 0 && !c.muted);
   const buses = { voice: [], music: [], fixed: [] };
   const sampleAt = frame => Math.round(frame * 48000 / fps);
@@ -299,7 +306,12 @@ async function renderMix(clips, media, work, fps, mixStart, mixEnd, ffmpeg, sign
       streams.splice(0,2,'[v]','[bed]');
     }
     const merge=streams.length>1?'amix=inputs='+streams.length+':normalize=0,':'';
-    filters.push(streams.join('')+merge+'alimiter=limit=0.96:latency=1[out]');
+    const post=[];
+    if(master.gainDb)post.push('volume='+rounded(decibels(master.gainDb)));
+    if(master.compression)post.push(compression(master.compression));
+    post.push(master.limiter==null?'alimiter=limit=0.96:latency=1':
+      'alimiter=limit='+rounded(decibels(master.limiter))+':latency=1:level=0');
+    filters.push(streams.join('')+merge+post.join(',')+'[out]');
     await run(ffmpeg,[...ffBase,...inputs.flatMap(file=>inputArgs(file)),'-filter_complex',filters.join(';'),
       '-map','[out]','-c:a','pcm_s24le',mix],{signal});
   } else {
@@ -354,7 +366,7 @@ async function pictureLayers(project,{work,directory,profile,layout,fromFrame,to
 // Render only the requested picture. Reuse the same picture span, ASS, native JSX and
 // portrait compositor as MP4; decoding the sound buses is unnecessary during a scrub.
 export async function renderProjectFrame(project,{directory,output,frame,signal,maxWidth=960}){
-  const {width,height,fps,clips,length:projectLength}=validate(project);
+  const {width,height,fps,clips,length:projectLength}=validate(outputView(project));
   if(!Number.isSafeInteger(frame)||frame<0||frame>=projectLength||!path.isAbsolute(output)||path.extname(output)!=='.jpg')
     throw Error('请选择工程内的帧和有效的预览输出。');
   const layout=portraitLayout(project),profile={width,height:layout?.contentHeight||height,fps};
@@ -386,7 +398,7 @@ export function renderPreviewWindow(project,options){
 
 async function render(project, { directory, output, preview = false, window, signal, onProgress = () => {} }, frozenPicture) {
   if (!path.isAbsolute(output) || path.extname(output).toLowerCase() !== '.mp4') throw new Error('导出目标须为 MP4 的绝对路径');
-  const { width, height, fps, clips, length: projectLength } = validate(project);
+  const { width, height, fps, clips, length: projectLength } = validate(outputView(project));
   const { fromFrame, toFrame } = window ?? { fromFrame: 0, toFrame: projectLength };
   if (!Number.isSafeInteger(fromFrame) || !Number.isSafeInteger(toFrame) || fromFrame < 0 || toFrame <= fromFrame || toFrame > projectLength) throw new Error('预览区间须为工程内的非空帧区间');
   const length = toFrame - fromFrame;
@@ -410,7 +422,7 @@ async function render(project, { directory, output, preview = false, window, sig
     onProgress(0.45);
     const picture = frozenPicture || await assemblePicture(spans, work, profile, ffmpeg, melt, signal);
     onProgress(0.6);
-    const mix = await renderMix(audible, media, work, fps, mixStart, mixEnd, ffmpeg, signal, layout && portraitEnding(projectLength,fps));
+    const mix = await renderMix(audible, media, work, fps, mixStart, mixEnd, ffmpeg, signal, layout && portraitEnding(projectLength,fps),project.timeline.master);
     // A verified frozen picture may supply only video. Always rebuild the mix and its ducking
     // from this revision. The playback route has matched every visible layer and the end clock.
     const {layers,motion,filters,map}=frozenPicture

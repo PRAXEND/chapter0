@@ -1,3 +1,4 @@
+import {laneFor,isLocked,activeClips} from './tracks.js';
 // Per-window drafts stay attached to the project, clip and original field value.
 const inactiveJobs = new Set(['done','paused','failed','awaiting-plan']);
 export const activeJob = jobs => jobs?.find(j=>['queued','running','pausing'].includes(j.status));
@@ -155,10 +156,11 @@ export function syncControls({doc,project:p,jobs=[],selected,gate,scope,files=[]
   for(const [id,why] of Object.entries({[p?'auto-review':'new-auto-review']:d.autoReview,[p?'final-review':'new-final-review']:d.finalReview,'new-urls':d.sourceUrls,'new-facts':d.sourceUrls,narration:d.narration,bgm:d.bgm,budget:d.budget,'motion-sound-id':d.sound,'scene-sound-asset':on('scene-sound')?'':'启用场景音效后可选声音来源。'}))native(by(id),why);
   for(const n of doc.querySelectorAll('[id^="viewport-"]'))native(n,d.viewport);
   for(const n of doc.querySelectorAll('[id^="view-from-"],[id^="view-to-"]'))native(n,d.framing||(clip?.framing?.keys?.length?'在可视关键帧面板调整现有取景曲线。':''));
-  const lock='片段已锁定，先解锁再编辑。';
+  const lockedLane=clip&&laneFor(p,clip)?.locked;
+  const lock=lockedLane?'轨道已锁定，请先点击轨道上的锁。':'片段已锁定，先解锁再编辑。';
   for(const n of doc.querySelectorAll('#inspect input,#inspect select,#inspect textarea')){
     if(n.closest('#clip-automation'))continue;
-    if(clip?.locked){if(!n.dataset.clipLocked)n.dataset.wasDisabled=String(n.disabled);n.dataset.clipLocked='1';n.disabled=true;n.title=lock;}
+    if(isLocked(p,clip)){if(!n.dataset.clipLocked)n.dataset.wasDisabled=String(n.disabled);n.dataset.clipLocked='1';n.disabled=true;n.title=lock;}
     else if(n.dataset.clipLocked){delete n.dataset.clipLocked;n.disabled=n.dataset.wasDisabled==='true';delete n.dataset.wasDisabled;}
   }
   const conflicts=drafts?.conflicts(page)||[];
@@ -175,7 +177,7 @@ export function syncControls({doc,project:p,jobs=[],selected,gate,scope,files=[]
     }
     if(banner)banner.querySelector('.conflict-fields').textContent='工程中也改过以下草稿字段：'+conflicts.map(([n])=>n.labels?.[0]?.firstChild?.textContent||n.id||'关键帧').join('、')+'。';
   }else banner?.remove();
-  const hasClips=Boolean(p?.timeline.clips.some(c=>!c.hidden&&c.enabled!==false&&c.duration>0));
+  const hasClips=Boolean(p&&activeClips(p).some(c=>!c.hidden&&c.enabled!==false&&c.duration>0));
   const active=activeJob(jobs);
   const changedVoice=v('voice-mode'),cloneReady=v('voice-reference')&&v('reference-text')&&on('consent');
   const needClone='选择已授权的参考录音，填写准确原文并确认授权。';
@@ -204,8 +206,9 @@ export function syncControls({doc,project:p,jobs=[],selected,gate,scope,files=[]
   }
   if(clip?.muted)reasons.detach='原声已静音。恢复原声后可以再次分离。';
   if(clip&&(frame<clip.start||frame>=clip.start+clip.duration))reasons.freeze='播放头须在所选片段内。';
-  if(clip?.locked)for(const op of ['reverse','freeze','detach','save-clip','save-preview-cue','split-clip','remove','clip-mute','add-cue','drop-cue','add-shake','remove-shake','pair-shots'])reasons[op]=lock;
-  if(clip&&!clip.locked){
+  if(isLocked(p,clip))for(const op of ['reverse','freeze','detach','save-clip','save-preview-cue','split-clip','remove','clip-mute','add-cue','drop-cue','add-shake','remove-shake','pair-shots'])reasons[op]=lock;
+  if(lockedLane)reasons.lock=lock;
+  if(clip&&!isLocked(p,clip)){
     const numbers=['clip-at','clip-len','clip-in','clip-speed','clip-gain','clip-font'];
     for(const id of numbers){
       const node=by(id);if(!node||node.disabled)continue;

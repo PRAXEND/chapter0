@@ -1,7 +1,31 @@
 import {pictureRanges,audioRanges,sectionAudio} from './adjustments.js';
+import {laneFor,laneOf,groupsOf} from './tracks.js';
+import {attachDividers,changeDisplay,displayOptions} from './workspace.js';
 import {curveRuns} from './clip-automation.js';
 
 const paths={
+  locked:'M5 10H19V21H5ZM8 10V7A4 4 0 0 1 16 7V10M12 14V17',
+  unlocked:'M5 10H19V21H5ZM8 10V7A4 4 0 0 1 16 7M12 14V17',
+  speaker:'M3 9V15H7L13 20V4L7 9ZM16 8Q20 12 16 16M19 5Q25 12 19 19',
+  mute:'M3 9V15H7L13 20V4L7 9ZM16 10L21 15M21 10L16 15',
+  music:'M8 17V6L20 3V14M8 18A3 3 0 1 1 2 18A3 3 0 1 1 8 18M20 15A3 3 0 1 1 14 15A3 3 0 1 1 20 15',
+  eye:'M2 12Q12 -2 22 12Q12 26 2 12ZM15 12A3 3 0 1 1 9 12A3 3 0 1 1 15 12Z',
+  'eye-off':'M2 12Q12 -2 22 12Q12 26 2 12ZM4 20L20 4',
+  compound:'M4 5H16V16H4ZM8 19H20V9M10 8V13M7.5 10.5H12.5',
+  link:'M10 7L12 5A5 5 0 0 1 19 12L16 15M8 9L5 12A5 5 0 0 0 12 19L14 17M9 15L15 9',
+  layers:'M4 5H16V16H4ZM8 19H20V9M10 8V13M7.5 10.5H12.5',
+  layout:'M4 3H20Q22 3 22 5V19Q22 21 20 21H4Q2 21 2 19V5Q2 3 4 3ZM3 15H21M9 4V14M16 4V14',
+  'layout-edit':'M2 4H22V20H2ZM2 14H22M8 4V14M16 4V14',
+  'layout-cut':'M2 4H22V20H2ZM2 12H22M16 4V12M5 16H13',
+  'layout-mix':'M2 4H22V20H2ZM2 14H22M8 4V14M15 11V8M18 11V6M12 11V9',
+  'layout-focus':'M2 4H22V20H2ZM2 16H22M10 7L15 10L10 13Z',
+  moon:'M20.7 14.1A9 9 0 0 1 9.9 3.3 9 9 0 1 0 20.7 14.1Z',
+  sun:'M12 2V4M12 20V22M2 12H4M20 12H22M5 5L6.4 6.4M17.6 17.6L19 19M5 19L6.4 17.6M17.6 6.4L19 5M16 12A4 4 0 1 1 8 12A4 4 0 1 1 16 12Z',
+  render:'M5 12V19Q5 21 7 21H17Q19 21 19 19V12M12 15V3M7 8L12 3L17 8',
+  preview:'M8 6L18 12L8 18Z',
+  pin:'M5 5H19V17H5ZM2 8V20H16',
+  save:'M5 12L10 17L20 7',
+  send:'M4 12L12 4L20 12M12 4V20',
   menu:'M4 4H20Q22 4 22 6V18Q22 20 20 20H4Q2 20 2 18V6Q2 4 4 4ZM9 4V20M5 8H6M5 12H6',
   assets:'M3 6Q3 4 5 4H10L13 7H19Q21 7 21 9V18Q21 20 19 20H5Q3 20 3 18ZM3 10H21',
   edit:'M3 6H8M16 6H21M3 18H14M19 18H21M11 3V9M16 15V21M4 12H20M5 5V7M19 5V7',
@@ -153,7 +177,11 @@ export function bindWorkspace(view){
     grip.setAttribute('aria-valuenow',h);
     grip.setAttribute('aria-valuemin',min);grip.setAttribute('aria-valuemax',max);
   };
-  const auto=()=>resize(view.rail??Math.min(364,Math.max(innerHeight<=700?240:290,innerHeight*.36)));
+  const detach=attachDividers(desk);
+  const auto=()=>{
+    const pref=displayOptions();
+    resize(pref.rail||Math.min(420,Math.max(innerHeight<=700?230:295,innerHeight*({cut:.48,focus:.27,mix:.41}[pref.layout]||.36))));
+  };
   auto();
   const observer=new ResizeObserver(auto);observer.observe(desk);
   const side=desk.querySelector('.right-deck');
@@ -164,21 +192,21 @@ export function bindWorkspace(view){
     e.preventDefault();anchor={y:e.clientY,h:desk.querySelector('.timeline').offsetHeight};grip.setPointerCapture(e.pointerId);
   };
   grip.onpointermove=e=>{if(anchor)resize(view.rail=anchor.h+anchor.y-e.clientY);};
-  grip.onlostpointercapture=grip.onpointercancel=()=>{anchor=null;};
-  grip.ondblclick=()=>{delete view.rail;auto();};
+  grip.onlostpointercapture=grip.onpointercancel=()=>{if(anchor)changeDisplay({rail:desk.querySelector('.timeline').offsetHeight});anchor=null;};
+  grip.ondblclick=()=>{delete view.rail;changeDisplay({rail:0});auto();};
   grip.onkeydown=e=>{
     if(!['ArrowUp','ArrowDown','Home'].includes(e.key))return;
     e.preventDefault();e.stopPropagation();
     if(e.key==='Home')grip.ondblclick();
-    else resize(view.rail=desk.querySelector('.timeline').offsetHeight+(e.key==='ArrowUp'?20:-20));
+    else{resize(view.rail=desk.querySelector('.timeline').offsetHeight+(e.key==='ArrowUp'?20:-20));changeDisplay({rail:desk.querySelector('.timeline').offsetHeight});}
   };
   desk.onclick=e=>{
-    const tab=e.target.closest('[data-pane]'),reset=e.target.closest('[data-reset]');
+    const tab=e.target.closest('button[data-pane]'),reset=e.target.closest('[data-reset]');
     if(tab)showPane(view,tab.dataset.pane);
     if(reset)resetAdjustments(reset.dataset.reset);
   };
   showPane(view,view.pane||'conversation');
-  return ()=>{observer.disconnect();compact.disconnect();};
+  return ()=>{observer.disconnect();compact.disconnect();detach();};
 }
 export function showPane(view,which){
   const desk=document.querySelector('.workspace');if(!desk)return;
@@ -226,9 +254,16 @@ function splice(project,start,stop,space,track){
   if(![start,stop,space].every(n=>Number.isSafeInteger(n)&&n>=0)||stop<start)throw Error('入点与出点无效。');
   const shift=space-(stop-start),commands=[],clips=project.timeline.clips;
   const move=(id,from)=>{if(shift)commands.push({op:'move',id,start:from+shift});};
+  const participates=c=>track?track===laneOf(c):laneFor(project,c)?.sync!==false;
+  for(const g of groupsOf(project)){
+    const members=new Set(g.members);
+    const affected=clips.filter(c=>members.has(c.id)&&c.start+c.duration>start&&(shift||c.start<stop));
+    if(affected.some(participates)&&affected.some(c=>!participates(c)))
+      throw Error('关联片段跨越未参与的轨道。请使用全轨并开启联动，或先解除编组。');
+  }
   for(const c of clips){
     const end=c.start+c.duration;
-    if((track&&track!==c.track)||end<=start||(!shift&&c.start>=stop))continue;
+    if(!participates(c)||end<=start||(!shift&&c.start>=stop))continue;
     // Generated sounds follow the owner. Cutting through an isolated tail would
     // restore sound inside a lifted gap the next time bindings are regenerated.
     if(c.soundBinding){
@@ -240,7 +275,7 @@ function splice(project,start,stop,space,track){
       }
       continue;
     }
-    if(c.locked)throw Error('有锁定片段会受到影响，操作已取消。');
+    if(c.locked||laneFor(project,c)?.locked)throw Error('有锁定片段会受到影响，操作已取消。');
     if(c.start>=stop){move(c.id,c.start);continue;}
     if(c.start>=start&&end<=stop){commands.push({op:'remove',id:c.id});continue;}
     if(c.motion)throw Error('剪点穿过完整动效组件，请将剪点移至组件边缘。');
@@ -268,9 +303,9 @@ export function editRange(project,start,stop,closeGap){
 export function placeMedia(project,clip,mode){
   const start=clip.start,stop=start+clip.duration;
   if(mode==='overlay'&&clip.track==='video'){
-    const overlaps=project.timeline.clips.filter(c=>c.track===clip.track&&c.start<stop&&c.start+c.duration>start);
+    const overlaps=project.timeline.clips.filter(c=>laneOf(c)===laneOf(clip)&&c.start<stop&&c.start+c.duration>start);
     if(overlaps.length)clip.layer=Math.max(0,...overlaps.map(c=>c.layer||0))+1;
   }
-  const commands=mode==='overlay'?[]:splice(project,start,mode==='overwrite'?stop:start,clip.duration,mode==='insertAll'?null:clip.track);
+  const commands=mode==='overlay'?[]:splice(project,start,mode==='overwrite'?stop:start,clip.duration,mode==='insertAll'?null:laneOf(clip));
   return [...commands,{op:'add',clip}];
 }
