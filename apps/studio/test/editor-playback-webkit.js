@@ -1,6 +1,6 @@
 // Runs inside the actual monitor UI. Read native media state in addition to
 // the timeline counter so a synchronous slider change cannot count as a seek.
-export async function editorMonitor(quality){
+export async function editorMonitor(quality,cold=false){
   const $=s=>document.querySelector(s),tick=()=>new Promise(r=>requestAnimationFrame(r));
   async function ready(test){
     const start=performance.now();
@@ -19,8 +19,17 @@ export async function editorMonitor(quality){
   const videos=[...panel.querySelectorAll('video')],visible=()=>videos.find(v=>v.style.display!=='none'&&v.style.visibility==='visible');
   const settled=()=>visible()&&!visible().seeking&&visible().readyState>=2&&status.textContent.startsWith('工程预览');
   for(const v of videos)v.muted=true;
-  await ready(settled);
-  let stream=null;
+  const still=()=>[...panel.querySelectorAll('img')].some(img=>img.style.display!=='none'&&img.complete&&img.naturalWidth);
+  await ready(cold?()=>still()&&status.textContent.startsWith('工程预览'):settled);
+  let stream=null,current;
+  const perSeek=[];
+  for(const [i,video] of videos.entries()){
+    for(const event of ['loadstart','loadedmetadata','seeked','loadeddata']){
+      video.addEventListener(event,()=>{
+        if(current)current.events.push([i,event,Math.round(performance.now()-current.at)]);
+      });
+    }
+  }
   const state={
     get output(){return {stream:!!stream};},
     get counts(){
@@ -30,13 +39,21 @@ export async function editorMonitor(quality){
     get error(){return !range.isConnected?'预览窗口意外重载':null;}
   };
   const transport={
+    perSeek,
     get playing(){return play.textContent==='暂停';},
     get displayedFrame(){return range.valueAsNumber;},
     async seek(n){
+      current={frame:n,at:performance.now(),events:[]};
       range.value=n;
       range.dispatchEvent(new Event('change',{bubbles:true}));
       await ready(()=>settled()&&range.valueAsNumber===n);
       const v=visible();
+      const {at,events}=current;
+      const network=performance.getEntriesByType('resource')
+        .filter(r=>r.startTime>=at&&r.name.includes('/playback'))
+        .map(r=>[r.initiatorType,Math.round(r.startTime-at),Math.round(r.duration)]);
+      perSeek.push({frame:n,visible:videos.indexOf(v),ms:Math.round(performance.now()-at),events,network});
+      current=null;
       if(Math.abs(v.currentTime*30-n%180)>.55)throw Error('画面没有停在工程帧 '+n+' · '+v.currentTime);
     },
     async play(){

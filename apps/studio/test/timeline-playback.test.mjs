@@ -230,6 +230,22 @@ test('J K L shuttle reuses decoded intervals in reverse, cancels cleanly and res
     await player.pause();await player.play();assert.equal(states.at(-1).rate,1);
   }finally{player.destroy();}
 });
+test('a cached neighbor descriptor only looks up existing windows and cannot bypass a revision change',async t=>{
+  const {p,api,store,records}=await fixture(t);
+  const lookup=route(p,150,'cached');
+  assert.equal(await (await api(lookup)).json(),null);
+  assert.equal(records.length,0);
+  const rendered=await (await api(route(p,150,'append'))).json();
+  const hint=await (await api(lookup)).json();
+  assert.equal(hint.url,rendered.url);
+  assert.equal(await (await api(hint.url)).text(),'window fixture');
+  assert.equal(records.length,1);
+  store.apply(p.id,p.revision,[{op:'lock',id:'line',locked:true}]);
+  assert.equal((await api(lookup)).status,409);
+  assert.equal((await api(hint.url)).status,409);
+  assert.equal(records.length,1);
+});
+
 test('a reverse request includes the cursor frame and prepares what comes before it',async t=>{
   const {p,api}=await fixture(t);
   const response=await api(route(p,303,'reverse'));

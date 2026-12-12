@@ -74,6 +74,9 @@ export function createTimelinePlayer({project:initial,jobs=[],video,onFrame=()=>
     const index=1-front,video=videos[index],controller=new AbortController();
     const standby=parked={index,video,controller,url:d.url};
     slots[index]=null;
+    // When the next window is already prepared, warm the checked descriptor
+    // alongside the decoder. Do not render anything in response to a jump.
+    if(!known.has(d.toFrame))describe(d.toFrame,'cached',controller.signal).catch(()=>{});
     const failed=e=>{
       if(standby.fail)standby.fail(e);
       else if(parked===standby)dropPark();
@@ -137,6 +140,7 @@ export function createTimelinePlayer({project:initial,jobs=[],video,onFrame=()=>
     const result=await request('/api/projects/'+encodeURIComponent(p.id)+'/playback?'+q,{signal,cache:'no-store'});
     const d=await result.json();signal.throwIfAborted();
     if(!result.ok)throw Error(d.error||'读取时间线预览失败。');
+    if(!d&&mode==='cached')return;
     if(d.revision!==p.revision||d.fps!==p.profile.fps||d.length!==length||d.fromFrame>f||f>=d.toFrame)
       throw Error('预览版本或时间码已改变。');
     if(fast)return {...d,interactive:true};

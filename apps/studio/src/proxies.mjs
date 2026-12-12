@@ -176,7 +176,7 @@ export function createProxyStore(store,media){
     }else throw fault('请选择生成或清理代理。',422);
     schedule();return {id,ready:!!await lookup(p,a,signal)};
   }
-  async function sources(p,quality,signal){
+  async function sources(p,quality,signal,allowPrepare=true){
     const proxies=new Map();
     if(!['auto','proxy'].includes(quality))return proxies;
     const usable=new Set(),skip=new Set();
@@ -189,7 +189,7 @@ export function createProxyStore(store,media){
       if(!usable.has(a.id)||skip.has(a.id)||a.frameRate!==p.profile.fps)continue;
       if(quality==='auto'&&Math.max(a.width,a.height)<2560)continue;
       const cached=await lookup(p,a,signal);
-      if(!cached&&quality==='auto')queueAuto(p,a);
+      if(allowPrepare&&!cached&&quality==='auto')queueAuto(p,a);
       if(cached)try{
         await media.verifyOriginal(a,signal);
         proxies.set(a.id,cached);

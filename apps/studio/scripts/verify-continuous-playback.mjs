@@ -1,6 +1,8 @@
 // macOS. Usage: node scripts/verify-continuous-playback.mjs 1080 10 auto
 // Use 'uhd-single 1 auto editor' to exercise automatic proxies, full-resolution
 // export and the complete editor instead of the isolated playback component.
+// '1080 1 auto editor cold' starts from the first still with no rendered
+// windows. Report cold start separately, keep the same streaming limits.
 // Generated sources only. Measures presented frame callbacks, not physical display or speaker latency.
 import {editorMonitor} from '../test/editor-playback-webkit.js';
 import {execFile,execFileSync} from 'node:child_process';
@@ -49,8 +51,9 @@ try{
  let p=store.apply(id,store.get(id).revision,commands);
  const rounds=Number(process.argv[3]||1);
  if(!Number.isInteger(rounds)||rounds<1||rounds>30)throw Error('测试轮数须为 1 到 30。');
- const quality=process.argv[4]||'auto',editor=process.argv[5]==='editor';
- log('sequence',{layers:n,input:p.profile,preview:previewProject(p,quality).profile,quality,editor});
+ const quality=process.argv[4]||'auto',editor=process.argv[5]==='editor',cold=process.argv[6]==='cold';
+ if(cold)assert.ok(rounds===1&&editor&&!uhd,'cold requires a single HD editor run');
+ log('sequence',{layers:n,input:p.profile,preview:previewProject(p,quality).profile,quality,editor,cold});
  if(quality==='proxy')for(const a of assets)assert.ok((await proxies.apply(p,{id:a.id,op:'prepare'},signal)).ready);
  if(uhd&&quality==='auto'){
    await run('background-proxies',async()=>{
@@ -76,7 +79,7 @@ try{
      assert.equal(store.get(id).revision,p.revision);
    });
  }
- for(let frame=0;frame<1800;frame+=180){
+ if(!cold)for(let frame=0;frame<1800;frame+=180){
    const d=await run('prepare-'+frame,()=>player.describe(p,{revision:p.revision,frame,mode:'append',quality,signal}));
    if(uhd&&quality==='auto')assert.equal(d.proxyCount,n);
    assert.deepEqual([d.fromFrame,d.toFrame],[frame,frame+180]);
@@ -90,8 +93,9 @@ try{
      const {createTimelinePlayer}=await import('/timeline-player.js');
      const p=${json},quality=${JSON.stringify(quality)};
      let panel,transport,st;
+     const cold=${cold};
      if(${editor}){
-       ({panel,transport,state:st}=await (${editorMonitor.toString()})(quality));
+       ({panel,transport,state:st}=await (${editorMonitor.toString()})(quality,cold));
      }else{
        panel=document.createElement('div');
        const video=document.createElement('video');
@@ -112,7 +116,7 @@ try{
      };
      await wait(()=>transport.displayedFrame===0);
      const seeks=[];
-     for(const f of [126,40,94,8,93,165,182,240,220,184,232,198,360,451,12,5,146,35,162,0]){
+     if(!cold)for(const f of [126,40,94,8,93,165,182,240,220,184,232,198,360,451,12,5,146,35,162,0]){
        const start=now();await transport.seek(f);await wait(()=>transport.displayedFrame===f);await tick();
        seeks.push(now()-start);
      }
@@ -144,7 +148,7 @@ try{
        max=Math.max(gap,max);
        last=current;frame=f;
      }
-     const result={quality,stream,first,frame,elapsed:now()-start-first,max,over,seams,paints,waiting,seekP95:seeks.sort((a,b)=>a-b)[18],counts:st.counts};
+     const result={quality,cold,stream,first,frame,elapsed:now()-start-first,max,over,seams,paints,waiting,seeks:seeks.map(Math.round),slow:transport.perSeek?.filter((_,i)=>seeks[i]>=100),seekP95:cold?null:seeks.sort((a,b)=>a-b)[18],counts:st.counts};
      transport.destroy();send(result);
    }catch(error){send({error:String(error),stack:error.stack});}
  `);
@@ -158,7 +162,9 @@ try{
    assert.equal(result.stream,true);
    assert.equal(result.frame,1799);
    assert.equal(result.seams.length,9);
-   if(result.first>=500||result.seekP95>=100||result.over.length||result.counts?.dropped)ok=false;
+   assert.deepEqual([result.cold,result.seeks.length],[cold,cold?0:20]);
+   if(!cold&&(result.first>=500||result.seekP95>=100))ok=false;
+   if(result.over.length||result.counts?.dropped)ok=false;
  }
  if(!ok)process.exitCode=2;
 } catch(e){console.error(e.stdout||e,e.stderr||'');process.exitCode=1;}

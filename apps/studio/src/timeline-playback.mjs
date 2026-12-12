@@ -16,9 +16,9 @@ async function inside(file,root){
   return target.startsWith(parent+path.sep)?target:null;
 }
 export function timelinePlayback(store,media,drafts,proxyStore){
-  async function context(p,quality,signal){
+  async function context(p,quality,signal,prepare){
     quality=previewQuality(quality);
-    const proxies=await proxyStore?.sources(p,quality,signal);
+    const proxies=await proxyStore?.sources(p,quality,signal,prepare);
     const key=quality;
     return {proxies,key,quality};
   }
@@ -51,8 +51,8 @@ export function timelinePlayback(store,media,drafts,proxyStore){
     current(store,p,revision);signal?.throwIfAborted();
     const fps=p.profile.fps,length=timelineFrames(p);
     if(!length)throw fault('时间线为空。',409);
-    if(!Number.isSafeInteger(frame)||frame<0||frame>=length||!['play','still','reverse','append'].includes(mode))throw fault('播放帧或预览方式无效。',422);
-    const identity=playbackIdentity(p),options=await context(p,quality,signal);
+    if(!Number.isSafeInteger(frame)||frame<0||frame>=length||!['play','still','reverse','append','cached'].includes(mode))throw fault('播放帧或预览方式无效。',422);
+    const identity=playbackIdentity(p),options=await context(p,quality,signal,mode!=='cached');
     options.reverse=mode==='reverse';options.align=mode==='append';
     const jobs=store.listJobs(p.id).filter(j=>j.status==='done'&&j.files?.video)
       .sort((a,b)=>Number(a.kind==='preview')-Number(b.kind==='preview'));
@@ -74,7 +74,8 @@ export function timelinePlayback(store,media,drafts,proxyStore){
     }
     if(!descriptor){
       const build=async ()=>{
-        const still=mode==='still',existing=still&&await drafts.cachedSegment(p,frame,1,frozenPicture,{...options,signal});
+        const still=mode==='still',existing=(still||mode==='cached')&&await drafts.cachedSegment(p,frame,1,frozenPicture,{...options,signal});
+        if(!existing&&mode==='cached')return null;
         const file=existing||await (still?drafts.still:drafts.segment)(p,frame,signal,frozenPicture,options);
         return {source:still&&!existing?'frame':'window',...file};
       };
@@ -85,6 +86,7 @@ export function timelinePlayback(store,media,drafts,proxyStore){
         options.proxies=new Map();
         descriptor=await build();
       }
+      if(!descriptor){current(store,p,revision);return null;}
       // Prepared segments are independent files. A proxy being deleted or
       // created between metadata and a WebKit range request must not revoke one.
       const {keys}=windowIdentity(p,descriptor.fromFrame,descriptor.toFrame,{still:descriptor.source==='frame'});
