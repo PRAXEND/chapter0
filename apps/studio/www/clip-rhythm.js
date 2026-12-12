@@ -50,7 +50,7 @@ export function conflicts(p,c,{a,b}){
     if(x.id===c.id||x.start>=to||x.start+x.duration<=from)continue;
     const lane=lanes.get(laneOf(x));
     if(!lane||lane.sync===false)continue;
-    (x.track==='music'&&!x.soundBinding?music:hit).add(lane.name);
+    (x.track==='music'&&x.role!=='sfx'&&!x.soundBinding?music:hit).add(lane.name);
   }
   return {risk:hit.size>0,names:[...hit,...music]};
 }

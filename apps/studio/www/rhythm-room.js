@@ -49,6 +49,16 @@ export function rhythmRoom({p,signal,commit,view},c,format){
     const q=s=>f.querySelector(s),all=s=>f.querySelectorAll(s);
     const save=q('button.primary'),status=q('[role=status]'),results=q('.rh-results'),audio=q('audio');
     let items=[],mode=c.track==='music'?'beat':'cut',analysis,page=0,trial,link,dead=false;
+    // Persist explicit exclusions through mode switches and parameter changes.
+    // Only exact re-selections restore a previously risky choice.
+    const custom={beat:new Map(),cut:new Map()},cleared={beat:false,cut:false};
+    const remember=(item,on)=>{
+      item.on=on;
+      if(!on)for(const [id,prev] of custom[mode]){
+        if(prev.on&&prev.a<=item.b&&item.a<=prev.b)custom[mode].delete(id);
+      }
+      custom[mode].set(item.a+','+item.b,{a:item.a,b:item.b,on});
+    };
     const pageSize=60,taken=new Set(p.timeline.markers?.map(k=>k.frame));
     const selected=()=>items.filter(x=>x.on);
     const current=()=>mode==='cut';
@@ -123,22 +133,34 @@ export function rhythmRoom({p,signal,commit,view},c,format){
       const found=!analysis?[]:current()?pauses(analysis,fps,options):attacks(analysis,fps,options)
         .filter(({a})=>a<c.duration&&!taken.has(c.start+a));
       const small=found.length<=(current()?150:1000);
+      const excluded=[...custom[mode].values()].filter(x=>!x.on).sort((a,b)=>a.a-b.a);
+      let next=0;
       items=found.map(x=>{
         const other=current()?conflicts(p,c,x):null;
-        return {...x,...other,on:small&&!other?.risk};
+        while(next<excluded.length&&excluded[next].b<x.a)next++;
+        const exact=custom[mode].get(x.a+','+x.b);
+        const overlap=excluded[next]?.a<=x.b;
+        return {...x,...other,on:exact?exact.on:small&&!other?.risk&&!overlap&&!cleared[mode]};
       });
       page=0;list();
     }
     f.addEventListener('input',e=>{
       const item=e.target.closest('[data-index]');
-      if(item){items[item.dataset.index].on=e.target.checked;summary();}
+      if(item){remember(items[item.dataset.index],e.target.checked);summary();}
       if(e.target.type==='range')refresh();
     });
     f.addEventListener('click',e=>{
       const b=e.target.closest('button')?.dataset;
       if(!b)return;
       if(b.rh&&mode!==b.rh){mode=b.rh;refresh();}
-      if(b.rhBulk){for(const item of items)item.on=b.rhBulk==='all';list();}
+      if(b.rhBulk){
+        cleared[mode]=b.rhBulk==='none';custom[mode].clear();
+        for(const item of items){
+          item.on=!cleared[mode];
+          if(item.on)remember(item,true);
+        }
+        list();
+      }
       if(b.rhPage){page+=Number(b.rhPage);list();}
       if(b.audition)hear(items[e.target.closest('[data-index]').dataset.index],b.audition);
     });

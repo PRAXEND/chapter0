@@ -568,6 +568,13 @@ try{
    q('[data-audition=join]').click();await wait(()=>q('audio').readyState>=1,'接缝试听');
    truth((await projectNow()).revision===added.revision,'试听未编辑');
    q('[data-rh=beat]').click();
+   q('[data-rh=cut]').click();
+   q('.rh-results input').click();
+   q('[data-rh=beat]').click();q('[data-rh=cut]').click();
+   truth(!q('.rh-results input').checked,'保留停顿排除项');
+   q('[name=margin]').value=170;q('[name=margin]').dispatchEvent(new Event('input',{bubbles:true}));
+   truth(!q('.rh-results input').checked,'收紧两侧留白也不重新勾选');
+   q('[data-rh=beat]').click();
    const marked=await committed(()=>q('.primary').click(),'添加节拍');
    truth(marked.timeline.markers.length===(added.timeline.markers?.length||0)+2,'只加节拍点');
    truth(JSON.stringify(marked.timeline.clips)===JSON.stringify(added.timeline.clips),'打点不剪片');
