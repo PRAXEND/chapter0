@@ -1,3 +1,4 @@
+import {compositionOrder} from '../www/canvas-tools.js';
 import {copyAttributes} from '../www/library-tools.js';
 import {validateAdjustments} from '../www/adjustments.js';
 import {randomUUID} from 'node:crypto';
@@ -307,9 +308,17 @@ export function reconcileGroups(p,commands){
 }
 export function protectTracks(before,p,actor='user'){
   if(actor!=='user'){
-    const previous=activeClips({timeline:before}),current=new Map(activeClips(p).map(c=>[c.id,c]));
+    const previous=activeClips({timeline:before}),next=activeClips(p),current=new Map(next.map(c=>[c.id,c]));
+    // Adjustment layers are stored on graphic lanes, but operate on the entire
+    // composited video. Compare only the ordered stack over a protected window.
+    const stack=clips=>compositionOrder(clips.filter(c=>c.adjustment&&!c.hidden&&c.enabled!==false&&c.pictureAdjust?.opacity!==0));
+    const left=stack(previous),right=stack(next);
+    const over=(layers,c)=>layers.filter(a=>a.start<c.start+c.duration&&c.start<a.start+a.duration)
+      .map(({laneOrder,...values})=>values);
     for(const c of previous){
       if(!c.locked)continue;
+      if(c.track==='video'&&!c.hidden&&c.enabled!==false&&(left.length||right.length)&&!same(over(left,c),over(right,c)))
+        fail('调节层将改变已锁定镜头的画面，请避开其区间。',409);
       if(!same(c,current.get(c.id))||audioRole(c.track)&&!same(before.master,p.timeline.master))
         fail('该操作会改变已锁定片段的输出。',409);
     }

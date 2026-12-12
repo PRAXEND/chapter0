@@ -208,9 +208,9 @@ export async function measureMotion(project,windows,ffmpeg,signal,videoPath,{sta
         const sourceStill=source.result==='no-detectable-change';
         confirmedFrozen=await checkFrozen(ffmpeg,sourceStill?asset.path:videoPath,sourceStill?at(0):from/fps,count*(sourceStill?speed:1)/fps,fps/(sourceStill?speed:1),count,signal,sourceStill?null:crop);
       }
-      records.push({assetId:asset.id,...((exposed||stage.viewport)&&{clipId:clip.id,sampledRegion:stage.bounds(exposed||{x:0,y:0,width:1,height:1})}),fromFrame:from,toFrame:to,sourceTimes:times,comparisons:source.pair,candidateComparisons:candidate.pair,
+      records.push({assetId:asset.id,clipId:clip.id,...((exposed||stage.viewport)&&{sampledRegion:stage.bounds(exposed||{x:0,y:0,width:1,height:1})}),fromFrame:from,toFrame:to,sourceTimes:times,comparisons:source.pair,candidateComparisons:candidate.pair,
         sourceResult:source.result,candidateResult:candidate.result,result:kind,confirmedFrozen});
-    }catch(error){if(signal?.aborted)throw error;records.push({assetId:asset.id,...((exposed||stage.viewport)&&{clipId:clip.id}),fromFrame:from,toFrame:to,result:'unavailable'});}
+    }catch(error){if(signal?.aborted)throw error;records.push({assetId:asset.id,clipId:clip.id,fromFrame:from,toFrame:to,result:'unavailable'});}
   }
   return records;
 }
@@ -455,7 +455,7 @@ export async function reviewVisualEvidence(project,{videoPath,ffmpeg,signal,styl
   const assets=new Map(project.assets.map(a=>[a.id,a])),shots=project.timeline.clips.filter(c=>c.track==='video'&&live(c)).sort((a,b)=>a.start-b.start).map(clip=>({clip,asset:assets.get(clip.assetId)}));
   const windows=visibleWindows(shots,stage.profile),first=windows[0]?.from??0,last=windows.at(-1)?.to??0;
   const evidence={requirements,...(stage.viewport&&{footageStage:stage.viewport}),sourceWindows:windows.map(w=>({assetId:w.shot.clip.assetId,kind:w.shot.asset?.kind||'unknown',fromFrame:w.from,toFrame:w.to,
-    ...(w.regions&&{clipId:w.shot.clip.id,visibleRegions:w.regions.map(stage.bounds)})})),steps:[],motion:[]};
+    clipId:w.shot.clip.id,...(w.regions&&{visibleRegions:w.regions.map(stage.bounds)})})),steps:[],motion:[]};
   evidence.explanatoryAnimation=await reviewExplanatoryAnimations(stageProject,windows,{ffmpeg,signal,
     readFrame:readOutput,
     pose:(clip,frame)=>transformed(clip,stage.profile,frame),paint:matchingPaint,related:step=>sharesSubject(step,project)});

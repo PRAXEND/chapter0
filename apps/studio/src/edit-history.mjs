@@ -121,5 +121,5 @@ export function createEditHistory(db,{revision,validateClip,sortClips}){
     p.timeline=replay(p,entry,forward);
     db.prepare('UPDATE timeline_edits SET applied=? WHERE project=? AND revision=?').run(forward?1:0,p.id,entry.revision);
   }
-  return {record,state,apply};
+  return {record,state,apply,replay};
 }

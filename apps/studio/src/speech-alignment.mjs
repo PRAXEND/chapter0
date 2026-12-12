@@ -217,7 +217,7 @@ export function alignScript(script, segments, duration, sound = null) {
   return { method, segments: rows, audible: sound, cues };
 }
 
-export async function narrationAlignment(deps, projectId, asset, script, signal) {
+export async function narrationAlignment(deps, projectId, asset, script, signal, {persist=true}={}) {
   const key = asset.sha256 || asset.id,
     scriptHash = hash(script),
     current = await deps.store.get(projectId);
@@ -248,6 +248,7 @@ export async function narrationAlignment(deps, projectId, asset, script, signal)
     ...alignScript(script, rows, asset.duration, sound),
   };
   if (reason) result.reason = reason;
+  if(!persist)return result;
   const latest = await deps.store.get(projectId);
   await deps.store.setMeta(projectId, { speechAlignments: { ...latest.speechAlignments, [key]: result } });
   return result;

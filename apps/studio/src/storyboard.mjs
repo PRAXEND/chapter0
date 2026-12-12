@@ -1,3 +1,4 @@
+import {sourceKey} from './source-privacy.mjs';
 import {contentStage} from '../www/motion-clock.js';
 import {replacementClock,replacementEdits} from './ripple.mjs';
 import {sequenceRange,compileSequenceEdit} from './sequence-edit.mjs';
@@ -92,7 +93,7 @@ function voiceMode(project) {
 }
 const narrationInput = (p, key) => p.assets.find((a) => a.id === p.settings?.[key]);
 
-async function recordedNarration(deps, project, text, signal) {
+export async function recordedNarration(deps, project, text, signal, placement) {
   const mode = voiceMode(project);
   const settings = project.settings || {};
   const reference = mode==='clone' ? narrationInput(project, 'voiceReferenceAssetId') : null;
@@ -115,7 +116,7 @@ async function recordedNarration(deps, project, text, signal) {
     text,
   ]);
   const previous = project.assets.find((a) => a.source?.narrationKey === key);
-  if (previous) return previous;
+  if (previous) return placement ? deps.store.addAsset(project.id,previous.path,previous.source,{...placement,expectedHash:previous.sha256}) : previous;
   const cache = (await deps.store.paths(project.id)).cache;
   await mkdir(cache, { recursive: true });
   const scratch = await mkdtemp(path.join(cache, 'narration-'));
@@ -149,7 +150,7 @@ async function recordedNarration(deps, project, text, signal) {
       model: generated?.model,
       generatedHash: generated?.sha256,
       measuredSeconds: generated?.duration,
-    });
+    },placement);
   } finally {
     await rm(scratch, { recursive: true, force: true });
   }
@@ -394,7 +395,7 @@ export async function applyScenes(
     signal?.throwIfAborted();
     const asset = project.assets.find((a) => a.id === beat.assetId && visual(a));
     if (!asset) throw new Error('分镜引用了不存在的画面素材。');
-    const verifiedFact = project.factSources?.find((f) => f.url === beat.claimUrl);
+    const verifiedFact = project.factSources?.find((f) => f.url === beat.claimUrl&&(!beat.claimSourceId||sourceKey(f)===beat.claimSourceId));
     if (project.mode === 'topic' && (!beat.claimUrl || (beat.claimUrl !== asset.source?.url && !verifiedFact)))
       throw new Error('选题解说必须绑定已获取的事实出处。');
     const normalized=s=>String(s||'').normalize('NFKC').replace(/\s+/gu,' ').trim().toLowerCase();
@@ -712,7 +713,7 @@ export async function applyScenes(
       utteranceId: utterance?.id,
       ...(steps.length ? { visualSteps: steps, framing: beat.framing } : {}),
       ...(alignment ? { speechGroup, speechAssetId: voice.id, speechScriptHash: alignment.scriptHash } : {}),
-      claimUrl: beat.claimUrl || asset.source?.url,
+      claimUrl: beat.claimUrl || asset.source?.url,...(beat.claimSourceId&&{claimSourceId:beat.claimSourceId}),
       ...(beat.claimKind
         ? { claimKind: beat.claimKind, claimQuote: claimQuote || undefined, visualSourceUrl: asset.source?.url }
         : {}),
@@ -721,7 +722,7 @@ export async function applyScenes(
     if (beat.claimUrl && (beat.claimUrl === asset.source?.url || verifiedFact))
       facts.push({
         text: words || (localDraft && beat.sourceOnly ? asset.source?.statement : ''),
-        url: beat.claimUrl,
+        url: beat.claimUrl,...(beat.claimSourceId&&{sourceId:beat.claimSourceId}),
         assetId: asset.id,
         start: cursor,
         sourceExcerpt: claimQuote || verifiedFact?.excerpt || asset.source?.statement || '',

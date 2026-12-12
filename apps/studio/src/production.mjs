@@ -1,7 +1,7 @@
 import {actionNames,actionGroups,actionHelp,capabilities} from './action-help.mjs';
 import {studioAction} from './studio-actions.mjs';
 import {componentCommand,projectClip,allowedCommands} from './action-plans.mjs';
-import {publicText,publicField,urlForModel,localSearchTerm} from './source-privacy.mjs';
+import {publicText,publicField,urlForModel,sourceKey,registeredSource,localSearchTerm} from './source-privacy.mjs';
 import {editTarget,refreshTarget} from './edit-target.mjs';
 import {lanesOf,groupsOf,outputView} from '../www/tracks.js';
 import {requestedDurationRange} from './duration.mjs';
@@ -68,7 +68,7 @@ const beat = object(
     sourceEnd: num,
     durationSeconds: num,
     narration: str,
-    claimUrl: str,
+    claimUrl: str,claimSourceId:{type:'string',description:'Registered sourceId from studio_research or the footage source. Prefer it over URLs, especially for shared paths.'},
     motionEvidence: object({ fromSeconds: num, toSeconds: num, observation: str }, [
       'fromSeconds',
       'toSeconds',
@@ -127,10 +127,10 @@ const tool = (name, description, properties = {}, required = []) => ({
   description,
   inputSchema: object(properties, required),
 });
-function newPictureCut(before,after){
+function hasPictureCut(before,after,prior){
   const shots=p=>p.timeline.clips.filter(c=>c.track==='video'&&!c.hidden&&c.enabled!==false);
   const current=shots(after);
-  return current.length>0&&JSON.stringify(shots(before))!==JSON.stringify(current);
+  return current.length>0&&!!(prior||JSON.stringify(shots(before))!==JSON.stringify(current));
 }
 export const directorTools = [
   tool('studio_capabilities',
@@ -179,6 +179,7 @@ export const directorTools = [
     'Look up dated bibliographic or encyclopedic evidence for a public topic. A publication title supports only what its wording states. Distinguish archival material from a recent event.',
     {
       query: str, urls:{type:'array',items:str,maxItems:4,description:'Public primary-source pages to inspect directly.'},
+      sourceId:{type:'string',description:'Read the registered result by sourceId without guessing from a truncated or shared URL.'},
       readUrl: {
         type: 'string',
         description: 'Optional URL of an already registered public fact result to inspect its actual page text.',
@@ -286,7 +287,7 @@ const instructions = [
   'studio_context.motionComponents 是本机能执行的原版 JSX 组件。依本片传播目的选用组件。studio_sequence 的 beat.motionComponent 或 motionComponents 可写本期内容、atSeconds、durationSeconds；改稿可用 studio_component，用本期文字、真实语音或动作落点替换样片值。三项分步揭示用 staggered-explanation 的 a/b/c。首剪可用 cueSource=visualSteps 对齐三个已观察动作或 captionStarts 对齐本镜三句实际字幕的入点。手动改稿用 cueFrames；需要双画面对照时先通过 studio_edit 在两个同期 video 片段设独立 viewport={x,y,width,height}（左上角归一坐标），再放 comparison-guide 标识。图形 keyframes.rotation 为顺时针角度，可跨整圈。用实际合成帧或窗口前后核对动效，注意单张静帧看不出转动。保留用户锁定内容。',
   '技术讲解的段落从实际动作或能在镜头中直接辨认的问题起笔。按句选取能新增信息的视角：比如现场全景交代实验，局部或对照解释变化，回到原片验证。先查是否有同一事件的其他机位、过程前后原照或实测样本。素材身份与测量范围保持准确。需要剖面或零件贴合时，使用 graphic、shape=polygon、text=""，geometry.points 是图层框内 3–128 对归一化 [x,y] 顶点；各部件独立上关键帧，与真实观察同屏比较。',
   '如果找到同一处的前后记录，可将两条已对准的镜头短暂叠放，在后一条设置 transition.type=wipe-right、duration 为帧数，以擦除让观众核查哪里发生了变化。',
-  '分清摄影出处和解说论据。图中可直接看见的现象使用 claimKind=observation。解释材料性质、因果关系或未拍到的过程须用 claimKind=explanation，claimUrl 对应真实科学资料，claimQuote 从该资料实际返回的正文或摘要逐字摘录与这句话对应的一小段。书目题名不足以证明原理。找不到可查的材料就删去推论，只说画面能证明什么。',
+  '分清摄影出处和解说论据。图中可直接看见的现象使用 claimKind=observation。解释材料性质、因果关系或未拍到的过程须用 claimKind=explanation，claimSourceId 使用事实来源的 sourceId，或用 claimUrl 指定唯一的真实科学资料，claimQuote 从该资料实际返回的正文或摘要逐字摘录与这句话对应的一小段。书目题名不足以证明原理。找不到可查的材料就删去推论，只说画面能证明什么。',
   '本期要求发布包时，首版完成后用 studio_publication 写给观众的标题、正文和话题。正文只使用片中有依据的内容。',
   '最终用中文简述这次真实完成的编辑、需要用户判断的片段，或具体缺少的素材。',
 ].join('\n');
@@ -298,7 +299,7 @@ function publicSource(source = {}) {
     kind: trim(source.kind),
     provider: trim(source.provider),
     credit: trim(source.credit),
-    url: urlForModel(source.url),
+    url: urlForModel(source.url),sourceId:sourceKey(source),
     license: trim(source.license),licenseUrl:urlForModel(source.licenseUrl),
     statement: trim(source.statement, 1200),
     date: trim(source.date), eventDate:trim(source.eventDate), collectedAt:trim(source.collectedAt), verifyStatus:trim(source.verifyStatus), sourceOffsetSeconds:source.sourceOffsetSeconds,
@@ -306,7 +307,7 @@ function publicSource(source = {}) {
   };
 }
 function publicFact(f){
-  return {url:urlForModel(f.url),...Object.fromEntries(['title','excerpt','date','publisher','type','excerptSource']
+  return {url:urlForModel(f.url),sourceId:sourceKey(f),...Object.fromEntries(['title','excerpt','date','publisher','type','excerptSource']
     .filter(k=>typeof f[k]==='string').map(k=>[k,publicStyleValue(f[k])]))};
 }
 function selectedStyle(s) {
@@ -455,7 +456,7 @@ async function context(deps, project, selection) {
     adjustmentFields:'studio_edit update changes: for video, layer (integer -10000..10000; higher is in front), pictureAdjust {rotate:0|90|180|270,mirrorX,mirrorY,left,right,top,bottom (crop %, keep >=5% each axis),opacity:0..100,brightness,contrast,saturation,temperature (-100..100),hue:-180..180,sharpness:0..100,blur:0..40,mosaic:0..100 pixel blocks,keyColor:#RRGGBB,similarity:1..100,softness:0..100}. For clips with audio, audioAdjust {fadeIn,fadeOut (seconds 0..60),bass,treble (-12..12 dB),balance:-100..100,lowCut:boolean}. Merge with existing nested values, null clears. For a new fade remove offsetFrames/totalFrames. Do not change permissions or locked clips.',
     editOperations:'studio_edit also accepts move(id,start), trim(id,edge:"start"|"end",atFrame), split(id,atFrame,newId), speed(id,speed), and ripple-remove(id). Use time-map(id, points:[{frame,sourceFrame}]) on video or audio to preserve both endpoints while varying speed. Points are relative to the visible cut, from (0,0) to (duration, visible source span); consecutive slopes must be 0.125–8. Set points:null for constant speed. Linked coextensive same-source detached picture/audio share speed, time-map, split and trim edits. Alternatively time-map accepts ramp, 2–10 ordered {frame,sourceFrame} knots. Each except the last includes curve:[x1,y1,x2,y2], normalized monotonic cubic time and source handles within the same speed bounds. Video mask={shape:rectangle|ellipse|polygon,x,y,width,height,feather,invert}, normalized relative to its own pane, x/y center. For a multi-point camera move use framing={from:{x,y,zoom},to:{x,y,zoom},keys:[{frame,x,y,zoom}]} with interior local frames. Unlocked native text/graphic keyframes accept frame,x,y,scale,opacity,rotation. Use portraitPlacement:free to explicitly position a v8 portrait caption. Move/split use absolute project frames and an exclusive end. Speed keeps both source endpoints. A same-track ripple refuses overlapping or locked pieces. Move intact JSX components or edit their cues with studio_component.',
     storyboard:(project.storyboard||[]).map(b=>({videoClipId:b.videoClipId,assetId:b.assetId,start:b.start,duration:b.duration,
-      sourceStart:b.sourceStart,sourceEnd:b.sourceEnd,speechGroup:b.speechGroup,claimUrl:urlForModel(b.claimUrl),
+      sourceStart:b.sourceStart,sourceEnd:b.sourceEnd,speechGroup:b.speechGroup,claimUrl:urlForModel(b.claimUrl),claimSourceId:b.claimSourceId,
       ...(shared&&b.continuity?{continuity:trim(b.continuity)}:{})})),
     transcript: rows,
     utteranceCounts: Object.fromEntries(transcripts.map(([id, list]) => [id, list.length])),
@@ -1167,6 +1168,7 @@ export function createDirector(deps) {
       if(candidate&&current.candidateInspection?.jobId===jobId)
         await store.setMeta(id,{candidateInspection:{...current.candidateInspection,requests:requestsSeen}});
     };
+    const history=store.directorHistory?.(id);
     const dispatch = async ({ tool: name, arguments: args }) => {
       signal?.throwIfAborted();
       const current = await store.get(id);
@@ -1191,8 +1193,9 @@ export function createDirector(deps) {
         if (name === 'studio_find' || name === 'studio_import')
           throw Error('本期固定使用工程中已导入的素材。请从 studio_context 选择原片并查看其源时间码。');
         if (name === 'studio_research') {
-          const saved=(current.factSources||[]).map(publicFact);
-          return toolText({scope:'project',sources:args.readUrl?saved.filter(f=>f.url===urlForModel(args.readUrl)):saved});
+          const saved=current.factSources||[];
+          const chosen=registeredSource(saved,args.sourceId,args.readUrl);
+          return toolText({scope:'project',sources:(args.readUrl||args.sourceId?[chosen].filter(Boolean):saved).map(publicFact)});
         }
       }
       if (name === 'studio_transcript' || name === 'studio_observe') {
@@ -1270,8 +1273,8 @@ export function createDirector(deps) {
           if(args.urls.length>4)throw Error('每次最多核对四个来源。');
           entries=(await readFacts({brief:'',settings:{factUrls:args.urls}},{signal})).map(f=>({...f,excerptSource:'page'}));
           if(!entries.length)throw Error('没有取得可核对的网页正文。');
-        }else if(args.readUrl){
-          const registered=(current.factSources||[]).find(f=>urlForModel(f.url)===args.readUrl);
+        }else if(args.readUrl||args.sourceId){
+          const registered=registeredSource(current.factSources||[],args.sourceId,args.readUrl);
           if(!registered)throw Error('仅可读取本工程已查得的公开事实来源。');
           const [page]=await readFacts({brief:'',settings:{factUrls:[registered.url]}},{signal});
           if(!page?.excerpt)throw Error('此资料的网页正文暂不可读，请换能核对摘要或正文的来源。');
@@ -1337,11 +1340,11 @@ export function createDirector(deps) {
       if (visual?.stage === 'sources'&&!visual.continuous&&!(name==='studio_action'&&actionHelp[args.action]?.type==='read'))
         throw Error('本轮为来源核实；已导入素材后结束本轮。导演将在真正收到源图后进行编排。');
       if(name==='studio_action'){
-        const {saved,response,images}=await studioAction(deps,current,args,{signal,restoreUtterance,manual});
+        const {saved,response,images}=await studioAction(deps,current,args,{signal,restoreUtterance,manual,history});
         if(saved){
           observedRevision=lastRevision=saved.revision;
           changed=true;
-          if(visual?.continuous&&newPictureCut(current,saved))visual.sequence=true;
+          if(visual?.continuous)visual.sequence=hasPictureCut(current,saved,visual.sequence);
           notes=durationNotes(saved);
           await store.setMeta(id,{directorNotes:notes});await remember();
           response.timing=timelineTiming(saved);
@@ -1435,9 +1438,9 @@ export function createDirector(deps) {
             throw Error('请在用户的选区内重新编排。');
         }
         const beats = (args.beats || []).map((b) => {
-          const src = current.assets.find((a) => a.id === b.assetId)?.source?.url;
-          const fact=current.factSources?.find(f=>urlForModel(f.url)===b.claimUrl);
-          return { ...b, claimUrl: b.claimUrl && b.claimUrl === urlForModel(src) ? src : (fact?.url||b.claimUrl) };
+          const src=current.assets.find(a=>a.id===b.assetId)?.source;
+          const chosen=registeredSource([...(current.factSources||[]),...(src?.url?[src]:[])],b.claimSourceId,b.claimUrl);
+          return chosen?{...b,claimUrl:chosen.url,claimSourceId:sourceKey(chosen)}:b;
         });
         sequenceRange(current,{operation,fromFrame:args.fromFrame,toFrame:args.toFrame});
         const witnesses=[...(visual?.priorSourceFrames||[]),...(visual?.frames||[]),...requestsSeen.filter(f=>f.source==='asset')];
@@ -1494,6 +1497,7 @@ export function createDirector(deps) {
       } else if (name === 'studio_component') {
         const {command,clip,start,duration,componentId}=componentCommand(current,args);
         const applied=await store.apply(id,current.revision,[command],'codex');
+        history?.capture(current,applied);
         observedRevision=applied.revision;
         changed=true;
         await remember();
@@ -1503,6 +1507,7 @@ export function createDirector(deps) {
         const commands = JSON.parse(args.commandsJson);
         allowedCommands(commands, current);
         const applied = await store.apply(id, current.revision, commands, 'codex');
+        history?.capture(current,applied);
         observedRevision=applied.revision;
         notes = durationNotes(applied);
         await store.setMeta(id, { directorNotes: notes });
@@ -1510,7 +1515,7 @@ export function createDirector(deps) {
         await reviseLine(editDeps(current), current, args.clipId, args.text, signal);
       } else throw new Error('工具未注册。');
       changed = true;
-      if(visual?.continuous&&name==='studio_edit'&&newPictureCut(current,await store.get(id)))visual.sequence=true;
+      if(visual?.continuous&&name==='studio_edit')visual.sequence=hasPictureCut(current,await store.get(id),visual.sequence);
       await remember();
       lastRevision = (await store.get(id)).revision;
       return toolText({ revision: lastRevision, notes, timing:timelineTiming(await store.get(id)) });

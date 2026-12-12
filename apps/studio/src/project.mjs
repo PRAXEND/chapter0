@@ -1,5 +1,5 @@
 import {sequenceEditor} from './sequence-source.mjs';
-import {projectCard,forkData,describeRevision} from './project-versions.mjs';
+import {projectCard,forkData,describeRevision,portableData} from './project-versions.mjs';
 import {readRecording} from './recorded-wave.mjs';
 import {verifiedAngles} from '../www/angles.js';
 import {parseCube,digest,readCube} from './color-grade.mjs';
@@ -230,7 +230,20 @@ export function createStore(root=defaultRoot(),{probeMedia,onRevision}={}) {
       publicTransfer?.signal?.throwIfAborted();
       if(publicTransfer&&p.settings?.sourceScope==='project')throw fault('工程已切换为仅使用已有素材。');
     };
-    const place=(a,fresh)=>apply(id,guard.baseRevision,guard.place(a),guard.actor,undefined,fresh?{asset:a}:undefined);
+    const place=async(a,fresh)=>{
+      // Prepare expensive measurements against the private copy, before any
+      // publication. No await between the private link and the DB transaction.
+      const plan=await guard.place({...a,path:temp});
+      guard.signal?.throwIfAborted();
+      if(fresh)linkSync(temp,a.path);
+      try{
+        return apply(id,guard.baseRevision,Array.isArray(plan)?plan:plan.commands,guard.actor,undefined,
+          {asset:fresh?a:null,alignment:plan.alignment});
+      }catch(error){
+        if(fresh&&!get(id).assets.some(entry=>entry.id===a.id))rmSync(a.path,{force:true});
+        throw error;
+      }
+    };
     const registered=(p,hash)=>{
       const match=p.assets.find(a=>a.sha256===hash);
       return guard?{asset:match,revision:p.revision}:match;
@@ -248,6 +261,7 @@ export function createStore(root=defaultRoot(),{probeMedia,onRevision}={}) {
       checkSource(existing);
       if(guard&&existing.revision!==guard.baseRevision)throw conflicts();
       const match=existing.assets.find(a=>a.sha256===sha256);
+      if(guard?.expectedHash&&sha256!==guard.expectedHash)throw fault('本地音频已改变，请先重新链接原始文件。',409);
       if(guard?.relink&&match?.id!==guard.relink)throw fault('所选文件与原素材指纹不同，未替换素材。',422);
       if(match){
         // Only the exact registered content can repair a missing or changed
@@ -265,7 +279,7 @@ export function createStore(root=defaultRoot(),{probeMedia,onRevision}={}) {
         guard?.signal?.throwIfAborted();
         if(guard?.place){
           if(!valid)throw fault('相同指纹的素材已离线，请先重新链接后再试。',409);
-          return place(match,false);
+          return await place(match,false);
         }
         if(valid)return registered(existing,sha256);
         return registered(mutate(id,guard?.baseRevision,()=>{
@@ -279,16 +293,7 @@ export function createStore(root=defaultRoot(),{probeMedia,onRevision}={}) {
       const asset={...probe,id:randomUUID(),name:text(source.name||path.basename(file),250),path:target,sha256,size:info.size,source,createdAt:now()};
       if(!['video','audio','image'].includes(asset.kind))throw fault('文件中没有可用的音视频流。');
       guard?.signal?.throwIfAborted();
-      if(guard?.place){
-        // A rejected splice must leave neither an extra revision nor a shelf item.
-        // Publish only our private link and roll it back on validation failure.
-        linkSync(temp,target);
-        try{return place(asset,true);}
-        catch(error){
-          if(!get(id).assets.some(a=>a.id===asset.id))rmSync(target,{force:true});
-          throw error;
-        }
-      }
+      if(guard?.place)return await place(asset,true);
       try{await link(temp,target);}catch(error){if(error.code!=='EEXIST')throw error;}
       return registered(mutate(id,guard?.baseRevision,p=>{
         checkSource(p);
@@ -438,6 +443,10 @@ export function createStore(root=defaultRoot(),{probeMedia,onRevision}={}) {
     if(!Number.isInteger(baseRevision)||!Array.isArray(commands)||!commands.length||commands.length>10000)throw fault('请提供起始版本和剪辑指令。');
     return p=>{
       if(imported?.asset)p.assets.push(imported.asset);
+      if(imported?.alignment){
+        const timing=imported.alignment;
+        p.speechAlignments={...p.speechAlignments,[timing.audioHash||timing.assetId]:timing};
+      }
       if(imported?.requestId)
         db.prepare('INSERT INTO recording_requests VALUES(?,?,?,?)').run(p.id,imported.requestId,imported.fingerprint,p.revision+1);
       commands=linkedMoves(p,commands,actor);
@@ -527,6 +536,34 @@ export function createStore(root=defaultRoot(),{probeMedia,onRevision}={}) {
   function playHistory(id,base,forward){
     if(!Number.isSafeInteger(base))throw conflicts();
     return mutate(id,base,p=>{journal.apply(p,forward);});
+  }
+  // Each live Codex turn owns a private stack of successful timeline writes.
+  // The caller cannot pass a revision to restore. Any intervening version, even
+  // a manual edit to a different track, invalidates the stack for the next call.
+  function directorHistory(id){
+    const back=[],ahead=[];
+    let head;
+    function state(base){
+      const live=base===head;
+      return {canUndo:live&&!!back.length,canRedo:live&&!!ahead.length};
+    }
+    function capture(before,after){
+      if(before.id!==id||after.id!==id||before.revision+1!==after.revision||isDeepStrictEqual(before.timeline,after.timeline))return;
+      if(head!==before.revision)back.length=0;
+      ahead.length=0;
+      back.push(after.revision);head=after.revision;
+    }
+    function step(base,direction){
+      if(!['undo','redo'].includes(direction))throw fault('请选择 undo 或 redo。');
+      const forward=direction==='redo',from=forward?ahead:back,to=forward?back:ahead;
+      if(head!==base||!from.length)throw fault('当前版本没有本次创作可回退或重做的操作。',409);
+      const result=mutate(id,base,p=>{
+        p.timeline=journal.replay(p,{revision:from.at(-1)},forward);
+      });
+      to.push(from.pop());head=result.revision;
+      return result;
+    }
+    return {state,capture,step};
   }
   function applySceneEdit(id,baseRevision,commands,metadata,actor='codex'){
     if(!metadata||Object.keys(metadata).some(k=>!['storyboard','facts','directorNotes','styleAudio','pendingSequence','sequenceApproval'].includes(k)))throw fault('分镜事务元数据无效。');
@@ -628,6 +665,8 @@ export function createStore(root=defaultRoot(),{probeMedia,onRevision}={}) {
   }
   async function loadProject(data,directory,styles,request){
     if(data.schema!==1||!Array.isArray(data.assets)||!Array.isArray(data.timeline?.clips))throw fault('工程文件格式无效。');
+    // An external manifest must not be able to reinstate another user's grants.
+    if(!request)data=portableData(data);
     const validated=[],signal=request?.signal;
     if(!['topic','script','interview'].includes(data.mode))throw fault('导入工程的类型无效。');
     for(const group of [data.assets,data.timeline.clips]){const ids=group.map(v=>checkId(v.id));if(new Set(ids).size!==ids.length)throw fault('工程含重复编号。');}
@@ -684,5 +723,5 @@ export function createStore(root=defaultRoot(),{probeMedia,onRevision}={}) {
     }catch(e){rmSync(dirs.directory,{recursive:true,force:true});throw e;}
   }
   const placeSequence=sequenceEditor({get,revision,paths,apply});
-  return {root,db,paths,get,list,versions,placeSequence,fork,create,addAsset,addLut,placeRecording,placeScene,mediaShelf,reuseAssets,preview,history:id=>transaction(()=>journal.state(get(id)),true),undo:(id,base)=>playHistory(id,base,false),redo:(id,base)=>playHistory(id,base,true),apply:(id,base,commands,actor)=>apply(id,base,commands,actor),applySceneEdit,setMeta,configure,revision,snapshot,importSnapshot,saveJob,saveCutPair,getJob,listJobs,close:()=>db.close()};
+  return {root,db,paths,get,list,versions,placeSequence,fork,create,addAsset,addLut,placeRecording,placeScene,mediaShelf,reuseAssets,preview,directorHistory,history:id=>transaction(()=>journal.state(get(id)),true),undo:(id,base)=>playHistory(id,base,false),redo:(id,base)=>playHistory(id,base,true),apply:(id,base,commands,actor)=>apply(id,base,commands,actor),applySceneEdit,setMeta,configure,revision,snapshot,importSnapshot,saveJob,saveCutPair,getJob,listJobs,close:()=>db.close()};
 }

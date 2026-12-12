@@ -1,3 +1,4 @@
+import {createHash} from 'node:crypto';
 import {youtubeId} from './robot-sources.mjs';
 
 // Temporary delivery credentials belong to the download on this Mac. Keep the
@@ -9,8 +10,28 @@ export function urlForModel(value) {
     if(!['http:','https:'].includes(u.protocol)||u.username||u.password)return null;
     const video=youtubeId(value);
     if(video)return 'https://www.youtube.com/watch?v='+video;
-    u.search='';u.hash='';return u.href;
+    const ids=[...u.searchParams].filter(([key,value])=>
+      /^(?:id|news_?id|article_?id|story_?id|post_?id|p)$/i.test(key)&&/^\d{1,18}$/.test(value));
+    u.search='';u.hash='';
+    for(const [key,value] of ids)u.searchParams.append(key,value);
+    return u.href;
   }catch{return null;}
+}
+// Multiple articles can share the same redacted URL. Only resolve a public
+// URL when unique. A saved key survives a portable copy with stripped queries.
+export function sourceKey(row){
+  if(!row?.url)return undefined;
+  return /^ref-[a-f0-9]{24}$/.test(row.sourceId)?row.sourceId:
+    'ref-'+createHash('sha256').update(row.url).digest('hex').slice(0,24);
+}
+export function registeredSource(rows,id,url){
+  if(!id&&!url)return;
+  const key=urlForModel(url);
+  const matches=rows.filter(row=>id?sourceKey(row)===id:key&&urlForModel(row.url)===key);
+  if(new Set(matches.map(sourceKey)).size>1)throw Error('多个来源共用此网址，请使用目标 sourceId。');
+  const found=matches[0];
+  if(id&&(!found||url&&key!==urlForModel(found.url)))throw Error('来源编号与工程出处不匹配，请重新核对 sourceId。');
+  return found;
 }
 export function publicText(value){
   if(typeof value!=='string'||!value.includes('://'))return value;

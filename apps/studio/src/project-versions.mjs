@@ -1,9 +1,50 @@
 import {activeClips} from '../www/tracks.js';
 import {sourceAt} from '../www/clip-automation.js';
-import {attributedMusic,dedicatedVoiceReference} from './style-audio.mjs';
+import {sourceKey} from './source-privacy.mjs';
+import {attributedMusic,privateVoiceReference} from './style-audio.mjs';
 
 function allowed(p,a){
-  return !dedicatedVoiceReference(a)&&a.id!==p.settings?.voiceReferenceAssetId&&a.sha256!==p.settings?.referenceHash;
+  return !privateVoiceReference(p,a);
+}
+
+// Keep playable generated takes. A portable edit never grants control of a
+// microphone, reference recording, media account, billing or model sharing.
+export function portableData(input){
+  const p=structuredClone(input);
+  const removed=new Set(),hashes=new Set();
+  for(const a of p.assets){
+    if(!allowed(p,a)){removed.add(a.id);hashes.add(a.sha256);}
+  }
+  p.assets=p.assets.filter(a=>!removed.has(a.id)&&!hashes.has(a.sha256));
+  if(p.timeline?.clips?.some(c=>removed.has(c.assetId)||c.cameraAngles?.some(v=>removed.has(v.id))))
+    throw Object.assign(Error('本片剪入了私人音色参考录音，移出时间线后才能分享可编辑工程。'),{status:422});
+  const s=p.settings||={};
+  if(s.voiceMode==='clone'){s.voiceMode='preset';s.presetVoice='dylan';s.voiceSelection='user';}
+  for(const name of ['narrationAssetId','musicAssetId'])if(removed.has(s[name]))delete s[name];
+  Object.assign(s,{shareFrames:false,shareTranscript:false,autoReview:false,cloudEnabled:false,cloudBudget:0,voiceConsent:false});
+  for(const name of ['voiceId','voiceLibraryId','voiceReferenceAssetId','voiceReferenceText','referenceHash','voiceConsented','cloudKey'])
+    delete s[name];
+  for(const name of ['threadId','directorThreadStore','previousDirectorThreads','directorState','pendingSequence','candidateInspection',
+    'visualDirection','lastDirection','sequenceApproval','musicReceipts','directorToolSignature'])delete p[name];
+  if(p.styleAudio)delete p.styleAudio.voice;
+  const strip=obj=>{
+    if(obj&&typeof obj==='object')for(const key of ['jobId','taskId','requestId','receipt','referenceHash','referenceText','sourceVoice',
+      'voiceLibraryId','voiceReferenceAssetId','voiceReferenceText','voiceConsent','consent','voiceConsented'])delete obj[key];
+  };
+  strip(p.styleAudio?.music);
+  for(const a of p.assets){
+    strip(a.source);
+    if(a.source?.mode==='clone')delete a.source.voiceId;
+    if(a.source?.url)a.source.sourceId=sourceKey(a.source);
+  }
+  for(const table of [p.transcript,p.speechAlignments]){
+    if(!table)continue;
+    for(const [key,row] of Object.entries(table))if(removed.has(key)||hashes.has(key)||removed.has(row?.assetId))delete table[key];
+  }
+  if(p.timeline?.catalog)p.timeline.catalog=p.timeline.catalog.filter(r=>!removed.has(r.id));
+  for(const key of ['sourceAnchors','facts','storyboard','directorNotes'])if(Array.isArray(p[key]))p[key]=p[key].filter(r=>!removed.has(r.assetId));
+  for(const row of [...p.factSources||[],...p.facts||[]])if(row.url)row.sourceId=sourceKey(row);
+  return p;
 }
 
 // No paths, creative briefs, dialogue or voice settings go to the project switcher.

@@ -1,9 +1,11 @@
-import {randomUUID} from 'node:crypto';
+import {randomUUID,createHash} from 'node:crypto';
 import {copyFile,readFile} from 'node:fs/promises';
 import path from 'node:path';
 import {isDeepStrictEqual} from 'node:util';
 import {editPlan,selectedClip,mediaAsset,planners} from './action-plans.mjs';
 import {actionHelp,parameters} from './action-help.mjs';
+import {recordedNarration,transcriptFor} from './storyboard.mjs';
+import {captionCues,narrationAlignment,alignmentNote} from './speech-alignment.mjs';
 import {deriveClip} from './derived-media.mjs';
 import {planeImage,followPoint} from './source-plane.mjs';
 import {followMask} from './mask-follow.mjs';
@@ -153,6 +155,7 @@ const queries={
     }
     return {data:{rows,luts:(p.luts||[]).map(({name,sha256})=>({name,sha256}))}};
   },
+  'timeline.history':async({p,history})=>({data:history?.state(p.revision)||{canUndo:false,canRedo:false}}),
   'project.versions':async({p,store,a})=>{
     const {rows,before}=store.versions(p.id,a.before);
     return {data:{before,rows:rows.map(({revision,frames,clips,updatedAt,style})=>({revision,frames,clips,updatedAt,style}))}};
@@ -168,6 +171,11 @@ function exportSummary(job){
   return {id,status,progress,current:typeof current==='number'?current:undefined,completed,count,revision,reviewed};
 }
 const executions={
+  'timeline.step':async({p,a,history})=>{
+    check(history,'没有本次创作的撤销记录。');
+    const saved=history.step(p.revision,a.direction);
+    return {saved,data:history.state(saved.revision)};
+  },
   'timeline.derive':async({p,store,a,signal})=>{
     selectedClip(p,a.clipId);
     const {project,id}=await deriveClip(store,p,{...a,baseRevision:p.revision},signal,'codex');
@@ -180,6 +188,34 @@ const executions={
     const {project,clipId,reused}=await store.placeSequence(p.id,{baseRevision:p.revision,from:s.projectId,revision:s.revision,
       fromFrame:a.fromFrame,toFrame:a.toFrame,burnCaptions:a.burnCaptions??s.burnCaptions,clipId:a.clipId,position:a.placement??'append',start:a.start},signal,'codex');
     return {saved:project,data:{clipId,reused}};
+  },
+  'audio.transcribe':async ctx=>{
+    const {p,a,signal}=ctx,asset=mediaAsset(p,a.assetId);
+    check(asset.kind!=='image'&&asset.hasAudio!==false,'原素材没有音频。');
+    const rows=await transcriptFor(ctx,p,asset,signal);
+    return {data:{assetId:a.assetId,rows:rows.length,shareTranscript:p.settings.shareTranscript!==false}};
+  },
+  'audio.speak':async ctx=>{
+    const {p,a,signal}=ctx,{fps}=p.profile,group=randomUUID(),start=a.start;
+    const text=typeof a.text==='string'?a.text.trim():'';
+    check(text&&text.length<=650,'请输入 1–650 字旁白。');
+    check(Number.isSafeInteger(start)&&start>=0,'请指定有效起始帧。');
+    check(a.captions===undefined||typeof a.captions==='boolean','captions 应为布尔值。');
+    check(['clone','preset','system'].includes(p.settings?.voiceMode),'当前工程使用原声或录音。请先在工作台选择可合成的配音方式。');
+    let data;
+    const saved=await recordedNarration(ctx,p,text,signal,{baseRevision:p.revision,signal,actor:'codex',async place(asset){
+      check(asset.kind==='audio'&&!asset.source?.audition&&asset.source?.role==='narration','配音文件不可用或与其他类型的原件相同。');
+      const duration=Math.max(1,Math.round(asset.duration*fps));
+      const gain=Number.isFinite(asset.source.measuredLUFS)?Math.min(4,Math.max(.25,10**((-16-asset.source.measuredLUFS)/20))):1;
+      const voice={id:group,speechGroup:group,track:'narration',laneId:a.laneId||'narration',assetId:asset.id,start,duration,sourceIn:0,gain};
+      const alignment=a.captions===false?null:await narrationAlignment(ctx,p.id,asset,text,signal,{persist:false});
+      const cues=alignment?captionCues(alignment,{id:randomUUID(),group,assetId:asset.id,start,duration,fps}):[];
+      if(a.captionLaneId)for(const c of cues)c.laneId=a.captionLaneId;
+      data={assetId:asset.id,clipId:group,duration,captions:cues.map(c=>c.id),method:alignment?.method};
+      if(alignment)data.note=alignmentNote(alignment,group,start)?.message;
+      return {alignment,commands:[voice,...cues].map(clip=>({op:'add',clip}))};
+    }});
+    return {saved,data};
   },
   'audio.restore':async({p,restoreUtterance,a,signal})=>{
     mediaAsset(p,a.assetId);
@@ -205,10 +241,48 @@ const executions={
 export const implementations=Object.fromEntries(Object.entries({edit:{...planners,...clipPlans},read:queries,run:executions})
   .flatMap(([type,methods])=>Object.keys(methods).map(action=>[action,type])));
 
+// User-facing planners allocate UUIDs for new split handles, layers, lanes and
+// groups. The compositor breaks exact ties by clip ID. Make their order and
+// references repeatable for plan/preview/apply at a given project revision.
+function stableCommands(p,params){
+  const allocated=new Map(),keep=new Set();
+  const uuid=/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+  const collect=value=>{
+    if(value&&typeof value==='object')Object.values(value).forEach(collect);
+    else if(typeof value==='string'&&uuid.test(value))keep.add(value);
+  };
+  collect(params);
+  for(const key of ['clips','lanes','groups','markers','presets'])for(const entry of p.timeline[key]||[]){
+    keep.add(entry.id);keep.add(entry.syncTake);
+  }
+  const prefix='edit-'+createHash('sha256').update(p.id+':'+p.revision).digest('hex').slice(0,24)+'-';
+  function register(id){
+    if(typeof id==='string'&&uuid.test(id)&&!keep.has(id)&&!allocated.has(id))
+      allocated.set(id,prefix+String(allocated.size).padStart(5,'0'));
+  }
+  const resolve=value=>{
+    if(Array.isArray(value))return value.map(resolve);
+    if(value&&typeof value==='object')return Object.fromEntries(Object.entries(value).map(([k,v])=>[k,resolve(v)]));
+    return allocated.get(value)??value;
+  };
+  return plan=>{
+    for(const op of plan.ops){
+      if(op.op==='add'){register(op.clip.id);register(op.clip.syncTake);}
+      if(op.op==='split')register(op.newId);
+      if(op.op==='lane-add')register(op.lane?.id);
+      if(op.op==='marker')register(op.marker?.id);
+      if(op.op==='group')register(op.group?.id);
+      if(op.op==='preset')register(op.id);
+    }
+    return allocated.size?resolve(plan):plan;
+  };
+}
 async function edit(ctx,directory){
   const {p,a,mode,action,store,signal,frames}=ctx;
-  const plan=Object.hasOwn(clipPlans,action)?await clipPlans[action](ctx,directory):editPlan(p,action,a);
-  if(plan.saved)return {saved:plan.saved};
+  const stabilize=stableCommands(p,a);
+  const proposed=Object.hasOwn(clipPlans,action)?await clipPlans[action](ctx,directory):editPlan(p,action,a);
+  if(proposed.saved)return {saved:proposed.saved};
+  const plan=stabilize(proposed);
   fresh(ctx,mode==='preview');
   const {ops,info,imported}=plan;
   if(mode==='apply'){
@@ -227,7 +301,7 @@ async function edit(ctx,directory){
   }
   return {data:{...info,proposal:describe(p,draft)},images};
 }
-export async function studioAction(deps,p,args,{signal,restoreUtterance,manual=false}={}){
+export async function studioAction(deps,p,args,{signal,restoreUtterance,history,manual=false}={}){
   const {action,frames}=args,a=parameters(action,args.paramsJson??'{}');
   const {type}=actionHelp[action],mode=args.mode;
   check(p.revision===args.baseRevision,'工程版本已变化，请先读取 studio_context。');
@@ -235,14 +309,15 @@ export async function studioAction(deps,p,args,{signal,restoreUtterance,manual=f
   check(!manual||type==='read','当前为手动审稿，请先提交分镜。');
   if(mode==='preview')check(Array.isArray(frames)&&frames.length>=1&&frames.length<=4&&frames.every(k=>Number.isSafeInteger(k)&&k>=0),'试剪预览须指定 1–4 个工程帧。');
   else check(!frames?.length,'frames 只用于 preview。');
-  const ctx={...deps,p,a,action,mode,frames,signal,restoreUtterance};
+  const ctx={...deps,p,a,action,mode,frames,signal,restoreUtterance,history};
   fresh(ctx,mode==='preview'||action==='picture.source');
   const result=type==='read'?await queries[action](ctx):type==='run'?await executions[action](ctx):
     mode==='apply'?await edit(ctx):await scratch(cache(ctx),dir=>edit(ctx,dir));
   const saved=result.saved;
   const changed=!!saved&&saved.revision!==p.revision;
   if(!changed)fresh(ctx,!!result.images?.length);
-  const response={action,mode,revision:saved?.revision??p.revision,changed,result:result.data,
+  if(changed&&action!=='timeline.step')history?.capture(p,saved);
+  const response={action,mode,...(changed&&history&&{history:history.state(saved.revision)}),revision:saved?.revision??p.revision,changed,result:result.data,
     ...(changed&&{changes:describe(p,saved)})};
   return {saved:changed?saved:null,response,images:result.images||[]};
 }

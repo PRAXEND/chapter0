@@ -20,7 +20,7 @@ test('organizing metadata and captured presets are reversible, portable and do n
   const {p,store,id,asset}=await fixture(t);
   const item={id:asset.id,folder:'外景',favorite:true,tags:['海岸','SUN']};
   const ops=[{op:'catalog',items:[item]},{op:'preset',name:'冷调',id:'ocean',source:'frame'}];
-  assert.throws(()=>store.apply(id,p.revision,ops,'codex'));
+  assert.throws(()=>store.apply(id,p.revision,[{op:'catalog',items:[{...item,id:'bad-id'}]}],'codex'));
   assert.throws(()=>store.apply(id,p.revision,[{op:'catalog',items:[{...item,id:'bad-id'}]}]));
   const next=store.apply(id,p.revision,ops);
   assert.deepEqual(next.timeline.catalog,[item]);
@@ -60,4 +60,14 @@ test('offline recovery checks the original hash before replacing an asset, inclu
   assert.equal(entries.length,1);assert.equal(await readFile(path.join(recovered,entries[0]),'utf8'),'broken');
   assert.deepEqual(await readFile(asset.path),await readFile(file));
   assert.deepEqual(store.get(id).timeline,p.timeline);
+});
+
+test('Codex can organize existing media and create validated presets without taking over user undo',async t=>{
+  const {p,store,id,asset}=await fixture(t);
+  const item={id:asset.id,folder:'外景',favorite:true,tags:['海岸']};
+  const next=store.apply(id,p.revision,[{op:'catalog',items:[item]},{op:'preset',name:'冷调',id:'ocean',source:'frame'}],'codex');
+  assert.deepEqual(next.timeline.catalog,[item]);
+  assert.equal(next.timeline.presets[0].changes.pictureAdjust.contrast,12);
+  assert.equal(playbackIdentity(p),playbackIdentity(next));
+  assert.equal(store.history(id).undoLabel,'添加片段');
 });

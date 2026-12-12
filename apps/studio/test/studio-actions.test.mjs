@@ -52,7 +52,7 @@ test('the advertised tool directory, enums, examples and dispatchers agree',()=>
   assert.deepEqual(Object.fromEntries(actionNames.map(k=>[k,actionHelp[k].type])),implementations);
   for(const action of actionNames){
     const help=capabilities({revision:1,settings:{}},{action}).actions[action];
-    assert.ok(help.title&&help.params);assert.deepEqual(parameters(action,JSON.stringify(help.example)),help.example);
+    assert.ok(help.title&&typeof help.params==='string');assert.deepEqual(parameters(action,JSON.stringify(help.example)),help.example);
   }
   assert.throws(()=>parameters('timeline.edit','{"commands":[],"__proto__":{}}'),/保留/);
   assert.throws(()=>parameters('export.start','{"path":"/tmp"}'),/参数/);
@@ -253,4 +253,102 @@ test('derived footage and edits have one revision and a blocked overlay leaves n
   assert.equal(next.revision,first.revision+1);
   assert.equal(next.assets.length,p.assets.length+1);
   assert.equal((await shelf()).length,before.length+1);
+});
+
+test('director undo only replays contiguous changes from the current turn and leaves the user journal alone',async t=>{
+  const {call,current,apply,files,store,id}=await setup(t);
+  const start=apply([shot('main',files[0])]);
+  const history=store.directorHistory(id);
+  const use=(action,data,mode='apply')=>call(action,data,mode,undefined,{history});
+  const step=direction=>use('timeline.step',{direction});
+  const title=()=>use('motion.graphic',{id:'title',look:'tag',start:4,duration:10,text:'测试'});
+  await assert.rejects(step('undo'),/本次创作/);
+  assert.equal((await title()).response.history.canUndo,true);
+  await use('timeline.edit',{commands:[{op:'move',id:'title',start:18}]});
+  assert.equal((await step('undo')).response.history.canRedo,true);
+  assert.equal(current().timeline.clips[1].start,4);
+  await step('undo');
+  assert.deepEqual(current().timeline,start.timeline);
+  assert.equal(store.history(id).undoLabel,'添加片段');
+  assert.equal(store.history(id).canRedo,false);
+  await step('redo');await step('redo');
+  assert.equal(current().timeline.clips[1].start,18);
+  assert.equal((await use('timeline.history',{},'read')).response.result.canUndo,true);
+  const locked=apply([{op:'lock',id:'title',locked:true}]);
+  await assert.rejects(step('undo'),/本次创作/);
+  assert.deepEqual(current(),locked);
+  await use('timeline.edit',{commands:[{op:'move',id:'main',start:4}]});
+  await step('undo');
+  await assert.rejects(step('undo'),/本次创作/);
+  assert.deepEqual(current().timeline,locked.timeline);
+  assert.equal(store.history(id).undoLabel,'锁定片段');
+});
+
+
+test('the director can transcribe raw media and insert locally synthesized speech with its timing in one version',async t=>{
+  const {call,current,apply,files,store,id,deps}=await setup(t,{real:true});
+  const text='声音验证',start=15,ff=await requiredTool('ffmpeg');
+  let renders=0,reads=0;
+  deps.audio={synthesize:async(line,{output,mode,voice})=>{
+    assert.equal(line,text);assert.equal(mode,'preset');assert.equal(voice,'dylan');renders++;
+    execFileSync(ff,[...ffBase,'-f','lavfi','-i','sine=frequency=540:duration=1:sample_rate=48000','-c:a','pcm_s16le',output]);
+    return {duration:1,model:'local-test',preset:'dylan'};
+  },transcribe:async()=>{reads++;return [{start:0,end:1,text}];}};
+  const p=apply([shot('main',files[0])]);
+  await assert.rejects(call('audio.speak',{text,start}),/可合成/);
+  const aligned=await call('audio.transcribe',{assetId:files[0]});
+  assert.equal(aligned.response.result.rows,1);
+  await call('audio.transcribe',{assetId:files[0]});
+  assert.equal(reads,1);assert.equal(current().revision,p.revision);
+  const base=store.configure(id,p.revision,{settings:{voiceSelection:'user',voiceMode:'preset',presetVoice:'dylan'}});
+  await assert.rejects(call('audio.speak',{text,start,captionLaneId:'video'}),/轨道/);
+  assert.deepEqual(current(),base);
+  const out=await call('audio.speak',{text,start});
+  assert.equal(out.response.revision,base.revision+1);
+  const clip=current().timeline.clips.find(x=>x.track==='narration');
+  assert.equal(clip.start,start);assert.equal(clip.duration,24);
+  const cap=current().timeline.clips.find(x=>x.speechGroup===clip.id&&x.track==='caption');
+  assert.equal(cap.text,text);assert.equal(cap.speechAssetId,clip.assetId);
+  assert.equal(Object.keys(current().speechAlignments).length,1);
+  await call('audio.speak',{text,start:48});
+  assert.equal(renders,2);
+  assert.equal(current().assets.length,base.assets.length+1);
+});
+
+
+test('changing the effective adjustment stack cannot bypass a video lock in plan, preview or commit',async t=>{
+  const {call,current,apply,files}=await setup(t);
+  const layer={id:'grade-a',laneId:'lane-a',mode:'grade',start:0,duration:40,pictureAdjust:{contrast:80}};
+  apply([shot('locked',files[0]),shot('next',files[1],60)]);
+  await call('picture.layer',layer);
+  const base=apply([{op:'lock',id:'locked',locked:true}]);
+  for(const mode of ['plan','preview','apply']){
+    const args=[mode,mode==='preview'?[3]:undefined];
+    await assert.rejects(call('picture.layer',{mode:'mosaic',start:5,duration:7},...args),/已锁定/);
+    for(const change of [{op:'remove',id:layer.id},{op:'move',id:layer.id,start:61},
+      {op:'update',id:layer.id,changes:{pictureAdjust:{contrast:20}}},{op:'lane-update',id:layer.laneId,changes:{hidden:true}}])
+      await assert.rejects(call('timeline.edit',{commands:[change]},...args),/已锁定/);
+  }
+  assert.deepEqual(current(),base);
+  await call('picture.layer',{mode:'mosaic',start:60,duration:5});
+  assert.equal(current().revision,base.revision+1);
+});
+
+
+test('two new overlapping layers without explicit ids keep their preview order, handles and pixels on commit',async t=>{
+  const {files,call,current,root}=await setup(t,{real:true});
+  const request={commands:files.map(assetId=>add({assetId,track:'video',start:0,duration:24}))};
+  const before=await call('timeline.edit',request,'preview',[0,16]);
+  for(let index=0;index<4;index++){
+    const check=await call('timeline.edit',request,'plan');
+    assert.deepEqual(check.response.result.proposal,before.response.result.proposal);
+  }
+  const after=await call('timeline.edit',request);
+  assert.deepEqual(after.response.changes,before.response.result.proposal);
+  assert.deepEqual(current().timeline.clips.map(c=>c.assetId),files);
+  for(const {frame,bytes} of before.images){
+    const output=path.join(root,'check-'+frame+'.jpg');
+    await renderProjectFrame(current(),{directory:root,output,frame});
+    assert.ok((await readFile(output)).equals(bytes));
+  }
 });

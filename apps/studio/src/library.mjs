@@ -1,3 +1,4 @@
+import {portableData} from './project-versions.mjs';
 import {publicField} from './source-privacy.mjs';
 import {readCube} from './color-grade.mjs';
 import os from 'node:os';
@@ -12,7 +13,7 @@ export async function portableProject(project,target,styles) {
   await mkdir(path.join(temp,'assets'),{recursive:true,mode:0o700});
   try{
     const {writeFile}=await import('node:fs/promises');
-    const out=structuredClone(project);
+    const out=portableData(project);
     for(const a of out.assets){
       const name=a.sha256+path.extname(a.path);
       await copyFile(a.path,path.join(temp,'assets',name),constants.COPYFILE_FICLONE);
@@ -23,7 +24,6 @@ export async function portableProject(project,target,styles) {
       lut.path='assets/'+lut.sha256+'.cube';
       await writeFile(path.join(temp,lut.path),bytes,{mode:0o600,flag:'wx'});
     }
-    delete out.threadId;delete out.directorThreadStore;delete out.previousDirectorThreads;delete out.directorState;
     if(styles&&out.style){
       const {manifest:oldManifest,...pin}=out.style;
       out.style={...pin,...await styles.exportPortable(out.style,temp,{projectId:project.id})};

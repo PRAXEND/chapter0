@@ -447,11 +447,11 @@ test('fixed project sources bypass every external lookup and the director can in
       const call=(name,args)=>tool({tool:name,arguments:args});
       assert.ok(prompt.includes('自订开场条件')&&prompt.includes('自订复用条件')&&prompt.includes('任意原片'));
       const ctx=JSON.parse((await call('studio_context',{})).contentItems[0].text);
-      assert.equal(ctx.sourceScope,'project');assert.deepEqual(ctx.factSources,[fact]);
+      assert.equal(ctx.sourceScope,'project');const key=ctx.factSources[0].sourceId;assert.match(key,/^ref-/);assert.deepEqual(ctx.factSources,[{...fact,sourceId:key}]);
       await assert.rejects(call('studio_find',{query:'example'}),/固定/);
       await assert.rejects(call('studio_import',{candidateId:'anything'}),/固定/);
       const cached=JSON.parse((await call('studio_research',{query:'example',readUrl:fact.url})).contentItems[0].text);
-      assert.deepEqual(cached.sources,[fact]);
+      assert.deepEqual(cached.sources,[{...fact,sourceId:key}]);
       const seq=await call('studio_frames',{source:'asset',id:film.id,startSeconds:58,count:3});
       assert.deepEqual(seq.contentItems.map(x=>x.type),['inputText','inputImage','inputText','inputImage','inputText','inputImage']);
       assert.ok(seq.contentItems[0].text.includes('58')&&seq.contentItems[4].text.includes('58.08'));
@@ -1209,4 +1209,35 @@ test('expired direct media is reported safely, subsequent footage and the creati
   const director=createDirector(deps);t.after(()=>director.close());
   await director.run(p.id,{jobId:'source-fallback'});assert.deepEqual(seen,urls);
   assert.equal(p.timeline.clips[0].assetId,'picture');
+});
+
+test('same-path sources keep their identity through research, sequence binding and portable redaction',async t=>{
+  const {portableData}=await import('../src/project-versions.mjs');
+  const {publicField,registeredSource,urlForModel}=await import('../src/source-privacy.mjs');
+  const records=['first','second'].map((v,i)=>({url:'https://example.org/latest?slug='+v+'&signature=SECRET'+i,title:v,excerpt:'page '+i}));
+  assert.equal(urlForModel('https://example.org/news?id=22&signature=SECRET'),'https://example.org/news?id=22');
+  const {p,deps}=await fixture(t,{factSources:records,settings:{sourceScope:'project',voiceMode:'original',musicMode:'none'}});
+  let chosen;
+  deps.client={account:async()=>({connected:true}),thread:async()=>'thread',close(){},async runTurn({onStart,tool}){
+    await onStart('ref-turn');
+    const call=async(name,args)=>JSON.parse((await tool({tool:name,arguments:args})).contentItems[0].text);
+    const ctx=await call('studio_context',{});
+    const [one,two]=ctx.factSources;
+    assert.equal(one.url,two.url);assert.notEqual(one.sourceId,two.sourceId);
+    await assert.rejects(call('studio_research',{query:'article',readUrl:one.url}),/多个来源/);
+    chosen=two.sourceId;
+    const facts=await call('studio_research',{query:'article',sourceId:chosen});
+    assert.deepEqual(facts.sources,[two]);
+    const beats=[{assetId:picture.id,durationSeconds:1,narration:'实拍。',claimSourceId:chosen}];
+    await call('studio_sequence',{baseRevision:p.revision,beats});
+    return 'done';
+  }};
+  const director=createDirector(deps);t.after(()=>director.close());
+  await director.run(p.id,{kind:'produce',jobId:'facts'});
+  assert.equal(p.facts[0].url,records[1].url);
+  assert.equal(p.facts[0].sourceExcerpt,'page 1');
+  const manifest=JSON.stringify(portableData(p),publicField);
+  assert.doesNotMatch(manifest,/SECRET/);
+  const copy=JSON.parse(manifest);
+  assert.equal(registeredSource(copy.factSources,copy.facts[0].sourceId).title,'second');
 });
