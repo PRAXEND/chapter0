@@ -1,3 +1,4 @@
+import {mergeAlpha} from './adjustments.mjs';
 import {handles,localKeys,sample} from '../www/envelopes.js';
 
 // Emit a bounded numeric expression from validated points. x handles are fixed
@@ -22,7 +23,7 @@ export function expression(c,key,clock,start){
   }
   return 'if(lt('+f+','+keys[0].frame+'),'+n(keys[0].value)+','+out+')';
 }
-export function animatedLayer(chains,c,i,source,rect,span,fps){
+export function animatedLayer(chains,c,i,source,rect,span,fps,master10=false){
   const env=c.envelope;
   let x=rect.x,y=rect.y;
   if(!env)return {source,x,y};
@@ -30,15 +31,15 @@ export function animatedLayer(chains,c,i,source,rect,span,fps){
   if(env.opacity){
     // Compute only four samples per frame and scale the resulting plane. This
     // avoids evaluating a curve for every full-resolution pixel.
-    chains.push(`[${source}]format=yuva420p,split[color${i}][existing${i}]`,
+    chains.push(`[${source}]format=${master10?'yuva422p10le':'yuva420p'},split[color${i}][existing${i}]`,
       `[existing${i}]alphaextract[original${i}]`,
       `nullsrc=s=2x2:r=${fps},format=gray,geq=lum='round(2.55*(${prop('opacity','N')}))',scale=${rect.width}:${rect.height}:flags=neighbor,format=gray[amount${i}]`,
-      `[original${i}][amount${i}]blend=all_mode=multiply:shortest=1[matte${i}]`,
-      `[color${i}][matte${i}]alphamerge=shortest=1[alpha${i}]`);
+      `[original${i}][amount${i}]blend=all_mode=multiply:shortest=1[matte${i}]`);
+    mergeAlpha(chains,'color'+i,'matte'+i,'alpha'+i,master10,true);
     source='alpha'+i;
   }
   if(env.rotation){
-    chains.push(`[${source}]format=yuva420p,rotate=angle='(${prop('rotation','n')})*PI/180':fillcolor=black@0:bilinear=1[rotated${i}]`);
+    chains.push(`[${source}]format=${master10?'yuva422p10le':'yuva420p'},rotate=angle='(${prop('rotation','n')})*PI/180':fillcolor=black@0:bilinear=1[rotated${i}]`);
     source='rotated'+i;
   }
   if(env.offsetX)x="'"+x+"+main_w*("+prop('offsetX','n-1')+")/100'";

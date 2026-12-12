@@ -4,7 +4,7 @@ import {prepareGrades} from './color-grade.mjs';
 import {animatedLayer,volumeFilter} from './envelopes.mjs';
 import {decibels,outputView,laneOf,lanesOf,audioRole} from '../www/tracks.js';
 import {validateAdjustments,hasAlpha} from '../www/adjustments.js';
-import {transformSource,grade,matteChain,audioFilters} from './adjustments.mjs';
+import {transformSource,grade,matteChain,audioFilters,mergeAlpha} from './adjustments.mjs';
 import {fileURLToPath} from 'node:url';
 import {portraitLayout,portraitScript,portraitGraph,portraitEnding} from './presentation.mjs';
 import {shakeFilter,newsTransition} from './news-effects.mjs';
@@ -51,7 +51,10 @@ export async function probeMedia(file, { signal, publicMedia=false } = {}) {
   const audioDuration=Number(audio?.duration);
   const videoStart=Number(video?.start_time)-Number(format.start_time??0);
   return { ...(video&&videoStart>0&&{videoStart}), ...(video&&audio&&Number.isFinite(audioStart)&&{audioStart}),
-    ...(video&&audio&&audioDuration>0&&{audioDuration}), kind: image ? 'image' : video ? 'video' : 'audio', duration, width, height, ...(pixelAspect !== 1 && {pixelAspect}), hasAudio: Boolean(audio), videoCodec: video?.codec_name, audioCodec: audio?.codec_name, frames: Number(video?.nb_frames) || undefined, sampleRate: Number(audio?.sample_rate) || undefined, frameRate };
+    ...(video&&audio&&audioDuration>0&&{audioDuration}), kind: image ? 'image' : video ? 'video' : 'audio', duration, width, height, ...(pixelAspect !== 1 && {pixelAspect}), hasAudio: Boolean(audio), videoCodec: video?.codec_name,
+    ...(video?.pix_fmt&&{pixelFormat:video.pix_fmt}),...(video?.color_range&&{colorRange:video.color_range}),
+    ...(video?.color_primaries&&{colorPrimaries:video.color_primaries}),...(video?.color_transfer&&{colorTransfer:video.color_transfer}),
+    ...(video?.color_space&&{colorMatrix:video.color_space}), audioCodec: audio?.codec_name, frames: Number(video?.nb_frames) || undefined, sampleRate: Number(audio?.sample_rate) || undefined, frameRate };
 }
 
 // Verify managed originals once per immutable filesystem generation. Comparing
@@ -151,6 +154,13 @@ function pictureSpans(clips, length, fromFrame, toFrame, profile) {
 const rounded = n => String(Number(n.toFixed(7)));
 const videoEncode = ['-an', '-c:v', 'libx264', '-pix_fmt', 'yuv420p', '-preset', 'ultrafast', '-crf', '16', '-threads', '2'];
 
+// ProRes masters must never round-trip through the 8-bit playback intermediate.
+// x264's lossless 10-bit profile is part of the bundled FFmpeg. Concatenation
+// is by packet copy (including on machines which also have an 8-bit MLT).
+const mezzanine=['-an','-c:v','libx264','-pix_fmt','yuv422p10le','-preset','ultrafast','-qp','0','-threads','2'];
+const yuv=profile=>profile.master10?'yuv422p10le':'yuv420p';
+const overlayMode=profile=>profile.master10?':format=yuv422p10':'';
+
 export function buildVisualInput(clip, span, asset, profile, index, interpolation) {
   const { width, height, fps } = profile;
   const sampled=clip.timeMap?curveRuns(clip).find(c=>c.start<=span.start&&span.start<c.start+c.duration):clip;
@@ -168,14 +178,14 @@ export function buildVisualInput(clip, span, asset, profile, index, interpolatio
   const square = clip.viewport && asset.pixelAspect && asset.pixelAspect !== 1 ?
     `scale=${Math.max(2, 2 * Math.round(asset.width * asset.pixelAspect / 2))}:${asset.height},setsar=1,` : '';
   const view = [...transformed.filters,clip.framing ? framingFilter(clip, asset, profile, span.start) : square + size,
-    ...(clip.pictureAdjust?.keyColor?[]:grade(clip.pictureAdjust))].join(',');
+    ...(clip.pictureAdjust?.keyColor?[]:grade(clip.pictureAdjust,profile.master10))].join(',');
   const fx=shakeFilter(clip,span.start,profile);
   const interpolate=interpolation&&['blend','flow'].includes(interpolation);
   // Padding the original end lets the motion estimator see its look-ahead frames.
   // A fine time base is needed here so a fractional speed retains subframe phase.
   const pre=interpolate?'tpad=stop_mode=clone:stop=4,settb=AVTB,':'';
   const rateFilter=interpolate?'minterpolate=fps='+fps+':mi_mode='+(interpolation==='blend'?'blend':'mci:mc_mode=aobmc:me_mode=bidir:vsbmc=1'):'fps='+fps;
-  const chain = `[${index}:v:0]${pre}setpts=(PTS-STARTPTS)/${rounded(rate)},${rateFilter},tpad=stop_mode=clone:stop=-1,trim=start_frame=${skip}:end_frame=${skip + span.duration},setpts=N/(${fps}*TB),${view}${fx?','+fx:''},setsar=1,format=yuv420p[v${index}]`;
+  const chain = `[${index}:v:0]${pre}setpts=(PTS-STARTPTS)/${rounded(rate)},${rateFilter},tpad=stop_mode=clone:stop=-1,trim=start_frame=${skip}:end_frame=${skip + span.duration},setpts=N/(${fps}*TB),${view}${fx?','+fx:''},setsar=1,format=${yuv(profile)}[v${index}]`;
   return { args, chain };
 }
 
@@ -192,6 +202,7 @@ function blendFilter(clip, start) {
 
 async function composePanes(span, media, profile,work,signal) {
   const args = [], chains = [], mattes=[];
+  const rgb=profile.master10?'gbrp16le':'gbrp',alpha=profile.master10?'yuva422p10le':'yuva420p',overMode=overlayMode(profile);
   let maskCount=0;
   let picture = null;
   for (const [i, clip] of span.layers.entries()) {
@@ -202,12 +213,12 @@ async function composePanes(span, media, profile,work,signal) {
     args.push(...input);
     chains.push(chain);
     const maskIndex=span.layers.length+maskCount;
-    const moving=await matteInput(chains,mattes,clip,i,maskIndex,rect,span,profile.fps,work,signal);
+    const moving=await matteInput(chains,mattes,clip,i,maskIndex,rect,span,profile.fps,work,signal,profile.master10);
     if(clip.mask)maskCount++;
-    const matte=matteChain(chains,clip,i,maskIndex,moving);
+    const matte=matteChain(chains,clip,i,maskIndex,moving,profile.master10);
     let source=matte.source;
     if (!picture && (fade || !full || hasAlpha(clip))) {
-      chains.push(`color=c=black:s=${profile.width}x${profile.height}:r=${profile.fps},format=yuv420p[canvas]`);
+      chains.push(`color=c=black:s=${profile.width}x${profile.height}:r=${profile.fps},format=${yuv(profile)}[canvas]`);
       picture = 'canvas';
     }
     const blend=clip.pictureAdjust?.blend;
@@ -215,9 +226,9 @@ async function composePanes(span, media, profile,work,signal) {
     const positioned=spatial&&(fade||blend&&blend!=='normal');
     if(blend&&blend!=='normal'&&!positioned){
       chains.push(`[${picture}]split[base${i}][over${i}]`,
-        `[over${i}]crop=${rect.width}:${rect.height}:${rect.x}:${rect.y},format=gbrp[below${i}]`,
-        `[${source}]format=gbrp[above${i}]`,
-        `[below${i}][above${i}]blend=all_mode=${blend}:shortest=1,format=yuv420p[result${i}]`);
+        `[over${i}]crop=${rect.width}:${rect.height}:${rect.x}:${rect.y},format=${rgb}[below${i}]`,
+        `[${source}]format=${rgb}[above${i}]`,
+        `[below${i}][above${i}]blend=all_mode=${blend}:shortest=1,format=${yuv(profile)}[result${i}]`);
       source='result'+i;picture='base'+i;
     }
     if (fade&&!positioned) {
@@ -234,29 +245,30 @@ async function composePanes(span, media, profile,work,signal) {
     source=matte.apply(source);
     if (full && !hasAlpha(clip)) picture = source;
     else {
-      const placement=animatedLayer(chains,clip,i,source,rect,span,profile.fps);
+      const placement=animatedLayer(chains,clip,i,source,rect,span,profile.fps,profile.master10);
       const over=`overlay=x=${placement.x}:y=${placement.y}:shortest=1`;
       if(positioned){
         // Resolve both the color and the alpha in canvas space. Blending a crop
         // before the transform drags the old background along with the layer.
         const mix=blend&&blend!=='normal';
-        chains.push(`color=c=black@0:s=${profile.width}x${profile.height}:r=${profile.fps},format=yuva420p[clear${i}]`,
-          `[clear${i}][${placement.source}]${over}:format=auto,format=yuva420p,split[placed${i}][maskplane${i}]`,
+        chains.push(`color=c=black@0:s=${profile.width}x${profile.height}:r=${profile.fps},format=${alpha}[clear${i}]`,
+          `[clear${i}][${placement.source}]${over}:format=auto,format=${alpha},split[placed${i}][maskplane${i}]`,
           `[maskplane${i}]alphaextract[coverage${i}]`,
           `[${picture}]split=${1+Number(!!mix)+Number(fade)}[main${i}]`+(mix?`[underMix${i}]`:'')+(fade?`[underFade${i}]`:''));
         let front='placed'+i;
         if(mix){
-          chains.push(`[underMix${i}]format=gbrp[below${i}]`,`[${front}]format=gbrp[above${i}]`,
-            `[below${i}][above${i}]blend=all_mode=${blend}:shortest=1,format=yuv420p[result${i}]`);
+          chains.push(`[underMix${i}]format=${rgb}[below${i}]`,`[${front}]format=${rgb}[above${i}]`,
+            `[below${i}][above${i}]blend=all_mode=${blend}:shortest=1,format=${yuv(profile)}[result${i}]`);
           front='result'+i;
         }
         if(fade){
-          chains.push(`[${front}]format=yuv420p[transition${i}]`,`[transition${i}][underFade${i}]${blendFilter(clip,span.start)}[fade${i}]`);
+          chains.push(`[${front}]format=${yuv(profile)}[transition${i}]`,`[transition${i}][underFade${i}]${blendFilter(clip,span.start)}[fade${i}]`);
           front='fade'+i;
         }
-        chains.push(`[${front}][coverage${i}]alphamerge=shortest=1[paint${i}]`,
-          `[main${i}][paint${i}]overlay=shortest=1[stage${i}]`);
-      }else chains.push(`[${picture}][${placement.source}]${over}[stage${i}]`);
+        mergeAlpha(chains,front,`coverage${i}`,`paint${i}`,profile.master10,true);
+        chains.push(
+          `[main${i}][paint${i}]overlay=shortest=1${overMode}[stage${i}]`);
+      }else chains.push(`[${picture}][${placement.source}]${over}${overMode}[stage${i}]`);
       picture = 'stage' + i;
     }
   }
@@ -266,16 +278,16 @@ async function composePanes(span, media, profile,work,signal) {
     const i=span.layers.length+j,base='ungraded'+j,amount=c.pictureAdjust.opacity??100;
     const local=!!c.mask||amount<100;
     if(local)chains.push(`[${picture}]split[${base}][forGrade${j}]`);
-    const filters=grade(c.pictureAdjust);
-    chains.push(`[${local?'forGrade'+j:picture}]${filters.join(',')},format=yuv420p[global${j}]`);
+    const filters=grade(c.pictureAdjust,profile.master10);
+    chains.push(`[${local?'forGrade'+j:picture}]${filters.join(',')},format=${yuv(profile)}[global${j}]`);
     picture='global'+j;
     if(local){
       const maskIndex=span.layers.length+maskCount;
-      const moving=await matteInput(chains,mattes,c,i,maskIndex,profile,span,profile.fps,work,signal);
+      const moving=await matteInput(chains,mattes,c,i,maskIndex,profile,span,profile.fps,work,signal,profile.master10);
       if(c.mask)maskCount++;
-      const matte=matteChain(chains,c,i,maskIndex,moving);
+      const matte=matteChain(chains,c,i,maskIndex,moving,profile.master10);
       const source=matte.apply(picture);
-      chains.push(`[${base}][${source}]overlay=shortest=1[adjusted${j}]`);
+      chains.push(`[${base}][${source}]overlay=shortest=1${overMode}[adjusted${j}]`);
       picture='adjusted'+j;
     }
   }
@@ -285,7 +297,7 @@ async function composePanes(span, media, profile,work,signal) {
 async function renderSpan(span, media, profile, ffmpeg, target, signal, still=false) {
   const { width, height, fps } = profile;
   const lavfi = ['-f', 'lavfi', '-i', `color=c=black:s=${width}x${height}:r=${fps}`];
-  const out = still?['-frames:v','1','-threads','1','-c:v','png',target]:['-frames:v', String(span.duration), ...videoEncode, target];
+  const out = still?['-frames:v','1','-threads','1','-c:v','png',target]:['-frames:v', String(span.duration), ...(profile.master10?mezzanine:videoEncode), target];
   if (span.layers) return run(ffmpeg, [...ffBase, ...await composePanes(span, media, profile,path.dirname(target),signal), ...out], {signal,cwd:path.dirname(target)});
   if (!span.top) return run(ffmpeg, [...ffBase, ...lavfi, ...out], { signal });
   const top = span.top;
@@ -297,7 +309,7 @@ async function renderSpan(span, media, profile, ffmpeg, target, signal, still=fa
   let filter = upper.chain;
   let outputLabel = 'v0';
   if (blend) {
-    const lower = span.under ? buildVisualInput(span.under, span, media.get(span.under.assetId), profile, 1) : { args: lavfi, chain: '[1:v]format=yuv420p[v1]' };
+    const lower = span.under ? buildVisualInput(span.under, span, media.get(span.under.assetId), profile, 1) : { args: lavfi, chain: `[1:v]format=${yuv(profile)}[v1]` };
     args = [...args, ...lower.args];
     // The timeline determines opacity even when another cut divides this transition.
     filter += `;${lower.chain};[v0][v1]${blendFilter(top,span.start)}[composed]`;
@@ -310,7 +322,8 @@ async function assemblePicture(spans, work, profile, ffmpeg, melt, signal) {
   const { width, height, fps } = profile;
   const geometry = { description: 'Video Studio', width, height, progressive: 1, sample_aspect_num: 1, sample_aspect_den: 1, display_aspect_num: width, display_aspect_den: height, frame_rate_num: fps, frame_rate_den: 1, colorspace: 709 };
   const out = path.join(work, 'picture.mp4');
-  if (melt) {
+  if (spans.length===1)return path.join(work,`span-0.mp4`);
+  if (melt&&!profile.master10) {
     await writeFile(path.join(work, 'profile'), Object.entries(geometry).map(([k, v]) => k + '=' + v).join('\n') + '\n');
     const profileXml = Object.entries(geometry).map(([k, v]) => `${k}="${v}"`).join(' ');
     const producers = spans.map((_, i) => `<producer id="v${i}"><property name="resource">span-${i}.mp4</property><property name="mlt_service">avformat</property><property name="set.test_audio">1</property></producer>`).join('');
@@ -452,7 +465,7 @@ async function pictureLayers(project,{work,directory,profile,layout,fromFrame,to
   if(layout){
     const base=motion?.map || (stageLayers.length?'[vstage]':'[0:v]');
     const before=motion?.filter || (stageLayers.length?'[0:v]'+overlay+'[vstage]':'');
-    filters=['-filter_complex',[before,portraitGraph(project,layout,base,fromFrame,projectLength,toFrame,Boolean(freeCaptions?.length))].filter(Boolean).join(';')];
+    filters=['-filter_complex',[before,portraitGraph(project,layout,base,fromFrame,projectLength,toFrame,Boolean(freeCaptions?.length),profile.master10)].filter(Boolean).join(';')];
     map='[outportrait]';
   }
   return {layers,motion,filters,map};
@@ -509,7 +522,7 @@ async function render(project, { directory, output, preview = false, format='h26
   if (!Number.isSafeInteger(fromFrame) || !Number.isSafeInteger(toFrame) || fromFrame < 0 || toFrame <= fromFrame || toFrame > projectLength) throw new Error('预览区间须为工程内的非空帧区间');
   const length = toFrame - fromFrame;
   const layout=portraitLayout(project);
-  const profile = {width,height:layout?.contentHeight||height,fps};
+  const profile = {width,height:layout?.contentHeight||height,fps,master10:prores};
   const spans = frozenPicture?[]:pictureSpans(clips, projectLength, fromFrame, toFrame, profile);
   // Start the 320 ms ducking release before the sample and keep limiter lookahead at its end.
   const mixStart = Math.max(0, fromFrame - 3 * fps), mixEnd = Math.min(projectLength, toFrame + fps);
@@ -543,13 +556,17 @@ async function render(project, { directory, output, preview = false, format='h26
     const encoding = prores?['-c:v','prores_ks','-profile:v','2','-pix_fmt','yuv422p10le','-threads','2']
       :hevc?['-c:v','libx265','-pix_fmt','yuv420p','-tag:v','hvc1','-preset','veryfast','-threads','2','-x265-params','pools=2:log-level=error',...quality]
       :mbps || frozenPicture || layout || layers.length ? ['-c:v', 'libx264', '-pix_fmt', 'yuv420p', '-preset', preview ? 'ultrafast' : 'veryfast', ...quality, '-threads', '2'] : ['-c:v', 'copy'];
+    const colorSources=[...new Set(clips.filter(c=>c.track==='video'&&c.start<toFrame&&c.start+c.duration>fromFrame).map(c=>c.assetId))].map(id=>media.get(id)).filter(a=>a?.kind==='video');
+    // Only propagate an unambiguous SDR matrix. Do not invent HDR metadata for composites.
+    const colorTags=colorSources.length&&colorSources.every(a=>a.colorMatrix==='bt709'&&a.colorPrimaries==='bt709'&&a.colorTransfer==='bt709')
+      ?['-color_primaries','bt709','-color_trc','bt709','-colorspace','bt709']:[];
     const sampleAt = frame => Math.round(frame * 48000 / fps);
     const mixWindow = window ? ['-af', `atrim=start_sample=${sampleAt(fromFrame) - sampleAt(mixStart)}:end_sample=${sampleAt(toFrame) - sampleAt(mixStart)},asetpts=PTS-STARTPTS`] : [];
     onProgress(0.76);
     const inWindow=clips.filter(c=>c.start<toFrame&&c.start+c.duration>fromFrame);
     const trackCredit=activeStyleMusicCredit({...project,timeline:{...project.timeline,clips:inWindow}});
     const seek=frozenPicture&&fromFrame?['-ss',rounded(Math.max(0,fromFrame/fps-0.000001))]:[];
-    await run(ffmpeg, [...ffBase, ...seek, ...inputArgs(picture), ...inputArgs(mix), ...(motion?.inputs ?? []), ...filters, '-map', map, '-map', '1:a:0', ...encoding, ...mixWindow, ...(trackCredit?['-metadata','comment='+trackCredit.line]:[]), ...(prores?['-c:a','pcm_s24le']:['-c:a','aac','-b:a','192k']),'-ar','48000','-movflags','+faststart', '-t', rounded(length / fps), final], { cwd: work, signal });
+    await run(ffmpeg, [...ffBase, ...seek, ...inputArgs(picture), ...inputArgs(mix), ...(motion?.inputs ?? []), ...filters, '-map', map, '-map', '1:a:0', ...encoding, ...colorTags, ...mixWindow, ...(trackCredit?['-metadata','comment='+trackCredit.line]:[]), ...(prores?['-c:a','pcm_s24le']:['-c:a','aac','-b:a','192k']),'-ar','48000','-movflags','+faststart', '-t', rounded(length / fps), final], { cwd: work, signal });
     const info = await probeMedia(final, { signal });
     if (!info.hasAudio || info.width !== width || info.height !== height || Math.abs(info.duration - length / fps) > 1 / fps || (info.frames && info.frames !== length)) throw new Error('导出结果与工程的帧数或规格不符');
     const sha256 = await fileHash(final,{signal});

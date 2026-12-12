@@ -35,13 +35,18 @@ export function transformSource(asset,a){
   return {asset,filters};
 }
 
-export function grade(a={}){
+export function grade(a={},master10=false){
   const filters=[];
   if(a?.brightness||a?.contrast||a?.saturation)
-    filters.push(`eq=brightness=${(a.brightness||0)/200}:contrast=${1+(a.contrast||0)/100}:saturation=${1+(a.saturation||0)/100}`);
+    if(master10){
+      // eq only negotiates 8-bit YUV. Keep neutral chroma at code 512.
+      const tone=(s,v=0)=>"'clip((val-512)*"+(1+(s||0)/100)+"+512+"+v+",0,1023)'";
+      const chroma=tone(a.saturation);
+      filters.push('format=yuv422p10le,lutyuv=y='+tone(a.contrast,(a.brightness||0)*1023/200)+':u='+chroma+':v='+chroma);
+    }else filters.push(`eq=brightness=${(a.brightness||0)/200}:contrast=${1+(a.contrast||0)/100}:saturation=${1+(a.saturation||0)/100}`);
   if(a?.temperature)filters.push(`colorbalance=rm=${a.temperature/300}:bm=${-a.temperature/300}:pl=1`);
   if(a?.hue)filters.push('hue=h='+a.hue);
-  if(a?.look)filters.push('format=gbrp,lut3d=file='+lookFile(a.look)+':interp=tetrahedral');
+  if(a?.look)filters.push((master10?'format=gbrp16le':'format=gbrp')+',lut3d=file='+lookFile(a.look)+':interp=tetrahedral');
   if(a?.sharpness)filters.push('unsharp=5:5:'+a.sharpness/50+':5:5:0');
   if(a?.blur)filters.push('gblur=sigma='+a.blur);
   if(a?.mosaic){
@@ -51,9 +56,22 @@ export function grade(a={}){
   return filters;
 }
 
+// FFmpeg alphamerge only accepts 8-bit video. Copy the three 10-bit
+// picture planes and feed the fourth from the full-range mask instead.
+export function mergeAlpha(chains,input,mask,out,master10,shortest=false,amount=1){
+  const gain=amount<1?",lut=a='val*"+amount+"'":'';
+  if(!master10){
+    chains.push(`[${input}][${mask}]alphamerge${shortest?'=shortest=1':''}${gain}[${out}]`);
+    return;
+  }
+  chains.push(`[${input}]format=yuv422p10le,setsar=1[ink_${out}]`,
+    `[${mask}]scale=in_range=full:out_range=full,format=yuv422p10le,setsar=1[key_${out}]`,
+    `[ink_${out}][key_${out}]mergeplanes=format=yuva422p10le:map1p=1:map2p=2:map3s=1${gain}[${out}]`);
+}
+
 // Generate the matte from the ungraded source. Each mask multiplies, never replaces,
 // the previous alpha. The final matte is applied after any entrance transition.
-export function matteChain(chains,clip,i,maskIndex,animatedMask){
+export function matteChain(chains,clip,i,maskIndex,animatedMask,master10=false){
   const a=clip.pictureAdjust||{};
   let source='v'+i,alpha=clip.mask?(animatedMask||maskIndex+':v'):null;
   if(a.keyColor){
@@ -64,13 +82,13 @@ export function matteChain(chains,clip,i,maskIndex,animatedMask){
     alpha=(alpha?'combined':'keyed')+i;
   }
   if(a.keyColor&&grade(a).length){
-    chains.push(`[${source}]${grade(a).join(',')},format=yuv420p[graded${i}]`);source='graded'+i;
+    chains.push(`[${source}]${grade(a,master10).join(',')},format=${master10?'yuv422p10le':'yuv420p'}[graded${i}]`);source='graded'+i;
   }
   return {source,apply(input){
     const amount=(a.opacity??100)/100;
     if(alpha){
-      chains.push(`[${input}][${alpha}]alphamerge${amount<1?",lut=a='val*"+amount+"'":''}[cut${i}]`);
-    }else if(amount<1)chains.push(`[${input}]format=yuva420p,lut=a='val*${amount}'[cut${i}]`);
+      mergeAlpha(chains,input,alpha,'cut'+i,master10,false,amount);
+    }else if(amount<1)chains.push(`[${input}]format=${master10?'yuva422p10le':'yuva420p'},lut=a='val*${amount}'[cut${i}]`);
     else return input;
     return 'cut'+i;
   }};

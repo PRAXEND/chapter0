@@ -106,11 +106,11 @@ export function portraitEnding(total,fps) {
   const black=Math.max(0,total-Math.round(.6*fps)),fade=Math.max(0,black-Math.round(1.2*fps));
   return {black,fade,musicFade:Math.max(0,black-Math.round(1.4*fps))};
 }
-export function portraitGraph(project,layout,base,from,total,to=total,freeCaptions=false) {
+export function portraitGraph(project,layout,base,from,total,to=total,freeCaptions=false,master10=false) {
   const {width,height,fps}=project.profile,{black,fade}=portraitEnding(total,fps);
   const clock='settb=1/'+fps+',setpts=N+'+from;
   let stage='color=c=0x030405:s='+width+'x'+height+':r='+fps+','+clock+
-    ',ass=portrait.ass:fontsdir=fonts,setpts=N[paper];[paper]'+base+'overlay=x=0:y='+layout.top+':shortest=1';
+    ',ass=portrait.ass:fontsdir=fonts,setpts=N[paper];[paper]'+base+'overlay=x=0:y='+layout.top+':shortest=1'+(master10?':format=yuv422p10':'');
   if(freeCaptions)stage+=','+clock+',ass=placed-captions.ass:fontsdir=fonts,setpts=N';
   const duration=Math.max(1,black-fade), firstTint=fade+1, fullBlack=fade+duration;
   const fill='drawbox=c=black:t=fill';
