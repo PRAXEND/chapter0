@@ -63,9 +63,13 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
     const style = clip.style ?? {};
     const isCaption = clip.track === 'caption';
     const fg = color(style.color, '#ffffff');
-    const bg = color(style.backgroundColor, '#12151b');
+    const bg = color(style.backgroundColor||style.outlineColor, '#12151b');
     const boxed = Boolean(style.backgroundColor);
-    const outline = boxed ? Math.max(1, height / 140) : Math.max(1, height / 380);
+    const outline = boxed ? Math.max(1, height / 140) : bound(number(style.outlineWidth,Math.max(1,height/380)),0,20);
+    const fontNames=['PingFang SC','Songti SC','Kaiti SC','Heiti SC','Helvetica Neue'];
+    const face=fontNames.includes(style.fontFamily)?'\\fn'+style.fontFamily:'';
+    const type=face+(style.bold===false?'\\b0':'')+(style.italic===true?'\\i1':'')+
+      (Number.isFinite(style.letterSpacing)?'\\fsp'+bound(style.letterSpacing,-5,30):'');
     const font = bound(number(style.fontSize, Math.round((isCaption ? 0.049 : 0.065) * Math.min(height, width * 1.5))), 1, height);
     const shape = !clip.text && clip.geometry?.width && clip.geometry?.height;
     if (!shape && !cleanText(clip.text).trim()) continue;
@@ -105,7 +109,7 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
       // ASS measures positive Z rotation counterclockwise; the editor uses screen coordinates.
       const transform = p => `\\fscx${scalePercent(p)}\\fscy${scalePercent(p)}${turns ? '\\frz' + precise(-p.rotation) : ''}\\1a${alpha(p.opacity * fg.opacity)}\\3a${alpha(p.opacity * bg.opacity)}`;
       const motion = (a.scale !== b.scale || a.opacity !== b.opacity || a.rotation !== b.rotation) ? `\\t(${t1},${t2},${transform(b)})` : '';
-      const tags = `{\\an${anchorWidth ? 7 : 5}${pos}\\fs${font}\\1c${fg.rgb}\\3c${bg.rgb}\\bord${shape ? 0 : outline.toFixed(2)}${transform(a)}${motion}}`;
+      const tags = `{\\an${anchorWidth ? 7 : 5}${pos}${shape?'':type}\\fs${font}\\1c${fg.rgb}\\3c${bg.rgb}\\bord${shape ? 0 : outline.toFixed(2)}${transform(a)}${motion}}`;
       lines.push(`Dialogue: ${isCaption ? 2 : 1},${clock(clip.start + a.frame, fps, true)},${clock(clip.start + b.frame, fps, true)},${boxed ? 'Box' : 'Caption'},,0,0,0,,${tags}${drawing}`);
     }
   }

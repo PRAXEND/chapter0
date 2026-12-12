@@ -1,3 +1,4 @@
+import {sectionAudio} from '../www/adjustments.js';
 import {timeSection,setTimeMap,sourceAt,remapFocus,focusKeys,framingFor} from '../www/clip-automation.js';
 import {splitGraphicKeys} from './graphic-keys.mjs';
 import {transitionEnvelope,validFraming} from './framing.mjs';
@@ -48,6 +49,7 @@ function croppedEffects(effects,from,to) {
 // Local bounds may extend outside the previous trim, but only within the underlying source.
 function section(clip,from,to,project) {
   const changes={duration:to-from};
+  if(clip.audioAdjust)changes.audioAdjust=sectionAudio(clip,from,to-from);
   if(from!==0)changes.start=clip.start+from;
   const asset=mediaClip(clip,project);
   if(clip.timeMap){
@@ -105,6 +107,10 @@ function changeSpeed(clip,requested,project) {
   const flat=clip.timeMap&&duration===clip.duration?setTimeMap(clip,null):{sampleWindow:null,...(clip.timeMap&&{timeMap:null})};
   const changes={duration,speed,...flat};
   const local=n=>Math.round(n*duration/clip.duration);
+  if(clip.audioAdjust?.totalFrames){
+    const offsetFrames=local(clip.audioAdjust.offsetFrames||0);
+    changes.audioAdjust={...clip.audioAdjust,offsetFrames,totalFrames:Math.max(offsetFrames+duration,local(clip.audioAdjust.totalFrames))};
+  }
   if(clip.framing?.keys?.length){
     const scaled=focusKeys(clip).map(k=>({...k,frame:Math.round(k.frame*(duration-1)/Math.max(1,clip.duration-1))}));
     changes.framing=framingFor([...new Map(scaled.map(k=>[k.frame,k])).values()],duration);

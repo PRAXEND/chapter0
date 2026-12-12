@@ -36,10 +36,11 @@ export function exposedMaskRegions(shots,profile,normalized){
   const n=24,stack=shots.map(shot=>{
     const r=normalized(shot.clip.viewport,profile);
     const w=(profile?.width||1080)*r.width,h=(profile?.height||1080)*r.height;
+    const gain=(shot.clip.pictureAdjust?.opacity??100)/100;
     const sample=shot.clip.mask&&maskSampler(shot.clip.mask,w,h);
     return {shot,regions:[],at(x,y){
       const dx=(x-r.x)/r.width,dy=(y-r.y)/r.height;
-      return dx<0||dy<0||dx>1||dy>1?0:sample?sample(dx*w,dy*h):1;
+      return dx<0||dy<0||dx>1||dy>1?0:gain*(sample?sample(dx*w,dy*h):1);
     }};
   });
   for(let y=0;y<n;y++){
@@ -49,7 +50,9 @@ export function exposedMaskRegions(shots,profile,normalized){
       for(let i=stack.length-1;i>=0;i--){
         const layer=stack[i],visible=x<n&&points.map(([a,b],j)=>{
           const opacity=layer.at((x+a)/n,(y+b)/n),weight=transmission[j]*opacity;
-          transmission[j]*=1-opacity;return weight>=.1;
+          // Keyed pixels are unknown until composition. Do not credit an unverified foreground
+          // or the area beneath it as proof of an action.
+          transmission[j]*=1-opacity;return !layer.shot.clip.pictureAdjust?.keyColor&&weight>=.1;
         }).every(Boolean);
         if(visible&&runs[i]===null)runs[i]=x;
         if(!visible&&runs[i]!==null){

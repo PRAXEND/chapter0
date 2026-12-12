@@ -1,3 +1,4 @@
+import {hasAlpha} from '../www/adjustments.js';
 import {sourceAt} from '../www/clip-automation.js';
 // Timeline intervals in this report are half-open. Source intervals use seconds on the identified original.
 import {compositionOrder, visiblePanes, normalizedViewport} from './viewport.mjs';
@@ -69,10 +70,10 @@ function shown(activeShots,profile,at){
   if(!activeShots.length)return [];
   const lastOpaque=activeShots.findLastIndex(({clip})=>{
     const r=normalizedViewport(clip.viewport,profile);
-    return !clip.mask&&r.width===1&&r.height===1&&!fading(clip);
+    return !hasAlpha(clip)&&r.width===1&&r.height===1&&!fading(clip);
   });
   const stack=activeShots.slice(Math.max(0,lastOpaque));
-  if(!stack.some(s=>s.clip.viewport||s.clip.mask))return (fading(stack.at(-1).clip)?stack.slice(-2):stack.slice(-1)).map(shot=>({shot}));
+  if(!stack.some(s=>s.clip.viewport||hasAlpha(s.clip)))return (fading(stack.at(-1).clip)?stack.slice(-2):stack.slice(-1)).map(shot=>({shot}));
   if(!stack.some(s=>fading(s.clip)))return visiblePanes(stack,profile);
   return stack.flatMap((shot,i)=>{
     const covers=stack.slice(i+1).filter(s=>!fading(s.clip));

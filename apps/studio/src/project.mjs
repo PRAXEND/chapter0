@@ -1,4 +1,5 @@
 import {intentHash,validRequestId} from './request-key.mjs';
+import {validateAdjustments} from '../www/adjustments.js';
 import {selectedStyle} from './style-catalog.mjs';
 import {publicationFields,portraitLayout,portraitTitleProblem} from './presentation.mjs';
 import {requestedDurationRange,validateDuration} from './duration.mjs';
@@ -16,7 +17,7 @@ import { copyFile, link, mkdir, realpath, stat, unlink } from 'node:fs/promises'
 import { constants } from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
-import {validateMask,validateTimeMap} from '../www/clip-automation.js';
+import {validateMask,validateTimeMap,timeKeys} from '../www/clip-automation.js';
 import {validFraming} from './framing.mjs';
 import {polygonPath} from './polygon.mjs';
 import {contentStage} from '../www/motion-clock.js';
@@ -43,6 +44,7 @@ function profileOf(p = {}) {
 }
 export function validateClip(clip,p) {
   checkId(clip.id);
+  try{validateAdjustments(clip,p.assets?.find(a=>a.id===clip.assetId));}catch(e){throw fault(e.message);}
   if (!tracks.includes(clip.track)) throw fault('未知轨道。');
   for(const key of ['start','duration']) {
     const value=clip[key];
@@ -84,6 +86,7 @@ export function validateClip(clip,p) {
 }
 function newSettings(mode, supplied={},style) {
   const s={voiceMode:mode==='interview'?'original':'system',shareFrames:false,shareTranscript:true,cloudEnabled:false,cloudBudget:0,publishPackage:false,...supplied};
+  if(s.videoMbps!=null&&![0,4,8,12,16,24,35,50,80].includes(s.videoMbps))throw fault('请选择有效的导出码率。');
   if(s.captionDisplay!=null&&!['burned-in','sidecar'].includes(s.captionDisplay))throw fault('字幕显示方式无效。');
   if(henryV8(style))s.requireCaptions=true;
   try {validateDuration(s);} catch(error){throw fault(error.message);}
@@ -170,7 +173,12 @@ export function createStore(root=defaultRoot(),{probeMedia,onRevision}={}) {
       return persist(p,true);
     });
   }
-  async function addAsset(id,file,source={}) {
+  async function addAsset(id,file,source={},guard) {
+    const registered=(p,hash)=>{
+      const match=p.assets.find(a=>a.sha256===hash);
+      return guard?{asset:match,revision:p.revision}:match;
+    };
+    guard?.signal?.throwIfAborted();
     get(id);
     const info=await stat(file);
     if(!info.isFile()||!info.size)throw fault('素材文件为空或不可读取。');
@@ -179,17 +187,20 @@ export function createStore(root=defaultRoot(),{probeMedia,onRevision}={}) {
     try {
       const hash=createHash('sha256'); for await(const block of createReadStream(temp))hash.update(block);
       const sha256=hash.digest('hex');
-      const already=get(id).assets.find(a=>a.sha256===sha256); if(already)return already;
+      const existing=get(id);
+      if(guard&&existing.revision!==guard.baseRevision)throw conflicts();
+      if(existing.assets.some(a=>a.sha256===sha256))return registered(existing,sha256);
       const probe=await probeMedia(temp);
       const ext=path.extname(file).toLowerCase().replace(/[^a-z0-9.]/g,'').slice(0,10);
       const target=path.join(dirs.assets,sha256+ext);
       try{await link(temp,target);}catch(error){if(error.code!=='EEXIST')throw error;}
       const asset={...probe,id:randomUUID(),name:text(source.name||path.basename(file),250),path:target,sha256,size:info.size,source,createdAt:now()};
       if(!['video','audio','image'].includes(asset.kind))throw fault('文件中没有可用的音视频流。');
-      return mutate(id,undefined,p=>{
+      guard?.signal?.throwIfAborted();
+      return registered(mutate(id,guard?.baseRevision,p=>{
         if(p.assets.some(a=>a.sha256===sha256))return false;
         p.assets.push(asset);
-      }).assets.find(a=>a.sha256===sha256);
+      }),sha256);
     }finally{await unlink(temp).catch(()=>{});}
   }
   function apply(id,baseRevision,commands,actor='user',sceneMeta) {
@@ -213,6 +224,21 @@ export function createStore(root=defaultRoot(),{probeMedia,onRevision}={}) {
         if(cmd.op==='update'&&(!cmd.changes||typeof cmd.changes!=='object'||Array.isArray(cmd.changes)))throw fault('请提供要修改的片段属性。');
         if(cmd.op==='update'&&(cmd.changes?.id!==undefined||cmd.changes?.locked!==undefined))throw fault('编号和锁定状态须单独修改。');
         const candidate=cmd.op==='add'?{...copy(cmd.clip),locked:false}:{...before,...copy(cmd.changes)};
+        // Source-only state cannot survive a switch to a still or silent recording.
+        // Keep normalization inside the edit transaction so Undo restores the old ramp and mix.
+        if(before&&candidate.assetId!==before.assetId&&candidate.track==='video'){
+          const asset=p.assets.find(a=>a.id===candidate.assetId);
+          if(asset&&!asset.hasAudio)delete candidate.audioAdjust;
+          if(asset?.kind==='image'){
+            delete candidate.sampleWindow;delete candidate.timeMap;candidate.sourceIn=0;candidate.speed=1;
+          }
+        }
+        // A slip or replacement can start at source zero even if the previous
+        // asset had trimmed handles. Keep the visible ramp, discard its hidden clock.
+        if(before?.timeMap&&candidate.timeMap&&cmd.op==='update'&&!Object.hasOwn(cmd.changes,'timeMap')&&
+          (candidate.assetId!==before.assetId||candidate.sourceIn!==before.sourceIn)){
+          candidate.timeMap={points:timeKeys(before)};
+        }
         if(before?.sampleWindow && cmd.op==='update' && !Object.hasOwn(cmd.changes,'sampleWindow') &&
           (['assetId','sourceIn','speed'].some(k=>before[k]!==candidate[k]) || before.sampleWindow.offsetFrames+candidate.duration>before.sampleWindow.durationFrames))
           delete candidate.sampleWindow;

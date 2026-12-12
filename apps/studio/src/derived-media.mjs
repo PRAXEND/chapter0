@@ -1,0 +1,96 @@
+import path from 'node:path';
+import {writeFile,unlink} from 'node:fs/promises';
+import {randomUUID} from 'node:crypto';
+import {buildVisualInput,audioDecode,probeMedia} from './media.mjs';
+import {inputArgs,ffBase,requiredTool,scratch,mediaSlot,run} from './media-runtime.mjs';
+import {curveRuns,sourceAt,blendKeys,focusKeys} from '../www/clip-automation.js';
+import {fault} from './project.mjs';
+
+// Bake only source timing. Geometry, grading, masks, fades and gain stay editable.
+async function bake(clip,asset,profile,kind,frame,dir,signal){
+  const ffmpeg=await requiredTool('ffmpeg');
+  const fps=profile.fps;
+  const width=Math.max(2,2*Math.round(asset.width*(asset.pixelAspect||1)/2)),height=Math.max(2,2*Math.round(asset.height/2));
+  const size={width,height,fps};
+  const clean={id:clip.id,assetId:asset.id,track:'video',start:clip.start,duration:clip.duration,
+    sourceIn:clip.sourceIn,speed:clip.speed,timeMap:clip.timeMap,sampleWindow:clip.sampleWindow,viewport:{x:0,y:0,width:1,height:1}};
+  if(kind==='freeze'){
+    const {args,chain}=buildVisualInput(clean,{start:frame,duration:1},asset,size,0);
+    const out=path.join(dir,'freeze.png');
+    await run(ffmpeg,[...ffBase,...args,'-filter_complex',chain,'-map','[v0]','-frames:v','1','-threads','1',out],{signal});
+    return out;
+  }
+  // FFmpeg's reverse filter buffers every frame. Work backwards in short pieces
+  // capped at ~96 MiB of decoded 4:2:0, with PCM boundaries on the project clock.
+  const chunk=Math.max(1,Math.min(fps*4,Math.floor(96*1024**2/(1.5*width*height))));
+  const parts=[];
+  for(const original of curveRuns(clean).reverse()){
+    let segment=original,input=asset;
+    // Decode a fractional-rate source once. Otherwise every reverse chunk would
+    // seek to the beginning to reconstruct the original fps/atempo phase.
+    if(original.duration>chunk&&(asset.frameRate!==fps||(original.speed??1)!==1)){
+      const stage=path.join(dir,'clock.mov');
+      const {args,chain}=buildVisualInput(original,original,asset,size,0);
+      let graph=chain;
+      if(asset.hasAudio){
+        const audio=audioDecode(original,fps,original.start,original.start+original.duration);
+        args.push('-ss',String(audio.source),...inputArgs(asset.path));
+        graph+=';[1:a:0]'+audio.filter+'[sound]';
+      }
+      await run(ffmpeg,[...ffBase,...args,'-filter_complex',graph,'-map','[v0]','-c:v','libx264','-pix_fmt','yuv420p',
+        '-preset','ultrafast','-crf','0','-threads','2','-g',String(Math.min(12,chunk)),'-video_track_timescale',String(fps*1000),
+        ...(asset.hasAudio?['-map','[sound]','-ac','2','-c:a','pcm_s16le']:['-an']),stage],{signal});
+      input={...asset,width,height,pixelAspect:1,frameRate:fps,path:stage};
+      segment={...original,sourceIn:0,speed:1,sampleWindow:null};
+    }
+    for(let end=segment.start+segment.duration;end>segment.start;){
+      const start=Math.max(segment.start,end-chunk),duration=end-start;
+      const {args,chain}=buildVisualInput(segment,{start,duration},input,size,0);
+      let graph=chain+`;[v0]reverse,setpts=N/(${fps}*TB)[back]`;
+      const name='part-'+parts.length+'.mov';
+      if(asset.hasAudio){
+        const audio=audioDecode(segment,fps,start,end);
+        args.push('-ss',String(audio.source),...inputArgs(input.path));
+        graph+=';[1:a:0]'+audio.filter+',areverse,asetpts=PTS-STARTPTS[sound]';
+      }
+      await run(ffmpeg,[...ffBase,...args,'-filter_complex',graph,'-map','[back]','-c:v','libx264','-pix_fmt','yuv420p',
+        '-preset','veryfast','-crf','14','-threads','2','-bf','0','-video_track_timescale',String(fps*1000),
+        ...(asset.hasAudio?['-map','[sound]','-ac','2','-c:a','pcm_s16le']:['-an']),name],{cwd:dir,signal});
+      parts.push('file '+name+'\nduration '+(duration/fps).toFixed(9));end=start;
+    }
+    if(input!==asset)await unlink(input.path);
+  }
+  const out=path.join(dir,'reverse.mp4');
+  await writeFile(path.join(dir,'parts.txt'),parts.join('\n')+'\n');
+  await run(ffmpeg,[...ffBase,'-f','concat','-safe','1',...inputArgs('parts.txt'),'-c:v','copy',
+    ...(asset.hasAudio?['-c:a','aac','-b:a','192k']:['-an']),'-movflags','+faststart',out],{cwd:dir,signal});
+  const check=await probeMedia(out,{signal});
+  if(Math.round(check.duration*fps)!==clip.duration||Boolean(asset.hasAudio)!==Boolean(check.hasAudio))
+    throw fault('倒放的帧数或原声不完整，保留原片。');
+  return out;
+}
+
+export async function deriveClip(store,p,{baseRevision,clipId,kind,frame},signal){
+  const c=p.timeline.clips.find(c=>c.id===clipId);
+  const asset=p.assets.find(a=>a.id===c?.assetId);
+  if(p.revision!==baseRevision||!c||c.locked)throw fault('片段已改变或锁定，请重新选择。',409);
+  if(c.track!=='video'||asset?.kind!=='video'||!['freeze','reverse'].includes(kind))throw fault('请选择录像片段。');
+  const frozen=kind==='freeze';
+  if(frozen&&(!Number.isSafeInteger(frame)||frame<c.start||frame>=c.start+c.duration))throw fault('请将播放头定位到片段内。');
+  const layer=Math.max(...p.timeline.clips.filter(x=>x.track==='video'&&x.start<c.start+c.duration&&x.start+x.duration>c.start).map(x=>x.layer||0))+1;
+  if(frozen&&layer>10000)throw fault('请先降低已有画面的层级。');
+  return mediaSlot(()=>scratch(store.paths(p.id).cache,async dir=>{
+    const file=await bake(c,asset,p.profile,kind,frame,dir,signal);
+    const source={name:(frozen?'定格 · ':'倒放 · ')+path.parse(asset.name).name+path.extname(file),derivedFrom:asset.id,kind,
+      originalHash:asset.sha256,sourceIn:sourceAt(c,frozen?frame-c.start:0),sourceEnd:sourceAt(c,frozen?frame-c.start+1:c.duration),
+      fps:p.profile.fps,originalClip:c.id,originalRevision:p.revision};
+    const {asset:added,revision}=await store.addAsset(p.id,file,source,{baseRevision,signal});
+    signal?.throwIfAborted();
+    const id=frozen?randomUUID():c.id;
+    const operation=frozen?{op:'add',clip:{id,track:'video',assetId:added.id,start:frame,duration:Math.min(p.profile.fps*2,c.start+c.duration-frame),
+      sourceIn:0,fit:c.fit,viewport:c.viewport,mask:c.mask,layer,pictureAdjust:c.pictureAdjust,
+      ...(c.framing&&{framing:{from:blendKeys(focusKeys(c),frame-c.start)}})}}:
+      {op:'update',id,changes:{assetId:added.id,sourceIn:0,timeMap:null,sampleWindow:null,speed:1}};
+    return {project:store.apply(p.id,revision,[operation],'user'),id};
+  }),signal);
+}

@@ -16,6 +16,8 @@ import {once} from 'node:events';
 import {voiceLibrary} from './voices.mjs';
 import {createReadStream} from 'node:fs';
 import {readFile,writeFile,mkdir,rm,stat,readdir,realpath,open} from 'node:fs/promises';
+import {deriveClip} from './derived-media.mjs';
+import {validateAdjustments} from '../www/adjustments.js';
 import {createStore,defaultRoot,fault} from './project.mjs';
 import {createQueue} from './jobs.mjs';
 import {timelinePlayback} from './timeline-playback.mjs';
@@ -120,7 +122,7 @@ export async function startStudio({root=defaultRoot(),port=0,legacyRoot,dependen
       }
       if(parts[0]!=='api'){
         const name=url.pathname==='/'?'index.html':url.pathname.slice(1);
-        const pageFiles=['index.html','app.js','motion-clock.js','timeline-player.js','timeline.js','studio.css','timeline.css','workbench.css','guide.js','guide-data.js','guide-controls.js','control-state.js','clip-automation.js','advanced-inspector.js','advanced-inspector.css'];
+        const pageFiles=['index.html','app.js','motion-clock.js','timeline-player.js','timeline.js','studio.css','timeline.css','workbench.css','guide.js','guide-data.js','guide-controls.js','control-state.js','clip-automation.js','advanced-inspector.js','advanced-inspector.css','adjustments.js','desk.js','glass.css'];
         const helpImage=/^guide\/(new|edit|inspector|advanced|assets|style|settings|deliver|tools|blind)\.jpg$/.test(name);
         if((!pageFiles.includes(name)&&!helpImage)||method!=='GET')throw fault('页面不存在。',404);
         res.setHeader('Content-Type',helpImage?'image/jpeg':name.endsWith('.css')?'text/css; charset=utf-8':name.endsWith('.js')?'text/javascript; charset=utf-8':'text/html; charset=utf-8');
@@ -212,6 +214,28 @@ export async function startStudio({root=defaultRoot(),port=0,legacyRoot,dependen
             if(method!=='GET')throw fault('请选择预览文件。',404);
             return json(res,await playback.describe(p,{revision:integer('revision'),frame:integer('frame'),mode:url.searchParams.get('mode'),signal:cancel.signal}));
           }finally{res.off('close',aborted);}
+        }
+        if(['derive','adjust-frame'].includes(action)&&!part&&method==='POST'){
+          const b=await readJson(req),controller=new AbortController(),signal=controller.signal;
+          const abort=()=>{if(!res.writableEnded)controller.abort();};
+          res.once('close',abort);
+          try{
+            if(b.baseRevision!==p.revision)throw fault('工程已更改，请重新读取。',409);
+            if(action==='derive'){
+              const result=await deriveClip(store,p,b,signal);
+              return json(res,{project:disclose(result.project),clipId:result.id});
+            }
+            const c=p.timeline.clips.find(c=>c.id===b.clipId);
+            if(!c||c.track!=='video'||c.locked||!Number.isSafeInteger(b.frame)||b.frame<c.start||b.frame>=c.start+c.duration)
+              throw fault('请选择未锁定的画面和片段内的帧。');
+            // p is a detached read. Only accept visual values, never a path or a filter expression.
+            c.pictureAdjust=b.pictureAdjust;c.layer=b.layer;
+            try{validateAdjustments(c,p.assets.find(a=>a.id===c.assetId));}catch(e){throw fault(e.message);}
+            const still=await drafts.still(p,b.frame,signal);
+            const bytes=await readFile(path.join(store.paths(id).cache,'drafts',still.name));
+            if(store.get(id).revision!==p.revision)throw fault('工程已更改，请重试。',409);
+            res.writeHead(200,{'Content-Type':'image/jpeg','Cache-Control':'no-store'});return res.end(bytes);
+          }finally{res.off('close',abort);}
         }
         if(action==='draft'&&!part&&method==='POST'){
           const b=await readJson(req);const d=await drafts.open(p,b.fromFrame??0);

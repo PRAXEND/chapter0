@@ -7,7 +7,7 @@ export function busyGroup(action,id=''){
   if(['mode','tab','open-project','drop-file','keep-draft','use-current','add-cue','drop-cue','add-shake','remove-shake','fix-issue'].includes(action))return null;
   if(['create','create-run','continue-create'].includes(action))return 'create';
   if(['direct','local','render','preview','pause','resume','approve-plan','replan'].includes(action))return 'jobs';
-  if(['save-clip','save-preview-cue','clip-mute','split-clip','remove','lock','add-asset-clip','insert-asset','insert-caption','add-component','pair-shots','restore-line','add-scene'].includes(action))return 'timeline';
+  if(['src-add','reverse','freeze','detach','insert-here','save-clip','save-preview-cue','clip-mute','split-clip','remove','lock','add-asset-clip','insert-asset','insert-caption','add-component','pair-shots','restore-line','add-scene'].includes(action))return 'timeline';
   if(['settings-save','use-voice','enroll-voice','audition','pin-style'].includes(action))return 'settings';
   if(['install','login','cloud-key','cloud-disconnect'].includes(action))return 'device';
   if(['charged','not-charged','compose-music','reconcile'].includes(action))return 'cloud-music';
@@ -202,7 +202,9 @@ export function syncControls({doc,project:p,jobs=[],selected,gate,scope,files=[]
     if(!styleOption||styleOption.disabled)reasons.create||='选择资源已就绪的发行风格。';
     reasons['create-run']=reasons.create||(mode==='interview'&&!files.some(f=>/^(audio|video)\//.test(f.type)||/\.(mp4|mov|m4v|mkv|webm|wav|aif|aiff|mp3|m4a|flac)$/i.test(f.name))?'选择可转录的视频或录音，或先仅创建工程。':'');
   }
-  if(clip?.locked)for(const op of ['save-clip','save-preview-cue','split-clip','remove','clip-mute','add-cue','drop-cue','add-shake','remove-shake','pair-shots'])reasons[op]=lock;
+  if(clip?.muted)reasons.detach='原声已静音。恢复原声后可以再次分离。';
+  if(clip&&(frame<clip.start||frame>=clip.start+clip.duration))reasons.freeze='播放头须在所选片段内。';
+  if(clip?.locked)for(const op of ['reverse','freeze','detach','save-clip','save-preview-cue','split-clip','remove','clip-mute','add-cue','drop-cue','add-shake','remove-shake','pair-shots'])reasons[op]=lock;
   if(clip&&!clip.locked){
     const numbers=['clip-at','clip-len','clip-in','clip-speed','clip-gain','clip-font'];
     for(const id of numbers){

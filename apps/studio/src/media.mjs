@@ -1,3 +1,5 @@
+import {validateAdjustments,hasAlpha,sectionAudio} from '../www/adjustments.js';
+import {transformSource,grade,matteChain,audioFilters} from './adjustments.mjs';
 import {fileURLToPath} from 'node:url';
 import {portraitLayout,portraitScript,portraitGraph,portraitEnding} from './presentation.mjs';
 import {shakeFilter,newsTransition} from './news-effects.mjs';
@@ -69,6 +71,7 @@ function validate(project) {
   if (![width, height].every(v => Number.isInteger(v) && v >= 16 && v <= 8192 && v % 2 === 0) || !(Number.isInteger(fps) && fps >= 1 && fps <= 60)) throw new Error('工程尺寸须为偶数，帧率范围为 1–60');
   const clips = (project.timeline?.clips ?? []).filter(c => !c.hidden && c.enabled !== false);
   for (const c of clips) {
+    validateAdjustments(c,project.assets.find(a=>a.id===c.assetId));
     validateSampleWindow(c,project);
     if(c.timeMap!=null)validateTimeMap(c,project.assets.find(a=>a.id===c.assetId),fps);
     if(c.mask!=null){if(c.track!=='video')throw Error('蒙版只能用于视频轨道。');validateMask(c.mask);}
@@ -102,11 +105,11 @@ function pictureSpans(clips, length, fromFrame, toFrame, profile) {
     // traditional two-shot transition path when the visible stack has no panes.
     const opaqueBase = active.findLastIndex(c => {
       const rect = viewportRect(c.viewport, profile);
-      return !c.mask && rect.width === profile.width && rect.height === profile.height && start - c.start >= transitionEnvelope(c).duration;
+      return !hasAlpha(c) && rect.width === profile.width && rect.height === profile.height && start - c.start >= transitionEnvelope(c).duration;
     });
     const layers = active.slice(Math.max(0, opaqueBase));
     return [{ origin, start, duration: end - start, top: active.at(-1), under: active.at(-2),
-      ...(layers.some(c => c.viewport || c.mask) && { layers }) }];
+      ...(layers.some(c => c.viewport || hasAlpha(c)) && { layers }) }];
   });
 }
 
@@ -123,11 +126,14 @@ export function buildVisualInput(clip, span, asset, profile, index) {
   const skip = span.start - anchor;
   const source = (clock.sourceIn + (anchor - clock.start) * rate) / fps;
   const args = asset.kind === 'image' ? ['-loop', '1', '-framerate', String(fps), ...inputArgs(asset.path)] : ['-ss', rounded(source), ...inputArgs(asset.path)];
+  const transformed=transformSource(asset,clip.pictureAdjust);
+  asset=transformed.asset;
   const cover = clip.fit === 'cover';
   const size = cover ? `scale=${width}:${height}:force_original_aspect_ratio=increase:force_divisible_by=2,crop=${width}:${height}` : `scale=${width}:${height}:force_original_aspect_ratio=decrease:force_divisible_by=2,pad=${width}:${height}:(ow-iw)/2:(oh-ih)/2:black`;
   const square = clip.viewport && asset.pixelAspect && asset.pixelAspect !== 1 ?
     `scale=${Math.max(2, 2 * Math.round(asset.width * asset.pixelAspect / 2))}:${asset.height},setsar=1,` : '';
-  const view = clip.framing ? framingFilter(clip, asset, profile, span.start) : square + size;
+  const view = [...transformed.filters,clip.framing ? framingFilter(clip, asset, profile, span.start) : square + size,
+    ...(clip.pictureAdjust?.keyColor?[]:grade(clip.pictureAdjust))].join(',');
   const fx=shakeFilter(clip,span.start,profile);
   const chain = `[${index}:v:0]setpts=(PTS-STARTPTS)/${rounded(rate)},fps=${fps},tpad=stop_mode=clone:stop=-1,trim=start_frame=${skip}:end_frame=${skip + span.duration},setpts=N/(${fps}*TB),${view}${fx?','+fx:''},setsar=1,format=yuv420p[v${index}]`;
   return { args, chain };
@@ -138,7 +144,9 @@ function blendFilter(clip, start) {
   const weight = `min(1,(N+${start-clip.start+fade.offset})/${fade.total})`;
   const native=newsTransition(clip.transition.type,`clip((N-1+${start-clip.start+fade.offset})/${Math.max(1,fade.total-1)},0,1)`);
   if(native)return native;
-  const expression = clip.transition.type === 'wipe-right' ? `if(lt(X,W*(${weight})),A,B)` : `A*(${weight})+B*(1-${weight})`;
+  const reveal={'wipe-right':'X/W','wipe-left':'(W-1-X)/W','wipe-down':'Y/H','wipe-up':'(H-1-Y)/H',
+    iris:'hypot((X+.5)/W-.5,(Y+.5)/H-.5)*sqrt(2)',curtain:'abs((X+.5)/W-.5)*2'}[clip.transition.type];
+  const expression = reveal ? `if(lt(${reveal},${weight}),A,B)` : `A*(${weight})+B*(1-${weight})`;
   return `blend=all_expr='${expression}':shortest=1`;
 }
 
@@ -153,14 +161,15 @@ async function composePanes(span, media, profile,work,signal) {
     const {args: input, chain} = buildVisualInput(clip, span, media.get(clip.assetId), {...profile,...rect}, i);
     args.push(...input);
     chains.push(chain);
-    let source = 'v' + i;
-    if (!picture && (fade || !full || clip.mask)) {
+    const matte=matteChain(chains,clip,i,span.layers.length+maskCount);
+    let source=matte.source;
+    if (!picture && (fade || !full || hasAlpha(clip))) {
       chains.push(`color=c=black:s=${profile.width}x${profile.height}:r=${profile.fps},format=yuv420p[canvas]`);
       picture = 'canvas';
     }
     if (fade) {
       let under = picture;
-      if (!full || clip.mask) {
+      if (!full || hasAlpha(clip)) {
         chains.push(`[${picture}]split[back${i}][part${i}]`,
           `[part${i}]crop=${rect.width}:${rect.height}:${rect.x}:${rect.y}[under${i}]`);
         picture = 'back' + i;
@@ -171,13 +180,11 @@ async function composePanes(span, media, profile,work,signal) {
     }
     if(clip.mask){
       const matte=await writeMask(clip.mask,rect.width,rect.height,work,signal);
-      const index=span.layers.length+maskCount++;
+      maskCount++;
       mattes.push(...inputArgs(matte));
-      // Hold the static gray frame for the entire foreground stream.
-      chains.push('['+source+']['+index+':v]alphamerge[cut'+i+']');
-      source='cut'+i;
     }
-    if (full && !clip.mask) picture = source;
+    source=matte.apply(source);
+    if (full && !hasAlpha(clip)) picture = source;
     else {
       chains.push(`[${picture}][${source}]overlay=x=${rect.x}:y=${rect.y}:shortest=1[stage${i}]`);
       picture = 'stage' + i;
@@ -245,7 +252,7 @@ export function audioDecode(clip,fps,first,end) {
   const source=clock.sourceIn/fps+seek/48000;
   const duration=rate*clock.duration/fps-seek/48000;
   const filter=[`atrim=duration=${rounded(duration)}`,'asetpts=PTS-STARTPTS','aresample=48000',...tempo(rate),
-    `volume=${rounded(clip.gain??1)}`,'apad',`atrim=start_sample=${skip-seek}:end_sample=${skip-seek+count}`,'asetpts=PTS-STARTPTS'].join(',');
+    `volume=${rounded(clip.gain??1)}`,'apad',`atrim=start_sample=${skip-seek}:end_sample=${skip-seek+count}`,'asetpts=PTS-STARTPTS',...audioFilters(clip,fps,first)].join(',');
   return {source,filter};
 }
 
@@ -253,7 +260,7 @@ async function renderMix(clips, media, work, fps, mixStart, mixEnd, ffmpeg, sign
   const audioClips = clips.filter(c => ['video', 'narration', 'music'].includes(c.track) && media.get(c.assetId)?.hasAudio && (c.gain ?? 1) > 0 && !c.muted);
   const buses = { voice: [], music: [], fixed: [] };
   const sampleAt = frame => Math.round(frame * 48000 / fps);
-  for (const [index, c] of audioClips.flatMap(curveRuns).entries()) {
+  for (const [index, c] of audioClips.flatMap(c=>curveRuns(c).map(run=>c.timeMap?{...run,audioAdjust:sectionAudio(c,run.start-c.start,run.duration)}:run)).entries()) {
     const first = Math.max(c.start, mixStart), end = Math.min(c.start + c.duration, mixEnd);
     if (end <= first) continue;
     const asset = media.get(c.assetId);
@@ -411,7 +418,10 @@ async function render(project, { directory, output, preview = false, window, sig
       : await pictureLayers(project,{work,directory,profile,layout,fromFrame,toFrame,projectLength,clips,signal});
     await writeFile(path.join(work,'captions.srt'),createSrt(layers,fps,{fromFrame,toFrame}));
     const final=path.join(work,'final.mp4');
-    const encoding = frozenPicture || layout || layers.length ? ['-c:v', 'libx264', '-pix_fmt', 'yuv420p', '-preset', preview ? 'ultrafast' : 'veryfast', '-crf', preview ? '22' : '18', '-threads', '2'] : ['-c:v', 'copy'];
+    const mbps=preview?0:(project.settings?.videoMbps??0);
+    if(![0,4,8,12,16,24,35,50,80].includes(mbps))throw Error('无效的 H.264 目标码率。');
+    const quality=mbps?['-b:v',mbps+'M']:['-crf',preview?'22':'18'];
+    const encoding = mbps || frozenPicture || layout || layers.length ? ['-c:v', 'libx264', '-pix_fmt', 'yuv420p', '-preset', preview ? 'ultrafast' : 'veryfast', ...quality, '-threads', '2'] : ['-c:v', 'copy'];
     const sampleAt = frame => Math.round(frame * 48000 / fps);
     const mixWindow = window ? ['-af', `atrim=start_sample=${sampleAt(fromFrame) - sampleAt(mixStart)}:end_sample=${sampleAt(toFrame) - sampleAt(mixStart)},asetpts=PTS-STARTPTS`] : [];
     onProgress(0.76);

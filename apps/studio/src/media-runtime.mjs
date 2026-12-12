@@ -104,8 +104,14 @@ export function run(exe, args, { cwd, signal, env, progress, maxOutput = 16 * 10
     let exceeded = false;
     function kill(sig) {
       if (!child.pid) return;
-      try { if (group) process.kill(-child.pid, sig); else child.kill(sig); }
-      catch (e) { if (e.code !== 'ESRCH') throw e; }
+      if(child.exitCode!==null||child.signalCode!==null)return;
+      // The process group can vanish or be unavailable while a seek aborts a decoder.
+      // Never throw from an abort listener. ChildProcess reports other failures on error.
+      if(group){
+        try{process.kill(-child.pid,sig);return;}
+        catch(e){if(e.code==='ESRCH')return;}
+      }
+      child.kill(sig);
     }
     function stop() {
       kill('SIGTERM');

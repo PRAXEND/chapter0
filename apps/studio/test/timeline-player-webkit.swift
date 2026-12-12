@@ -32,10 +32,16 @@ final class Probe: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
             // Let WebKit dispatch pointerdown and acquire capture before sending movement.
             for (i,xy) in points.enumerated() {
                 DispatchQueue.main.asyncAfter(deadline: .now() + Double(i) * 0.045) { [self] in
-                    let pos=NSPoint(x:xy[0],y:window.contentView!.bounds.height-xy[1])
+                    let pos=page.convert(NSPoint(x:xy[0],y:xy[1]),to:nil)
                     let type:NSEvent.EventType = i==0 ? .leftMouseDown : (i==points.count-1 ? .leftMouseUp : .leftMouseDragged)
                     if let event=NSEvent.mouseEvent(with:type,location:pos,modifierFlags:[],timestamp:ProcessInfo.processInfo.systemUptime,windowNumber:window.windowNumber,context:nil,eventNumber:i,clickCount:1,pressure:1) {
-                        window.sendEvent(event)
+                        // The test window may not own keyboard focus. Deliver the gesture
+                        // directly to the same native view used for trusted clicks below.
+                        switch type {
+                        case .leftMouseDown: page.mouseDown(with:event)
+                        case .leftMouseDragged: page.mouseDragged(with:event)
+                        default: page.mouseUp(with:event)
+                        }
                     }
                 }
             }

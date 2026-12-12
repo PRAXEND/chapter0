@@ -1,3 +1,4 @@
+import {hasAlpha} from '../www/adjustments.js';
 import {localAtSource} from '../www/clip-automation.js';
 import {portraitLayout,headline} from './presentation.mjs';
 import {continuousStyle} from './director-style.mjs';
@@ -114,7 +115,7 @@ export function motionCoverage(p, sourceFrames, policy, queries = [], reason = '
   for (let i = 0; i < edges.length - 1; i++) {
     const active = clips.filter((c) => c.start <= edges[i] && c.start + c.duration > edges[i]);
     if (!active.length) continue;
-    const visible = active.some(c=>c.viewport||c.mask)
+    const visible = active.some(c=>c.viewport||hasAlpha(c))
       ? visiblePanes(active.map(clip=>({clip})),p.profile).map(pane=>pane.shot.clip) : [active.at(-1)];
     const n = edges[i + 1] - edges[i];
     if (visible.some(c=>assets.get(c.assetId)?.kind==='video')) videoFrames += n;

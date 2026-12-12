@@ -17,7 +17,7 @@ function waitFor(element,events,ready,signal){
   });
 }
 const timeFrame=(seconds,fps)=>Math.floor(seconds*fps+0.00005);
-export function createTimelinePlayer({project:initial,jobs=[],video,onFrame=()=>{},onState=()=>{},frame:initialFrame=0,request=fetch}){
+export function createTimelinePlayer({project:initial,jobs=[],video,onFrame=()=>{},onState=()=>{},frame:initialFrame=0,request=fetch,range=()=>null}){
   const doc=video.ownerDocument,host=video.parentElement,buffer=doc.createElement('video'),images=[doc.createElement('img'),doc.createElement('img')];
   const videos=[video,buffer],saved=videos.map(v=>({controls:v.controls,display:v.style.display,visibility:v.style.visibility}));
   buffer.className=video.className;
@@ -115,15 +115,25 @@ export function createTimelinePlayer({project:initial,jobs=[],video,onFrame=()=>
     if(f===displayedFrame&&visible){notify('paused',source);return;}
     notify('loading',source);return showFrame(f,n);
   }
+  function loopRange(){
+    const pair=range();if(!pair)return null;
+    const [a,b=length-1]=pair;
+    return a>=0&&a<b&&b<length?[a,b]:null;
+  }
+  function replay(start){
+    playing=false;ended=false;mark(start);return play();
+  }
   function updateTime(index,seconds){
     if(!playing||status!=='playing'||index!==front)return;
     const d=slots[index];if(!d)return;
-    displayedFrame=Math.min(d.toFrame-1,d.fromFrame+timeFrame(seconds,d.fps));mark(displayedFrame);
+    const current=d.fromFrame+timeFrame(seconds,d.fps),loop=loopRange();
+    if(loop&&current>loop[1]){replay(loop[0]);return;}
+    displayedFrame=Math.min(d.toFrame-1,current);mark(displayedFrame);
   }
   function clock(index,n){
     const v=videos[index];if(!v.requestVideoFrameCallback)return;
     tick=v.requestVideoFrameCallback((_now,meta)=>{
-      tick=null;if(!alive(n)||!playing||front!==index)return;updateTime(index,meta.mediaTime);clock(index,n);
+      tick=null;if(!alive(n)||!playing||front!==index)return;updateTime(index,meta.mediaTime);if(alive(n))clock(index,n);
     });
   }
   async function prepareNext(d,n){
@@ -145,7 +155,9 @@ export function createTimelinePlayer({project:initial,jobs=[],video,onFrame=()=>
   }
   async function play(){
     if(dead||!length||playing)return;
-    if(ended){mark(0);ended=false;}
+    const loop=loopRange();
+    if(loop&&(ended||position<loop[0]||position>loop[1])){mark(loop[0]);ended=false;}
+    else if(ended){mark(0);ended=false;}
     const n=invalidate(),f=position,signal=task.signal;
     playing=true;notify('loading',source);
     try{
@@ -166,6 +178,7 @@ export function createTimelinePlayer({project:initial,jobs=[],video,onFrame=()=>
     if(dead||!playing||index!==front||status!=='playing')return;
     const n=epoch,d=slots[index];
     stopTick();
+    const loop=loopRange();if(loop&&d.toFrame>loop[1])return replay(loop[0]);
     if(d.toFrame>=length){playing=false;ended=true;displayedFrame=length-1;mark(length-1);notify('ended',d.source);return;}
     notify('buffering',d.source);
     try{

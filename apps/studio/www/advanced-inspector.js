@@ -37,7 +37,7 @@ export function mountClipInspector({element,project,clip,frame=0,commit,seek,get
   if(sidecar){element.replaceChildren();return noop;}
   const modes=video?['mask','focus',...(asset.kind==='video'?['curve']:[])]:['graphic'];
   const identity=JSON.stringify([project.id,clip.id]),signature=JSON.stringify([clip.assetId,clip.duration,clip.sourceIn,clip.speed,clip.timeMap,
-    clip.framing,clip.mask,clip.keyframes,clip.geometry,clip.portraitPlacement,project.profile,project.style]);
+    clip.pictureAdjust,clip.framing,clip.mask,clip.keyframes,clip.geometry,clip.portraitPlacement,project.profile,project.style]);
   const saved=drafts.get(identity);
   let state=saved?.state??initial(clip,graphic),conflict=Boolean(saved&&saved.signature!==signature&&Object.keys(state.dirty).length);
   if(saved&&saved.signature!==signature&&!conflict)state=initial(clip,graphic);
@@ -112,10 +112,16 @@ export function mountClipInspector({element,project,clip,frame=0,commit,seek,get
       content+='<line class="ae-time" x1="'+local/clip.duration*1000+'" x2="'+local/clip.duration*1000+'" y1="0" y2="1000"/>';
     }else{
       if(m==='focus'||m==='mask'){
-        ratio=m==='focus'?asset.width*(asset.pixelAspect||1)/asset.height:paneRatio;
+        const t=clip.pictureAdjust||{},swap=[90,270].includes(t.rotate);
+        const cropW=1-((t.left||0)+(t.right||0))/100,cropH=1-((t.top||0)+(t.bottom||0))/100;
+        const w=asset.width*(asset.pixelAspect||1)*cropW,h=asset.height*cropH;
+        const shown={width:swap?h:w,height:swap?w:h};
+        ratio=m==='focus'?shown.width/shown.height:paneRatio;
         const focus=state.focusOff?null:blendKeys(state.focus,local);
-        const r=m==='focus'?{x:0,y:0,w:1,h:1}:projectImage(asset,ratio,focus,clip.fit==='cover');
-        content='<image href="'+thumb()+'" x="'+r.x*1000+'" y="'+r.y*1000+'" width="'+r.w*1000+'" height="'+r.h*1000+'" preserveAspectRatio="none"/>';
+        const r=m==='focus'?{x:0,y:0,w:1,h:1}:projectImage(shown,ratio,focus,clip.fit==='cover');
+        const transform=`translate(500 500) scale(${t.mirrorX?-1:1} ${t.mirrorY?-1:1}) rotate(${t.rotate||0}) translate(-500 -500)`;
+        content=`<svg x="${r.x*1000}" y="${r.y*1000}" width="${r.w*1000}" height="${r.h*1000}" viewBox="0 0 1000 1000" overflow="hidden" preserveAspectRatio="none">
+          <image href="${thumb()}" transform="${transform}" x="${-10*(t.left||0)/cropW}" y="${-10*(t.top||0)/cropH}" width="${1000/cropW}" height="${1000/cropH}" preserveAspectRatio="none"/></svg>`;
       }else{const area=portraitCaption?project.profile:graphicBounds(project,clip);ratio=area.width/area.height;const image=composedBackdrop();if(image)content='<image href="'+image+'" width="1000" height="1000" preserveAspectRatio="none"/>';}
       if(m==='mask'&&p){
         const x=(p.x-p.width/2)*1000,y=(p.y-p.height/2)*1000,w=p.width*1000,h=p.height*1000;
@@ -124,7 +130,7 @@ export function mountClipInspector({element,project,clip,frame=0,commit,seek,get
         content+=dot(p.x,p.y,'center',true)+dot((x+w)/1000,(y+h)/1000,'scale',false);
       }else if(m!=='mask'){
         if(m==='focus'){
-          const aw=asset.width*(asset.pixelAspect||1)/asset.height,w=Math.min(1,paneRatio/aw)/p.zoom,h=Math.min(1,aw/paneRatio)/p.zoom;
+          const aw=ratio,w=Math.min(1,paneRatio/aw)/p.zoom,h=Math.min(1,aw/paneRatio)/p.zoom;
           content+='<rect class="ae-outline" x="'+clamp(p.x-w/2,0,1-w)*1000+'" y="'+clamp(p.y-h/2,0,1-h)*1000+'" width="'+w*1000+'" height="'+h*1000+'"/>';
         }
         content+=line(pointsAttr(rows,k=>k.x,k=>k.y))+rows.map((k,j)=>dot(k.x,k.y,j,k===p)).join('');

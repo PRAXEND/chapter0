@@ -1,3 +1,4 @@
+import {icon,assetMime,editRange} from './desk.js';
 import {sourceAt,localAtSource} from './clip-automation.js';
 // Project frames are the only timeline unit. Pixel geometry is local to the current gesture.
 const clamp=(value,min,max)=>Math.max(min,Math.min(max,value));
@@ -34,7 +35,7 @@ export function trackRows(clips) {
   }
   return {rows,count:Math.max(1,ends.length)};
 }
-const control=(id,name,sign,extra='')=>'<button type="button" data-tl="'+id+'" title="'+name+'" aria-label="'+name+'" '+extra+'>'+sign+'</button>';
+const control=(id,name,sign,extra='')=>'<button type="button" data-tl="'+id+'" title="'+name+'" aria-label="'+name+'" '+extra+'>'+icon(id)+(icon(id)?'<span class="tool-title">'+sign+'</span>':sign)+'</button>';
 export function timelineView({root,p,view,title,seek,select,commit,action,player,report,history}) {
   const fps=p.profile.fps,clips=p.timeline.clips,byId=new Map(clips.map(c=>[c.id,c])),assets=new Map(p.assets.map(a=>[a.id,a]));
   const end=clips.filter(c=>!c.hidden&&c.enabled!==false).reduce((n,c)=>Math.max(n,c.start+c.duration),0);
@@ -42,17 +43,26 @@ export function timelineView({root,p,view,title,seek,select,commit,action,player
   const extent=clips.reduce((n,c)=>Math.max(n,c.start+c.duration),Math.max(end,fps*4));
   const total=Math.min(86400*fps,extent+Math.max(fps,Math.ceil(extent*.04)));
   let canvasEnd=total,scale=1,gesture=null,raf=0,selected=view.selected,dead=false,playing=false;
+  const playable=clips.filter(c=>!c.hidden&&c.enabled!==false);
+  const cuts=[...new Set(playable.flatMap(c=>[c.start,c.start+c.duration]).filter(n=>n<end))].sort((a,b)=>a-b);
+  view.markers??=[];
+  if(view.outFrame>=end||view.inFrame>=end){delete view.inFrame;delete view.outFrame;view.loop=false;}
+  const marks=()=>view.markers.filter(n=>n<end);
+  const limits=()=>[view.inFrame??0,view.outFrame??Math.max(0,end-1)];
   let ids=new Set((view.ids||[]).filter(id=>byId.has(id)));
   if(!ids.has(selected))ids=new Set(selected&&byId.has(selected)?[selected]:[]);
   const selectedClips=()=>[...ids].map(id=>byId.get(id));
   const events=new AbortController(), listen=(node,type,fn,options={})=>node.addEventListener(type,fn,{...options,signal:events.signal});
   const guard=fn=>(...args)=>Promise.resolve().then(()=>fn(...args)).catch(report);
   root.innerHTML='<div class="timeline-header"><div class="tl-heading"><h2>时间线</h2><small>v'+p.revision+'</small></div><div class="tl-transport">'+
-    control('step-back','上一帧（←）','❮')+control('play','播放 / 暂停（空格）','▶')+control('step-next','下一帧（→）','❯')+
-    '<input class="tl-time" aria-label="定位到时间码或帧号" title="输入帧号或 时:分:秒:帧，回车定位" spellcheck="false"><span class="tl-duration"> / '+timecode(end,fps)+'</span></div></div>'+
-    '<div class="tl-tools"><div>'+control('undo','撤销（⌘Z）','↶','disabled')+control('redo','重做（⇧⌘Z）','↷','disabled')+'<i></i>'+
-    control('split','在播放头处分割（S）','分割')+control('remove','删除所选片段','删除')+control('ripple','同轨波纹删除（⇧删除）','波纹删除')+
-    control('copy','复制片段（⌘C）','复制')+control('paste','粘贴到播放头（⌘V）','粘贴')+'</div><div>'+
+    control('cutBack','上一剪点（↑）','')+control('step-back','上一帧（←）','❮')+control('play','播放 / 暂停（空格）','▶')+control('step-next','下一帧（→）','❯')+control('cutNext','下一剪点（↓）','')+
+    '<input class="tl-time" aria-label="定位到时间码或帧号" title="输入帧号或 时:分:秒:帧，回车定位" spellcheck="false"><span class="tl-duration"> / '+timecode(end,fps)+'</span></div><div class="tl-range">'+
+    control('marker','添加或移除临时标记（M），按 [ 或 ] 跳转','标记')+
+    control('markIn','设置循环入点（I）','入点')+control('markOut','设置循环出点（O，含此帧）','出点')+
+    control('loop','循环播放所标区间（L）','循环')+control('clearRange','清除入出点（Option X）','清除')+'</div></div>'+
+    '<div class="tl-tools"><div>'+control('undo','撤销（⌘Z）','','disabled')+control('redo','重做（⇧⌘Z）','','disabled')+'<i></i>'+
+    control('split','分割所选片段（S），支持多选','分割')+control('splitAll','分割穿过播放头的所有可剪片段（⇧S）','全部分割')+control('remove','删除所选片段','删除')+control('ripple','同轨波纹删除（⇧删除）','波纹删除')+
+    control('copy','复制片段（⌘C）','复制')+control('paste','粘贴到播放头（⌘V）','粘贴')+control('detach','将所选画面的原声分离到旁白轨','分离音频')+control('rangeEdit','对入出点内的所有轨道进行操作','全轨区间 ▾','hidden')+'</div><div>'+
     control('snap','吸附片段边缘与播放头（N，按住 Option 暂停吸附）','吸附','aria-pressed="'+view.snap+'"')+'<i></i>'+
     control('out','缩小','−')+control('fit','缩放至全片','全片')+control('in','放大','＋')+'</div></div>'+
     '<div class="tl-scroll" tabindex="0" aria-label="剪辑时间线"><div class="tl-sheet"><div class="tl-row tl-scale"><span class="tl-label">时间码</span><div class="tl-ruler" tabindex="0" role="slider" aria-label="播放头" aria-valuemin="0" aria-valuemax="'+Math.max(0,end-1)+'"></div></div>'+
@@ -67,12 +77,32 @@ export function timelineView({root,p,view,title,seek,select,commit,action,player
   const scroll=root.querySelector('.tl-scroll'),sheet=root.querySelector('.tl-sheet'),ruler=root.querySelector('.tl-ruler'),cursor=root.querySelector('.tl-cursor'),guide=root.querySelector('.tl-guide');
   const nodes=[...root.querySelectorAll('[data-clip]')],buttons=Object.fromEntries([...root.querySelectorAll('[data-tl]')].map(b=>[b.dataset.tl,b]));
   const time=root.querySelector('.tl-time'),nodeById=new Map(nodes.map(n=>[n.dataset.clip,n]));
+  const crosses=c=>c.start<view.frame&&view.frame<c.start+c.duration;
+  const canSplit=c=>!c.locked&&!c.motion&&!c.soundBinding&&crosses(c);
+  const pressed=(id,on)=>{
+    if(buttons[id].getAttribute('aria-pressed')!==String(on))buttons[id].setAttribute('aria-pressed',String(on));
+  };
+  function canPasteStyle(c){
+    if(!c||c.locked||c.motion||!view.attributes)return false;
+    const {kind}=view.attributes;
+    return kind==='video'?c.track==='video':kind==='sound'?assets.get(c.assetId)?.hasAudio:
+      ['caption','graphic'].includes(c.track)&&!c.shape;
+  }
   function controls() {
     const c=byId.get(selected);
-    buttons.split.disabled=!c||c.locked||!!c.motion||view.frame<=c.start||view.frame>=c.start+c.duration;
+    buttons.split.disabled=!c||selectedClips().some(k=>!canSplit(k));
+    buttons.splitAll.disabled=!playable.some(canSplit);
+    buttons.detach.disabled=ids.size!==1||c?.track!=='video'||c.locked||c.muted||!assets.get(c.assetId)?.hasAudio;
+    buttons.cutBack.disabled=!end||view.frame<=0;
+    buttons.cutNext.disabled=!end||view.frame>=end-1;
+    for(const id of ['marker','markIn','markOut','loop'])buttons[id].disabled=!end;
+    buttons.rangeEdit.hidden=view.inFrame==null||view.outFrame==null;
+    buttons.clearRange.disabled=view.inFrame==null&&view.outFrame==null&&!view.loop;
+    const [a,b]=limits();buttons.loop.disabled=!end||b<=a;
+    pressed('loop',!!view.loop);pressed('marker',view.markers.includes(view.frame));
+    pressed('markIn',view.inFrame!=null);pressed('markOut',view.outFrame!=null);
     buttons.remove.disabled=!c||selectedClips().some(k=>k.locked);
     buttons.ripple.disabled=buttons.remove.disabled||ids.size!==1;
-    if(ids.size>1)buttons.split.disabled=true;
     buttons.copy.disabled=!c;buttons.paste.disabled=!view.clipboard;
     buttons.play.disabled=!end;buttons['step-back'].disabled=!end||view.frame<=0;buttons['step-next'].disabled=!end||view.frame>=end-1;
   }
@@ -135,6 +165,15 @@ export function timelineView({root,p,view,title,seek,select,commit,action,player
       t.textContent=step<fps?timecode(n,fps).slice(3):timecode(n,fps).slice(n>=3600*fps?0:3,8);
       ruler.append(t);
     }
+    if(view.inFrame!=null||view.outFrame!=null){
+      const [a,b]=limits(),bar=document.createElement('i');bar.className='work-area';
+      bar.style.left=a*scale+'px';bar.style.width=(b-a+1)*scale+'px';bar.title=timecode(a,fps)+' – '+timecode(b,fps);
+      ruler.append(bar);
+    }
+    for(const n of marks()){
+      const flag=document.createElement('i');flag.className='tl-flag';flag.style.left=n*scale+'px';
+      flag.title='临时标记 '+timecode(n,fps);flag.dataset.marker=String(n);ruler.append(flag);
+    }
     ruler.style.setProperty('--tick',(step*scale/5)+'px');sheet.style.setProperty('--grid',step*scale+'px');
   }
   function layout(){
@@ -158,6 +197,7 @@ export function timelineView({root,p,view,title,seek,select,commit,action,player
       try{scroll.setPointerCapture(e.pointerId);}catch{}return;
     }
     if(e.button!==0)return;
+    if(e.target.dataset.marker!=null){e.preventDefault();jump(Number(e.target.dataset.marker));return;}
     const n=e.target.closest('[data-clip]'),head=e.target.closest('.tl-ruler,.tl-cursor,.tl-lane');
     if(!n&&!head)return;
     e.preventDefault();scroll.focus({preventScroll:true});
@@ -171,7 +211,7 @@ export function timelineView({root,p,view,title,seek,select,commit,action,player
     }
     choose(c.id,Boolean(edge));select(c.id,false);
     gesture.group=selectedClips();gesture.locked=gesture.group.some(k=>k.locked);
-    gesture.targets=[...new Set([0,view.frame,...clips.filter(k=>!ids.has(k.id)).flatMap(k=>[k.start,k.start+k.duration])])];
+    gesture.targets=[...new Set([0,view.frame,...marks(),...clips.filter(k=>!ids.has(k.id)).flatMap(k=>[k.start,k.start+k.duration])])];
     gesture.result=null;
   }
   function drag(){
@@ -232,8 +272,71 @@ export function timelineView({root,p,view,title,seek,select,commit,action,player
       g.group.filter(k=>!ids.has(k.soundBinding?.ownerId)).map(k=>({op:'move',id:k.id,start:k.start+g.result-g.c.start}));
     Promise.resolve(commit(commands,p.revision)).catch(error=>{if(!dead)restore();report(error);});
   }
+  function jump(n){
+    if(n==null)return;
+    const x=n*scale;
+    if(x<scroll.scrollLeft||x>scroll.scrollLeft+scroll.clientWidth-rail-14)scroll.scrollLeft=Math.max(0,x-scroll.clientWidth*.28);
+    return seek(n,false);
+  }
   function command(id){
-    if(buttons[id]?.disabled)return;
+    if(buttons[id]?.disabled||dead)return;
+    if(id==='rangeEdit'&&!buttons.rangeEdit.hidden){
+      closeMenu();player()?.pause();
+      const [a,b]=limits(),stop=b+1;
+      const rect=buttons.rangeEdit.getBoundingClientRect();
+      menu=document.createElement('div');menu.className='clip-menu glass';menu.setAttribute('role','group');
+      menu.setAttribute('aria-label','全轨区间剪辑');
+      const title=document.createElement('small');title.textContent='所有轨道 · '+(stop-a)+' 帧';menu.append(title);
+      for(const [key,label] of [['lift','删除区间，保留空隙'],['extract','删除区间，收拢全轨']]){
+        const item=document.createElement('button');item.type='button';item.textContent=label;item.dataset.range=key;
+        item.onclick=guard(()=>{
+          closeMenu();
+          if(dead||view.inFrame!==a||view.outFrame!==b)return;
+          return commit(editRange(p,a,stop,key==='extract'),p.revision,()=>{
+            delete view.inFrame;delete view.outFrame;view.loop=false;view.frame=a;
+          });
+        });
+        menu.append(item);
+      }
+      return openMenu(rect.left,rect.bottom);
+    }
+    if(id==='styleCopy'){
+      const c=byId.get(selected);if(!c||c.motion||c.shape)return;
+      if(c.track==='video')view.attributes={kind:'video',changes:{pictureAdjust:c.pictureAdjust||null}};
+      else if(['music','narration'].includes(c.track)){
+        const sound={...c.audioAdjust};delete sound.offsetFrames;delete sound.totalFrames;
+        view.attributes={kind:'sound',changes:{audioAdjust:sound,gain:c.gain??1}};
+      }else view.attributes={kind:'text',changes:{style:c.style||{}}};
+      return;
+    }
+    if(id==='stylePaste'){
+      const target=selectedClips();
+      if(!target.length||!target.every(canPasteStyle))throw Error('请先复制属性，再选择类型匹配且未锁定的片段。');
+      return commit(target.map(c=>({op:'update',id:c.id,changes:{...structuredClone(view.attributes.changes),
+        ...(c.track==='caption'&&{portraitPlacement:'free'})}})),p.revision);
+    }
+    if(id==='cutBack')return jump(cuts.findLast(n=>n<view.frame)??0);
+    if(id==='cutNext')return jump(cuts.find(n=>n>view.frame)??end-1);
+    if(id==='markerBack')return jump(marks().findLast(n=>n<view.frame));
+    if(id==='markerNext')return jump(marks().find(n=>n>view.frame));
+    if(['marker','markIn','markOut','clearRange','loop'].includes(id)){
+      const n=view.frame;
+      if(id==='marker')view.markers=view.markers.includes(n)?view.markers.filter(x=>x!==n):[...view.markers,n].sort((a,b)=>a-b);
+      if(id==='markIn'){view.inFrame=n;if(view.outFrame<n)delete view.outFrame;}
+      if(id==='markOut'){view.outFrame=n;if(view.inFrame>n)delete view.inFrame;}
+      if(id==='clearRange'){delete view.inFrame;delete view.outFrame;view.loop=false;}
+      const [a,b]=limits();
+      if(b<=a)view.loop=false;
+      if(id==='loop')view.loop=!view.loop;
+      ticks();controls();
+      if(view.loop&&id==='loop'&&!player()?.playing)return player()?.play();
+      return;
+    }
+    if(id==='splitAll'||id==='split'&&ids.size>1){
+      const items=id==='splitAll'?playable.filter(canSplit):selectedClips();
+      if(items.length)return commit(items.map(c=>({op:'split',id:c.id,atFrame:view.frame,newId:crypto.randomUUID()})),p.revision);
+      return;
+    }
     if(id==='snap'){view.snap=!view.snap;buttons.snap.setAttribute('aria-pressed',view.snap);return;}
     if(id==='fit'||id==='out'||id==='in')return zoom(id==='fit'?1:view.zoom*(id==='in'?2:.5));
     if(id==='play')return player()?.toggle();
@@ -251,6 +354,51 @@ export function timelineView({root,p,view,title,seek,select,commit,action,player
     }
     return action(id,selected);
   }
+  let hovered;
+  function clearDrop(){hovered?.classList.remove('drop-hover');hovered=null;if(!gesture)guide.hidden=true;}
+  function dropTarget(e){
+    const lane=e.target.closest('.tl-lane');
+    if(!lane||!Array.from(e.dataTransfer?.types||[]).includes(assetMime)||gesture)return;
+    const position=clamp(coordinate(e.clientX),0,86400*fps-1);
+    const targets=view.snap&&!e.altKey?[0,view.frame,...marks(),...cuts,end]:[];
+    const {value}=snapPosition(position,[0],targets,8/scale,0,86400*fps-1);
+    e.preventDefault();e.dataTransfer.dropEffect='copy';
+    if(hovered!==lane){clearDrop();hovered=lane;lane.classList.add('drop-hover');}
+    guide.hidden=false;guide.style.transform='translateX('+value*scale+'px)';
+    return {track:lane.dataset.track,frame:value};
+  }
+  listen(scroll,'dragover',e=>{if(!dropTarget(e))clearDrop();});
+  listen(scroll,'dragleave',e=>{if(!scroll.contains(e.relatedTarget))clearDrop();});
+  listen(scroll,'drop',e=>{
+    const target=dropTarget(e);clearDrop();if(!target)return;
+    const raw=e.dataTransfer.getData(assetMime);
+    guard(async()=>{
+      const {project,id}=JSON.parse(raw);if(project!==p.id||!assets.has(id))throw Error('请拖入本工程素材。');
+      return action('drop',{id,...target});
+    })();
+  });
+  listen(document,'dragend',clearDrop);
+  let menu;
+  const closeMenu=()=>{menu?.remove();menu=null;};
+  listen(scroll,'contextmenu',e=>{
+    const n=e.target.closest('[data-clip]');if(!n)return;
+    e.preventDefault();closeMenu();player()?.pause();
+    const id=n.dataset.clip;choose(id);select(id,false);
+    menu=document.createElement('div');menu.className='clip-menu glass';menu.setAttribute('role','group');menu.setAttribute('aria-label','片段操作');
+    for(const [key,label] of [['split','在播放头分割'],['copy','复制'],['paste','粘贴到播放头'],['styleCopy','复制片段属性'],['stylePaste','粘贴属性到所选'],['detach','分离音频'],['ripple','同轨波纹删除'],['remove','删除']]){
+      const b=document.createElement('button');b.type='button';b.textContent=label;b.disabled=key==='styleCopy'?!!(byId.get(id).motion||byId.get(id).shape):key==='stylePaste'?!selectedClips().every(canPasteStyle):buttons[key].disabled;
+      b.onclick=guard(()=>{closeMenu();return command(key);});menu.append(b);
+    }
+    openMenu(e.clientX,e.clientY);
+  });
+  function openMenu(x,y){
+    root.append(menu);
+    menu.style.left=Math.max(4,Math.min(x,innerWidth-menu.offsetWidth-8))+'px';
+    menu.style.top=Math.max(4,Math.min(y,innerHeight-menu.offsetHeight-8))+'px';
+    menu.querySelector('button:enabled')?.focus({preventScroll:true});
+  }
+  listen(document,'pointerdown',e=>{if(!menu?.contains(e.target))closeMenu();},true);
+  listen(document,'focusin',e=>{if(menu&&!menu.contains(e.target))closeMenu();});
   listen(scroll,'pointerdown',begin);listen(scroll,'pointermove',move);listen(scroll,'pointerup',e=>finish(e));
   listen(scroll,'pointercancel',e=>finish(e,true));listen(scroll,'lostpointercapture',e=>{if(gesture)finish(e,true);});
   listen(scroll,'scroll',()=>{view.scroll=scroll.scrollLeft;ticks();},{passive:true});
@@ -261,7 +409,11 @@ export function timelineView({root,p,view,title,seek,select,commit,action,player
     const commands=items.filter(c=>Boolean(lock?c.locked:c[key])!==value).map(c=>lock?{op:'lock',id:c.id,locked:value}:{op:'update',id:c.id,changes:{[key]:value}});
     if(commands.length)return commit(commands,p.revision);}));
   listen(document,'keydown',e=>{
-    if(e.defaultPrevented||e.isComposing||document.querySelector('dialog[open]')||e.target.closest('input,textarea,select,[contenteditable="true"]'))return;
+    if(menu){
+      if(e.key==='Escape'){e.preventDefault();closeMenu();scroll.focus({preventScroll:true});}
+      return;
+    }
+    if(e.defaultPrevented||document.documentElement.classList.contains('preview-expanded')||e.isComposing||document.querySelector('dialog[open]')||e.target.closest('input,textarea,select,[contenteditable="true"]'))return;
     if(e.target.closest('button,a')&&e.key===' '&&!e.target.closest('[data-clip],.tl-scroll'))return;
     if(e.key==='Enter'&&e.target.dataset.clip){e.preventDefault();choose(e.target.dataset.clip);select(selected,true);return;}
     const cmd=e.metaKey||e.ctrlKey,key=e.key.toLowerCase();
@@ -270,7 +422,8 @@ export function timelineView({root,p,view,title,seek,select,commit,action,player
       if(group.some(c=>c.locked||c.start+delta<0))return;
       guard(commit)(group.filter(c=>!ids.has(c.soundBinding?.ownerId)).map(c=>({op:'move',id:c.id,start:c.start+delta})),p.revision);return;
     }
-    const id=cmd?({z:e.shiftKey?'redo':'undo',y:'redo',c:'copy',v:'paste'}[key]):({' ':'play',arrowleft:'step-back',arrowright:'step-next',s:'split',n:'snap',delete:e.shiftKey?'ripple':'remove',backspace:e.shiftKey?'ripple':'remove','+':'in','=':'in','-':'out'}[key]);
+    if(e.altKey&&key==='x'&&!cmd){e.preventDefault();command('clearRange');return;}
+    const id=cmd?({z:e.shiftKey?'redo':'undo',y:'redo',c:e.shiftKey?'styleCopy':'copy',v:e.shiftKey?'stylePaste':'paste'}[key]):({' ':'play',arrowleft:'step-back',arrowright:'step-next',s:e.shiftKey?'splitAll':'split',n:'snap',arrowup:'cutBack',arrowdown:'cutNext',m:'marker',i:'markIn',o:'markOut',l:'loop','[':'markerBack',']':'markerNext',delete:e.shiftKey?'ripple':'remove',backspace:e.shiftKey?'ripple':'remove','+':'in','=':'in','-':'out'}[key]);
     if(id){if(cmd&&['c','v'].includes(key)&&(!selected&&!view.clipboard||String(window.getSelection())))return;e.preventDefault();guard(command)(id);}
     else if(!cmd&&['home','end'].includes(key)){e.preventDefault();seek(key==='home'?0:Math.max(0,end-1),false);}
   });
@@ -280,6 +433,6 @@ export function timelineView({root,p,view,title,seek,select,commit,action,player
   history().then(h=>{if(!dead&&h.revision===p.revision){buttons.undo.disabled=!h.canUndo;buttons.redo.disabled=!h.canRedo;
       buttons.undo.title=h.undoReason||h.undoLabel||'撤销（⌘Z）';buttons.redo.title=h.redoReason||h.redoLabel||'重做（⇧⌘Z）';}}).catch(report);
   return {frame,choose,setPlaying(active){playing=active;buttons.play.textContent=active?'Ⅱ':'▶';},
-    destroy(){dead=true;resize.disconnect();events.abort();cancelAnimationFrame(raf);},
+    destroy(){dead=true;closeMenu();resize.disconnect();events.abort();cancelAnimationFrame(raf);},
     get dragging(){return !!gesture;}};
 }

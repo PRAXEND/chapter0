@@ -1,3 +1,4 @@
+import {hasAlpha} from '../www/adjustments.js';
 import {exposedMaskRegions} from './clip-mask.mjs';
 // Normalized stage coordinates use a top-left origin. Snap adjoining boundaries
 // together on the output's 4:2:0 chroma grid so two halves never leave a seam.
@@ -28,6 +29,8 @@ export function compositionOrder(items, getClip=item=>item) {
   const key=c=>c.start-(c.stackOrigin?.offsetFrames||0);
   return [...items].sort((a,b)=>{
     const ca=getClip(a), cb=getClip(b), time=key(ca)-key(cb);
+    const layer=(ca.layer??0)-(cb.layer??0);
+    if(layer)return layer;
     if(time) return time;
     const idA=ca.stackOrigin?.id||ca.id, idB=cb.stackOrigin?.id||cb.id;
     if(index.has(idA)&&index.has(idB))return index.get(idA)-index.get(idB);
@@ -57,7 +60,7 @@ function uncovered(area, mask) {
 // Work down through the stack. Keep the actual exposed parts of a backdrop
 // so movement or a source in a different pane cannot be credited to this shot.
 export function visiblePanes(shots, profile) {
-  if(shots.some(s=>s.clip.mask))return exposedMaskRegions(shots,profile,normalizedViewport);
+  if(shots.some(s=>hasAlpha(s.clip)))return exposedMaskRegions(shots,profile,normalizedViewport);
   const result=[], covered=[];
   for (const shot of [...shots].reverse()) {
     const rect=normalizedViewport(shot.clip.viewport,profile);

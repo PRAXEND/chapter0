@@ -69,6 +69,9 @@ function inventoryView(){
     if(reason)dd.append(node('small',' · '+reason));
     const locate=node('button','定位');locate.className='guide-locate';locate.type='button';locate.addEventListener('click',()=>{
       returnTo=null;panel.close();if(!el.isConnected)return;
+      if(el.closest('#drawer')&&!document.body.classList.contains('drawer-open'))document.getElementById('library-toggle')?.click();
+      const panelName=el.closest('[data-panel]')?.dataset.panel;
+      if(panelName)document.querySelector('button[data-pane="'+panelName+'"]')?.click();
       for(let parent=el.parentElement;parent;parent=parent.parentElement)if(parent.tagName==='DETAILS')parent.open=true;
       el.scrollIntoView({block:'center'});el.focus({preventScroll:true});el.classList.add('control-highlight');setTimeout(()=>el.classList.remove('control-highlight'),1800);
     });dt.append(locate);div.append(dt,dd);list.append(div);

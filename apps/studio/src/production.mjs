@@ -387,7 +387,7 @@ const clipFields = [
   'anchorSourceFrame',
   'anchorAssetId',
   'viewport','mask','timeMap','portraitPlacement',
-  'pictureEffects','soundDesign',
+  'pictureAdjust','audioAdjust','layer','pictureEffects','soundDesign',
   'motion',
   'framing',
   'shape',
@@ -399,7 +399,7 @@ const projectClip = (c, shareText = true) =>
     [...clipFields, 'speechGroup', 'speechCue', 'alignmentMethod', 'cueTiming','templateRole','template','visualStage','role']
       .filter((k) => Object.hasOwn(c, k) && (shareText || k !== 'text'))
       .map((k) => [k, k==='motion' && !shareText ? {...c.motion,props:Object.fromEntries(Object.entries(c.motion.props||{}).filter(([,value])=>typeof value!=='string'))} : c[k]])
-  ),...(c.style?{style:Object.fromEntries(Object.entries(c.style).filter(([key])=>['fontSize','color','fontFamily','backgroundColor','borderColor','strokeWidth'].includes(key)))}:{})});
+  ),...(c.style?{style:Object.fromEntries(Object.entries(c.style).filter(([key])=>['fontSize','color','fontFamily','backgroundColor','borderColor','strokeWidth','outlineColor','outlineWidth','bold','italic','letterSpacing'].includes(key)))}:{})});
 function timelineTiming(project) {
   const visible=project.timeline.clips.filter(c=>!c.hidden&&c.enabled!==false);
   const end=rows=>rows.reduce((max,c)=>Math.max(max,c.start+c.duration),0);
@@ -461,6 +461,7 @@ async function context(deps, project, selection) {
       source: publicSource(a.source),
     })),
     timeline: { clips: project.timeline.clips.map((c) => projectClip(c, shared)) },
+    adjustmentFields:'studio_edit update changes: for video, layer (integer -10000..10000; higher is in front), pictureAdjust {rotate:0|90|180|270,mirrorX,mirrorY,left,right,top,bottom (crop %, keep >=5% each axis),opacity:0..100,brightness,contrast,saturation,temperature (-100..100),hue:-180..180,sharpness:0..100,blur:0..40,keyColor:#RRGGBB,similarity:1..100,softness:0..100}. For clips with audio, audioAdjust {fadeIn,fadeOut (seconds 0..60),bass,treble (-12..12 dB),balance:-100..100,lowCut:boolean}. Merge with existing nested values, null clears. For a new fade remove offsetFrames/totalFrames. Do not change permissions or locked clips.',
     editOperations:'studio_edit also accepts move(id,start), trim(id,edge:"start"|"end",atFrame), split(id,atFrame,newId), speed(id,speed), and ripple-remove(id). Use time-map(id, points:[{frame,sourceFrame}]) on video to preserve both endpoints while varying speed. Points are relative to the visible cut, from (0,0) to (duration, visible source span); consecutive slopes must be 0.125–8. Set points:null for constant speed. Video mask={shape:rectangle|ellipse,x,y,width,height,feather,invert}, normalized relative to its own pane, x/y center. For a multi-point camera move use framing={from:{x,y,zoom},to:{x,y,zoom},keys:[{frame,x,y,zoom}]} with interior local frames. Unlocked native text/graphic keyframes accept frame,x,y,scale,opacity,rotation. Use portraitPlacement:free to explicitly position a v8 portrait caption. Move/split use absolute project frames and an exclusive end. Speed keeps both source endpoints. A same-track ripple refuses overlapping or locked pieces. Move intact JSX components or edit their cues with studio_component.',
     storyboard:(project.storyboard||[]).map(b=>({videoClipId:b.videoClipId,assetId:b.assetId,start:b.start,duration:b.duration,
       sourceStart:b.sourceStart,sourceEnd:b.sourceEnd,speechGroup:b.speechGroup,claimUrl:urlForModel(b.claimUrl),
