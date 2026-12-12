@@ -1,4 +1,4 @@
-const report=value=>webkit.messageHandlers.transport.postMessage(value);
+const report=value=>webkit.messageHandlers.transport.postMessage(JSON.parse(JSON.stringify(value)));
 const wait=async(ok,what='界面状态',timeout=7200)=>{
  const start=performance.now();
  while(performance.now()-start<timeout){if(ok())return;await new Promise(r=>setTimeout(r,30));}
@@ -151,6 +151,7 @@ try{
  const playButton=el('monitor-play').getBoundingClientRect(),point=[playButton.x+playButton.width/2,playButton.y+playButton.height/2];
  let trusted=false;
  el('monitor-play').addEventListener('click',e=>{trusted=e.isTrusted;},{once:true});
+ truth(document.elementFromPoint(...point)===el('monitor-play'),'上传提示不能拦截预览播放');
  report({click:point});await wait(()=>Number(el('monitor-seek').value)>20,'放大预览开始播放',20000);
  truth(trusted,'WebKit 监视器收到原生播放点击');
  el('monitor-size').click();const at=Number(el('monitor-seek').value);
@@ -220,6 +221,37 @@ try{
  await wait(()=>el('monitor-seek').value==='9','返回工程标记');
  ok('工程抽屉、素材筛选、小窗口高度、标记及区间');
  truth((await projectNow()).timeline.markers[0].frame===9,'标记随工程保存');
+ {
+   const uncommit=async label=>{await wait(()=>!tool('undo').disabled);await committed(()=>tool('undo').click(),label);};
+   const editor=()=>document.querySelector('dialog.editor-sheet[open] form');
+   const selectSource=async()=>{input('clip-picker','monitor-source');await wait(()=>document.querySelector('.clip-envelope')&&!tool('keyframes').disabled,'音画曲线入口');};
+   await selectSource();
+   document.querySelector('.clip-envelope').click();await wait(editor,'关键帧编辑器');
+   const curve=editor(),rows=curve.elements;
+   curve.querySelector('[data-node=add]').click();
+   rows.amount.value='42';rows.amount.dispatchEvent(new Event('change'));
+   await wait(()=>curve.querySelector('.env-preview img').naturalWidth>0,'合成帧更新',14000);
+   const afterKey=await committed(()=>curve.querySelector('button.primary').click(),'应用透明度');
+   truth(afterKey.timeline.clips[0].envelope.opacity[0].value===42&&document.querySelector('.tl-anchor'),'时间线关键帧');
+   await uncommit('撤回透明度');await selectSource();
+   document.querySelector('.clip-mask').click();await wait(editor,'钢笔工具');
+   const pen=editor();pen.querySelector('[data-shape=polygon]').click();
+   pen.querySelector('[data-shape=ellipse]').click();
+   pen.elements.operation.value='subtract';pen.elements.operation.dispatchEvent(new Event('change'));
+   await wait(()=>pen.querySelector('.mask-board img').naturalWidth,'多层蒙版合成',14000);
+   const afterMask=await committed(()=>pen.querySelector('button.primary').click(),'应用蒙版');
+   truth(afterMask.timeline.clips[0].mask.points.length===4&&afterMask.timeline.clips[0].mask.layers[0].op==='subtract','蒙版自定义路径、相减');
+   await uncommit('撤回蒙版');await selectSource();
+   document.querySelector('.clip-grade').click();await wait(editor,'调色工具');
+   const room=editor();room.querySelector('[data-look=film]').click();
+   room.querySelector('[data-grade=hsl]').click();
+   room.elements.hue.value=12;room.elements.hue.dispatchEvent(new Event('input',{bubbles:true}));
+   await wait(()=>room.querySelector('.color-frame img').naturalWidth>0,'调色预览',15000);
+   const afterLook=await committed(()=>room.querySelector('button.primary').click(),'应用调色');
+   truth(afterLook.timeline.clips[0].pictureAdjust.look.bands.red[0]===12,'HSL 分色值');
+   await uncommit('撤回调色');await selectSource();
+   ok('可编辑曲线、钢笔叠加、分色调色及逐项撤销');
+ }
  const revisionBefore=version();
  input('fx-brightness',35);input('fx-contrast',10);input('fx-rotate',90);
  await wait(()=>el('trial-frame')?.naturalWidth,'暂停帧试调',15000);

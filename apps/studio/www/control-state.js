@@ -163,6 +163,7 @@ export function syncControls({doc,project:p,jobs=[],selected,gate,scope,files=[]
     if(isLocked(p,clip)){if(!n.dataset.clipLocked)n.dataset.wasDisabled=String(n.disabled);n.dataset.clipLocked='1';n.disabled=true;n.title=lock;}
     else if(n.dataset.clipLocked){delete n.dataset.clipLocked;n.disabled=n.dataset.wasDisabled==='true';delete n.dataset.wasDisabled;}
   }
+  for(const n of doc.querySelectorAll('#inspect .clip-envelope,#inspect .clip-mask,#inspect .clip-grade'))native(n,isLocked(p,clip)?lock:'');
   const conflicts=drafts?.conflicts(page)||[];
   let banner=by('control-conflicts');
   if(conflicts.length){

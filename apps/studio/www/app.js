@@ -1,4 +1,5 @@
 import {lanesOf,laneOf,groupOf,targetLane,isLocked} from './tracks.js';
+import {monitorTools,bindMonitorTools} from './monitor-tools.js';
 import {mountMixer} from './track-panel.js';
 import {displayOptions,changeDisplay,workspaceMenu,initDisplay} from './workspace.js';
 import {icon,adjustmentPanel,readAdjustments,refreshAdjustments,bindWorkspace,showPane,mediaShelf,addMedia,placeMedia,separateAudio,parseSrt} from './desk.js';
@@ -9,7 +10,7 @@ import {sourceAt,storyboardSourceRange} from './clip-automation.js';
 import {timelineView} from './timeline.js';
 import {createTimelinePlayer} from './timeline-player.js';
 let timeline,transport,advanced,editorView,editorProject,openingProject=0,viewEpoch=0,styleEpoch=0,dialogEpoch=0;
-let unbindDesk,trialRequest,trialDelay,trialUrl;
+let unbindDesk,unbindMonitor,trialRequest,trialDelay,trialUrl;
 function clearTrial(){
   clearTimeout(trialDelay);trialDelay=null;trialRequest?.abort();trialRequest=null;
   if(trialUrl)URL.revokeObjectURL(trialUrl);
@@ -18,7 +19,7 @@ function clearTrial(){
 function previewChanges(){
   clearTrial();
   const p=s.p,c=p?.timeline.clips.find(c=>c.id===s.clip),frame=playhead();
-  if(c?.track!=='video'||c.locked||frame<c.start||frame>=c.start+c.duration||transport?.playing)return;
+  if(c?.track!=='video'||isLocked(p,c)||frame<c.start||frame>=c.start+c.duration||transport?.playing)return;
   const diff=readAdjustments(c,k=>drafts.changed(el(k)));
   if(!diff.pictureAdjust&&diff.layer==null)return;
   const screen=el('player').closest('.screen');
@@ -38,7 +39,7 @@ function previewChanges(){
   },230);
 }
 function releaseEditor(){
-  clearTrial();unbindDesk?.();unbindDesk=null;
+  clearTrial();unbindDesk?.();unbindDesk=null;unbindMonitor?.();unbindMonitor=null;
   const pane=el('inspect');
   if(pane&&editorView)editorView.inspectState={clip:pane.dataset.id,scroll:pane.scrollTop,
     opened:[...pane.querySelectorAll('details[open]')].map(n=>n.querySelector('summary')?.textContent)};
@@ -160,15 +161,15 @@ const videoRate=(id,rate)=>field('导出视频目标码率',select(id,[[0,'自�
 function newPage(fresh=true){
   shell('new');
   if(fresh){drafts.capture();captureNew();openingProject++;viewEpoch++;stopRevisions();releaseEditor();editorProject=null;s.p=null;s.jobs=[];s.tab='new';}
-  renderNav();el('current-title').textContent='新建工程';el('top-actions').innerHTML=btn('import-folder','打开工程文件夹');
+  renderNav();el('current-title').textContent='Video Studio';el('top-actions').innerHTML=btn('import-folder','打开工程文件夹');
   const f=s.form;
-  el('content').innerHTML=`<section class="page new-page">${pageHeading('新建工程','选一种起点，再告诉 Codex 这条片要讲什么。','new')}
-  <p id="creation-progress" role="status" class="help" hidden>正在创建工程并导入所选素材…</p><fieldset id="new-project-fields" aria-label="新建工程参数"><div class="modes">${Object.entries(modeLabels).map(([k,v],n)=>`<button data-act="mode" data-id="${k}" class="mode ${s.mode===k?'chosen':''}"><span aria-hidden="true" class="mode-icon mode-${k}"></span><strong>${v}</strong><small>${['找来源、写稿并组接画面','按原稿匹配镜头与旁白','保留同期声，按原句精剪'][n]}</small></button>`).join('')}</div>
-  <div class="card project-setup"><div class="brief-section"><h2>创作内容</h2>${field('工程名称',input('new-title',f.title,'text','placeholder="例如，岛上的第一场雨" maxlength="160"'))}
+  el('content').innerHTML=`<section class="page new-page">${pageHeading('新建工程','从一个选题、一份脚本或一段原片开始。','new')}
+  <p id="creation-progress" role="status" class="help" hidden>正在创建工程并导入所选素材…</p><fieldset id="new-project-fields" aria-label="新建工程参数"><div class="modes">${Object.entries(modeLabels).map(([k,v],n)=>`<button data-act="mode" data-id="${k}" aria-pressed="${s.mode===k}" class="mode ${s.mode===k?'chosen':''}"><span aria-hidden="true" class="mode-icon mode-${k}">${icon('start-'+k)}</span><strong>${v}</strong><small>${['找来源、写稿并组接画面','按原稿匹配镜头与旁白','保留同期声，按原句精剪'][n]}</small></button>`).join('')}</div>
+  <div class="card project-setup"><div class="brief-section"><h2>${icon('edit')}创作内容</h2>${field('工程名称',input('new-title',f.title,'text','placeholder="例如，岛上的第一场雨" maxlength="160"'))}
   ${field(s.mode==='topic'?'选题与制作要求':'制作要求',area('brief',f.brief,3,s.mode==='interview'?'保留哪些观点，想剪成多长？':'想让观众看懂什么？'))}
   ${s.mode==='script'?field('脚本',area('script',f.script,5,'粘贴准备好的旁白或分镜稿')):''}
   ${s.mode==='topic'?'<details class="fold"><summary>素材来源</summary>'+field('素材范围',select('new-source-scope',[['search','检索和使用工程素材'],['project','仅使用工程已有素材']],f.sourceScope||'search'))+field('出处网页（每行一个，可选）',area('new-facts',f.factUrls,2))+field('可用的媒体文件直链（可选）',area('new-urls',f.sourceUrls,2))+'</details>':''}
-  <div class="form-grid basic-specs">${field('画幅',select('ratio',[['16:9','16:9 横屏'],['9:16','9:16 竖屏'],['1:1','1:1 方形']],f.ratio||'16:9'))}${field('风格',select('new-style',styleOptions(),f.style||styleOptions().find(row=>!row[2])?.[0]))}${field('目标片长（秒，可留空）',input('new-duration',f.targetDuration||'','number','min="1"'))}</div>
+  <div class="form-grid basic-specs">${field('画幅',select('ratio',[['16:9','16:9 横屏'],['9:16','9:16 竖屏'],['1:1','1:1 方形']],f.ratio||'16:9'))}${field('风格',select('new-style',styleOptions(),f.style||styleOptions().find(row=>!row[2])?.[0]))}${field('目标片长（秒）',input('new-duration',f.targetDuration||'','number','placeholder="自动" min="1"'))}</div>
   <details class="fold"><summary>分辨率、帧率与导出</summary>
   <div class="form-grid">${field('画幅短边',select('new-resolution',[[720,'720 px'],[1080,'1080 px'],[2160,'2160 px · 横竖屏 4K']],f.resolution||1080))}
   ${field('工程帧率',select('new-fps',[24,25,30,50,60].map(n=>[n,n+' fps']),f.fps||30))}</div>
@@ -176,7 +177,7 @@ function newPage(fresh=true){
   <small>时间线和导出共用画幅和帧率。建好工程后可在工程设置里改导出码率。</small></details>
   <details class="fold"><summary>片长范围、旁白与字幕</summary><div class="form-grid">${field('最短片长（秒）',input('new-min',f.minimum||'','number','min=".01" step="any"'))}${field('最大片长（秒）',input('new-max',f.maximum||'','number','min=".01" step="any"'))}</div>
   ${s.voices.length?field('本期音色',select('new-voice',[['','跟随所选风格'],...s.voices.map(v=>[v.id,v.name])],f.voice||'')):''}
-  ${field('字幕',select('new-captions',[['burned-in','画面字幕和 SRT'],['sidecar','只导出 SRT']],f.captionDisplay||'burned-in'))}</details></div><div class="setup-side"><h2>素材和审片</h2><div class="outline"><label class="file-well">${icon('plus')}${s.mode==='interview'?'选择原片':'添加本地素材'}${fileInput('new-files')}</label><small id="selected-files">${s.newFiles.length?esc(s.newFiles.map(f=>f.name).join('、')):'支持视频、音频和图片，可在工程中继续添加。'}</small></div>
+  ${field('字幕',select('new-captions',[['burned-in','画面字幕和 SRT'],['sidecar','只导出 SRT']],f.captionDisplay||'burned-in'))}</details></div><div class="setup-side"><h2>${icon('assets')}素材和审片</h2><div class="outline"><label class="file-well">${icon('plus')}${s.mode==='interview'?'选择原片':'添加本地素材'}${fileInput('new-files')}</label><small id="selected-files">${s.newFiles.length?esc(s.newFiles.map(f=>f.name).join('、')):'支持视频、音频和图片，可在工程中继续添加。'}</small></div>
   <details class="fold"><summary>分镜确认与转录文字</summary>${check('new-confirm-sequence','制作前由我确认正式分镜与台词',f.confirmSequence===true)}${check('new-share-text','分享语音转录文字',f.shareTranscript!==false)}</details>
   <fieldset class="review-options"><legend>画面分享与审片</legend>${check('new-share-frames','与 Codex 分享选取的素材、风格和成片帧（含画面字幕）',f.shareFrames===true)}${check('new-auto-review','导演自动回看首版，保留首版与回看版',f.autoReview!==false)}${check('new-final-review','让独立审片人终审最终候选',f.finalReview!==false)}<p id="review-mode" role="status" aria-live="polite"></p></fieldset>
   <div class="actions">${btn('create','仅创建工程')}${btn('create-run','创建并开始制作','primary')}</div></div></div>
@@ -358,6 +359,9 @@ function insertTools(p){
   <details><summary>文字动效</summary><div class="actions">${select('new-component',[...s.components].sort((a,b)=>Number(b.styleId===p.style?.id)-Number(a.styleId===p.style?.id)).map(c=>[c.id,(c.styleId==='henry-hot-news'?'热点 · ':'科普 · ')+c.name]),undefined,'选择动效组件')}${btn('add-component','插入动效')}
   </div></details>`;
 }
+document.addEventListener('click',e=>{if(e.target.closest('.clip-envelope'))timeline?.command('keyframes');
+  if(e.target.closest('.clip-grade'))timeline?.command('grade');
+  if(e.target.closest('.clip-mask'))timeline?.command('mask');});
 function mountTimeline(p){
   const onError=e=>{notice(e?.message||String(e));if(e?.status===409&&s.p?.id===p.id)reload().catch(e=>notice(e.message));};
   mountMixer(el('mixer'),p,editorView,edit,onError);
@@ -393,7 +397,15 @@ function expandMonitor(expanded){
   }
   toggle.focus({preventScroll:true});
 }
+function monitorPreferences(p){
+  unbindMonitor?.();
+  unbindMonitor=bindMonitorTools(el('project-monitor'),p,api,e=>notice(e.message),()=>{
+    if(s.p?.id!==p.id||s.tab!=='edit')return;
+    if(displayOptions().preview!=='proxy')changeDisplay({preview:'proxy'});else draw();
+  });
+}
 function bindMonitor(){
+  monitorPreferences(s.p);
   const monitor=el('project-monitor'),range=el('monitor-seek');
   el('monitor-size').onclick=()=>expandMonitor(!monitor.classList.contains('expanded'));
   el('monitor-play').onclick=safeAction(()=>transport.toggle());
@@ -404,10 +416,11 @@ function bindMonitor(){
     e.stopPropagation();
     if(e.key==='Escape'){e.preventDefault();expandMonitor(false);}
     else if(e.key==='Tab'){
-      const buttons=[...monitor.querySelectorAll('button:not(:disabled),input:not(:disabled)')];
+      const buttons=[...monitor.querySelectorAll('button:not(:disabled),input:not(:disabled),select:not(:disabled)')].filter(n=>n.offsetWidth>0);
       const edge=e.shiftKey?buttons[0]:buttons.at(-1);
       if(e.target===edge){e.preventDefault();(e.shiftKey?buttons.at(-1):buttons[0]).focus();}
-    }else if(e.target!==range&&['ArrowLeft','ArrowRight'].includes(e.key)){
+    }else if(e.target.tagName==='SELECT')return;
+    else if(e.target!==range&&['ArrowLeft','ArrowRight'].includes(e.key)){
       e.preventDefault();safeAction(()=>transport.step(e.key==='ArrowLeft'?-1:1))();
     }
   };
@@ -431,7 +444,7 @@ function drawEdit(){
   ${!clips.length?'<div class="empty"><p>时间线为空</p>'+btn('tab','添加素材','','assets')+'</div>':''}</div>
   </div><div class="monitor-foot"><span id="monitor-status" role="status"></span><span class="mono" id="monitor-format"></span>
   <div class="monitor-transport"><button type="button" id="monitor-play">播放</button><input id="monitor-seek" type="range" min="0" max="0" value="0" step="1" aria-label="预览播放头（帧）"></div>
-  <button type="button" id="monitor-size" aria-expanded="false">放大预览</button></div></div>
+  ${monitorTools()}<button type="button" id="monitor-size" aria-expanded="false">放大预览</button></div></div>
   <aside class="right-deck glass">
   <div class="panel-tabs"><button type="button" data-pane="conversation">${icon('codex')}Codex</button>
   <button type="button" data-pane="properties">${icon('settings')}片段属性</button>
@@ -447,17 +460,19 @@ function drawEdit(){
   unbindDesk=bindWorkspace(editorView);mediaShelf(p,editorView,esc);
   setMonitorProfile(p.profile);bindMonitor();updateActivity(active||s.jobs[0]);
   mountTimeline(p);
-  transport=createTimelinePlayer({project:p,jobs:s.jobs,
+  transport=createTimelinePlayer({project:p,jobs:s.jobs,quality:displayOptions().preview,
     range:()=>editorView.loop?[editorView.inFrame??0,editorView.outFrame]:null,video:el('player'),frame:editorView.frame,
     onFrame:f=>{if(trialRequest||trialDelay){clearTrial();trialDelay=null;}el('monitor-seek').value=f;
       const freeze=el('inspect')?.querySelector('[data-act=freeze]');
-      if(freeze){const c=s.p.timeline.clips.find(k=>k.id===s.clip);if(c&&(freeze.getAttribute('aria-disabled')==='true')!==Boolean(c.locked||f<c.start||f>=c.start+c.duration))sync(freeze);}timeline?.frame(f,true);advanced?.setFrame(f);const button=el('inspect')?.querySelector('[data-act="split-clip"]');if(button&&s.clip){const c=s.p?.timeline.clips.find(c=>c.id===s.clip);if(c){const disabled=c.locked||f<=c.start||f>=c.start+c.duration;if((button.getAttribute('aria-disabled')==='true')!==disabled)sync(button);}}},onState:state=>{
+      if(freeze){const c=s.p.timeline.clips.find(k=>k.id===s.clip);if(c&&(freeze.getAttribute('aria-disabled')==='true')!==Boolean(isLocked(s.p,c)||f<c.start||f>=c.start+c.duration))sync(freeze);}timeline?.frame(f,true);advanced?.setFrame(f);const button=el('inspect')?.querySelector('[data-act="split-clip"]');if(button&&s.clip){const c=s.p?.timeline.clips.find(c=>c.id===s.clip);if(c){const disabled=isLocked(s.p,c)||f<=c.start||f>=c.start+c.duration;if((button.getAttribute('aria-disabled')==='true')!==disabled)sync(button);}}},onState:state=>{
       if(state.playing)clearTrial();
       timeline?.setPlaying(state.playing);
       const play=el('monitor-play'),range=el('monitor-seek');
       play.disabled=range.disabled=!state.length;play.textContent=state.playing?'暂停':'播放';
       range.max=Math.max(0,state.length-1);range.value=state.frame;
       if(state.displayedFrame!=null)advanced?.setFrame(state.displayedFrame);
+      if(state.output?.width)el('monitor-quality').title='播放 '+state.output.width+' × '+state.output.height+
+        (state.output.proxyCount?' · '+state.output.proxyCount+' 份代理':'')+'，导出为工程原尺寸';
       const node=el('monitor-status');
       if(node)node.textContent=state.error?.message||state.error||(state.status==='loading'?'正在准备当前帧…':state.status==='buffering'?'正在准备下一段…':s.p.timeline.clips.length?'工程预览 · v'+s.p.revision:'工程预览');
     }});
@@ -559,6 +574,9 @@ function inspector(c){
   ${asset?.hasAudio?btn('clip-mute',c.muted?'恢复原声':'静音片段','',c.id):''}
   ${c.track==='video'&&asset?.kind==='video'?`<div class="actions clip-special">${btn('freeze','叠加定格','',c.id)}${btn('reverse','片段倒放','',c.id)}${asset.hasAudio?btn('detach','分离音频','',c.id):''}</div>`:''}
   ${c.motion?componentFields(c):['caption','graphic'].includes(c.track)?field('文字',area('clip-text',c.text,2)):''}
+  ${!c.soundBinding&&(asset?.hasAudio||c.track==='video')?`<button type="button" class="clip-envelope">${icon('keyframes')} ${c.track==='video'?'画面与声音关键帧':'音量关键帧'}</button>`:''}
+  ${c.track==='video'?`<button type="button" class="clip-mask">${icon('layers')} 蒙版与钢笔</button>`:''}
+  ${c.track==='video'?`<div class="grade-row"><button type="button" class="clip-grade">${icon('grade')} 调色与示波器</button><label class="import-pick">导入 LUT<input type="file" id="lut-import" accept=".cube"></label></div>`:''}
   ${adjustmentPanel(c,asset)}
   ${c.shape==='polygon'?field('轮廓顶点（图层内 x、y，范围 0–1）',area('clip-points',JSON.stringify(c.geometry.points),3)):''}
   ${!c.motion&&['caption','graphic'].includes(c.track)?`<details><summary>图层位置与关键帧</summary><div class="three">${field('水平位置 0–1',input('clip-x',c.geometry?.x??.5,'number','step=".01"'))}${field('垂直位置 0–1',input('clip-y',c.geometry?.y??(c.track==='caption'?.86:.28),'number','step=".01"'))}${field('字号（像素）',input('clip-font',c.style?.fontSize||48,'number','min="1"'))}</div>${field('关键帧（帧、位置、缩放、透明度及顺时针角度 rotation）',area('clip-keys',JSON.stringify(c.keyframes||[]),2))}</details>`:''}
@@ -768,7 +786,7 @@ function drawDeliver(){
 }
 function drawSettings(){
  const p=s.p,t=p.settings,options=[['','请选择'],...p.assets.filter(a=>a.hasAudio||a.kind==='audio').map(a=>[a.id,a.name])];
- el('view').innerHTML=`<section class="page">${pageHeading('工程设置','设置本片的旁白、配乐与分享范围，调整后点击保存。','settings')}<div class="two-col"><section class="card"><h2>创作与交付</h2><details class="fold" open><summary>内容与时长</summary>${field('名称',input('set-title',p.title))}${field('制作要求',area('set-brief',p.brief))}${field('原始脚本',area('set-script',p.script,4))}${field('素材范围',select('set-scope',[['search','允许检索其他来源'],['project','只使用我已选入工程的素材']],t.sourceScope||'search'))}${videoRate('set-bitrate',t.videoMbps)}${field('字幕',select('set-captions',[['burned-in','画面字幕和 SRT'],['sidecar','只导出 SRT']],t.captionDisplay||'burned-in'))}${field('最短片长（秒）',input('set-min',t.durationMinSeconds||'','number','min=".01" step="any"'))}${field('最大片长（秒）',input('set-max',t.durationMaxSeconds||'','number','min=".01" step="any"'))}${field('目标片长（秒，可留空）',input('target-length',t.targetDuration||'','number','min="1"'))}
+ el('view').innerHTML=`<section class="page">${pageHeading('工程设置','设置本片的旁白、配乐与分享范围，调整后点击保存。','settings')}<div class="two-col"><section class="card"><h2>创作与交付</h2><details class="fold" open><summary>内容与时长</summary>${field('名称',input('set-title',p.title))}${field('制作要求',area('set-brief',p.brief))}${field('原始脚本',area('set-script',p.script,4))}${field('素材范围',select('set-scope',[['search','允许检索其他来源'],['project','只使用我已选入工程的素材']],t.sourceScope||'search'))}${videoRate('set-bitrate',t.videoMbps)}${field('字幕',select('set-captions',[['burned-in','画面字幕和 SRT'],['sidecar','只导出 SRT']],t.captionDisplay||'burned-in'))}${field('最短片长（秒）',input('set-min',t.durationMinSeconds||'','number','min=".01" step="any"'))}${field('最大片长（秒）',input('set-max',t.durationMaxSeconds||'','number','min=".01" step="any"'))}${field('目标片长（秒）',input('target-length',t.targetDuration||'','number','min="1"'))}
  </details><details class="fold"><summary>旁白与音色</summary>
  ${p.styleAudio?.voice?.status==='preview-only'?'<p class="help">本期旁白为试听候选。确认采用当前声音，或在个人音色库选择已授权音色。</p>':''}${field('本期旁白选择',select('voice-selection',[['style','跟随所选风格'],['user','使用我为本片指定的声音'],['preview','仅用于试听候选']],t.voiceSelection||p.styleAudio?.voice?.selection||(['import','clone','original'].includes(t.voiceMode)?'user':'style')))}${field('声音',select('voice-mode',[['original','保留同期声'],['system','系统中文配音'],['preset','Qwen 本地预置男声 Dylan'],['import','导入旁白'],['clone','本地克隆']],t.voiceMode))}${field('导入旁白',select('narration',options,t.narrationAssetId))}
  ${field('参考录音',select('voice-reference',options,t.voiceReferenceAssetId))}${field('参考录音的准确原文',area('reference-text',t.voiceReferenceText,2))}${check('consent','我已获准用该录音建立音色',t.voiceConsent)}${btn('audition','试听当前音色')}<details><summary>个人音色库</summary>${field('使用已登记的音色',select('saved-voice',[['','请选择'],...s.voices.map(v=>[v.id,v.name])],t.voiceLibraryId))}${btn('use-voice','用于本工程')}${field('给参考音色取名',input('voice-label'))}${btn('enroll-voice','登记参考录音')}</details>
@@ -1112,6 +1130,17 @@ document.addEventListener('change',safeAction(async e=>{
    if(p.id!==s.p?.id||s.tab!=='edit')return;
    await edit(ops,p.revision);if(s.p?.id===p.id)notice('已按工程时间码导入 '+ops.length+' 条字幕。');
  }
+ if(e.target.id==='lut-import'){
+   const p=s.p,file=e.target.files?.[0];if(!file)return;
+   e.target.value='';
+   if(file.size>20*1024*1024)throw Error('调色表不应超过 20 MB。');
+   const result=await commitTimeline(p,()=>api('/api/projects/'+urlPart(p.id)+'/luts',undefined,{method:'POST',
+     headers:{'X-File-Name':encodeURIComponent(file.name),'X-Project-Revision':String(p.revision)},body:file}));
+   if(!currentResult(result))return;
+   s.p=result;draw();
+   notice('已导入工程调色表。可在「调色与示波器」选择工程 LUT。');
+   return;
+ }
  if(e.target.id==='asset-upload'){const p=s.p,list=[...e.target.files];await uploadFiles(p.id,list);if(projectPage(p))await reload();}
  if(e.target.id==='browse-style')await loadStyle(styleSelector(e.target.value));
  if(e.target.id==='folder-picker'){
@@ -1142,7 +1171,8 @@ function watchRevisions(id){
     }
   };
 }
-function editingGesture(){return timeline?.dragging||advanced?.dragging||timelineRequests.has(s.p?.id);}
+document.addEventListener('sheet-closed',()=>queueMicrotask(flushRevision));
+function editingGesture(){return !!document.querySelector('dialog.editor-sheet[open]')||timeline?.dragging||advanced?.dragging||timelineRequests.has(s.p?.id);}
 async function flushRevision(){
   const sub=subscription;
   if(!sub||sub.id!==s.p?.id||sub.reading||s.tab!=='edit'||editingGesture()||sub.latest<=s.p.revision)return;
@@ -1181,7 +1211,7 @@ function updateEditingProject(project){
   if(!activeJob(s.jobs)&&Boolean(previous.timeline.clips.length)!==Boolean(project.timeline.clips.length))
     el('director-actions').innerHTML=directorActions(null,project.timeline.clips);
   el('current-title').textContent=project.title;
-  setMonitorProfile(project.profile);timeline.destroy();mountTimeline(project);
+  setMonitorProfile(project.profile);monitorPreferences(project);timeline.destroy();mountTimeline(project);
   const screen=el('player').closest('.screen');
   if(project.timeline.clips.length)screen.querySelector('.empty')?.remove();
   else if(!screen.querySelector('.empty'))screen.insertAdjacentHTML('beforeend','<div class="empty"><p>时间线为空</p>'+btn('tab','添加素材','','assets')+'</div>');

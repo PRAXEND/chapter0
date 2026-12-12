@@ -1,3 +1,7 @@
+import {channels,localKeys,editEnvelope,moveAnchor} from './envelopes.js';
+import {colorRoom} from './color-room.js';
+import {maskEditor} from './mask-editor.js';
+import {envelopeEditor} from './envelope-editor.js';
 import {precisionEditor} from './precision.js';
 import {displayOptions} from './workspace.js';
 import {lanesOf,laneOf,groupsOf,activeClips,isLocked,targetLane,linkedIds,groupSelection,timelineRows,dropLane} from './tracks.js';
@@ -65,6 +69,15 @@ export function timelineView({root,p,view,title,seek,select,commit,action,player
   const events=new AbortController(), listen=(node,type,fn,options={})=>node.addEventListener(type,fn,{...options,signal:events.signal});
   const guard=fn=>(...args)=>Promise.resolve().then(()=>fn(...args)).catch(report);
   const context={p,view,commit,signal:events.signal};
+  const canAnimate=c=>!!(c&&!locked(c)&&!c.folded&&!c.motion&&!c.soundBinding&&(c.track==='video'||assets.get(c.assetId)?.hasAudio));
+  function keypoints(c){
+    if(!c.envelope||!canAnimate(c))return '';
+    const chosen=view.channel?.[c.id];
+    const key=chosen&&c.envelope[chosen]?chosen:Object.keys(channels).find(k=>c.envelope[k]);
+    if(!key)return '';
+    return localKeys(c,key).map((k,i)=>k.frame<0||k.frame>=c.duration?'':`<span class="tl-anchor" data-key="${key}" data-index="${i}"
+      title="${channels[key][0]} ${k.value} ${channels[key][4]} · 拖动位置，双击编辑" style="left:${(k.frame+.5)/c.duration*100}%"></span>`).join('');
+  }
   const format=n=>timecode(n,fps);
   root.innerHTML='<div class="timeline-header"><div class="tl-heading"><h2>时间线</h2><small>v'+p.revision+'</small></div><div class="tl-transport">'+
     control('cutBack','上一剪点（↑）','')+control('step-back','上一帧（←）','❮')+control('play','播放 / 暂停（空格）','▶')+control('step-next','下一帧（→）','❯')+control('cutNext','下一剪点（↓）','')+
@@ -74,7 +87,7 @@ export function timelineView({root,p,view,title,seek,select,commit,action,player
     control('loop','循环播放所标区间（L）','循环')+control('clearRange','清除入出点（Option X）','清除')+'</div></div>'+
     '<div class="tl-tools"><div>'+control('undo','撤销（⌘Z）','','disabled')+control('redo','重做（⇧⌘Z）','','disabled')+'<i></i>'+
     control('split','分割所选片段（S），支持多选','分割')+control('splitAll','分割穿过播放头的所有可剪片段（⇧S）','全部分割')+control('remove','删除所选片段','删除')+control('ripple','同轨波纹删除（⇧删除）','波纹删除')+
-    control('copy','复制片段（⌘C）','复制')+control('paste','粘贴到播放头（⌘V）','粘贴')+control('detach','将所选画面的原声分离到旁白轨','分离音频')+control('precision','精剪 · 滚动、滑移、滑动与双镜头转场','精剪 ▾')+control('link','关联所选片段（⌘G），解除关联（⇧⌘G）','关联')+control('compound','创建复合片段或展开、折叠选中组（⌥G）','复合')+control('rangeEdit','对入出点内的所有轨道进行操作','全轨区间 ▾','hidden')+'</div><div>'+
+    control('copy','复制片段（⌘C）','复制')+control('paste','粘贴到播放头（⌘V）','粘贴')+control('detach','将所选画面的原声分离到旁白轨','分离音频')+control('keyframes','音量、透明度、位移和旋转关键帧（K）','关键帧')+control('precision','精剪 · 滚动、滑移、滑动与双镜头转场','精剪 ▾')+control('link','关联所选片段（⌘G），解除关联（⇧⌘G）','关联')+control('compound','创建复合片段或展开、折叠选中组（⌥G）','复合')+control('rangeEdit','对入出点内的所有轨道进行操作','全轨区间 ▾','hidden')+'</div><div>'+
     control('snap','吸附片段边缘与播放头（N，按住 Option 暂停吸附）','吸附','aria-pressed="'+view.snap+'"')+'<i></i>'+
     control('out','缩小','−')+control('fit','缩放至全片','全片')+control('in','放大','＋')+'</div></div>'+
     '<div class="tl-scroll" tabindex="0" aria-label="剪辑时间线"><div class="tl-sheet"><div class="tl-row tl-scale"><span class="tl-label tl-label-tools"><button type="button" data-track-op="add" title="新建轨道">'+icon('plus')+'轨道</button><button type="button" data-track-op="markers" title="标记列表">'+icon('marker')+'标记</button></span><div class="tl-ruler" tabindex="0" role="slider" aria-label="播放头" aria-valuemin="0" aria-valuemax="'+Math.max(0,end-1)+'"></div></div>'+
@@ -94,7 +107,7 @@ export function timelineView({root,p,view,title,seek,select,commit,action,player
             (c.folded?'folded ':'')+'" '+(c.motion||c.folded?'data-component ':'')+'data-clip="'+escape(c.id)+'" title="'+label+
             '" style="top:'+(2+layout.rows.get(c.id)*height)+'px;height:'+(height-3)+'px">'+
             '<span class="tl-art"></span><span class="tl-caption">'+(locked?icon('locked'):'')+(group?icon(c.folded?'layers':'link'):'')+label+
-            '</span><span class="tl-handle left" data-edge="start" title="修剪入点"></span><span class="tl-handle right" data-edge="end" title="修剪出点"></span></button>';
+            '</span>'+keypoints(c)+'<span class="tl-handle left" data-edge="start" title="修剪入点"></span><span class="tl-handle right" data-edge="end" title="修剪出点"></span></button>';
         }).join('')+'</div></div>';
     }).join('')+'<div class="tl-cursor" aria-hidden="true"><i></i></div><div class="tl-guide" hidden></div></div></div>';
   const scroll=root.querySelector('.tl-scroll'),sheet=root.querySelector('.tl-sheet'),ruler=root.querySelector('.tl-ruler'),cursor=root.querySelector('.tl-cursor'),guide=root.querySelector('.tl-guide');
@@ -114,6 +127,7 @@ export function timelineView({root,p,view,title,seek,select,commit,action,player
   function controls() {
     const c=byId.get(selected);
     const current=linked.get(selected),blocked=selectedClips().some(locked);
+    buttons.keyframes.disabled=!canAnimate(c)||!!members.get(selected);
     buttons.precision.disabled=!c||ids.size!==1||blocked||!!current||!!(c.motion||c.soundBinding);
     buttons.link.disabled=!!(blocked||!current&&ids.size<2);
     buttons.compound.disabled=!!(ids.size<2&&!current||blocked&&!current);
@@ -234,6 +248,12 @@ export function timelineView({root,p,view,title,seek,select,commit,action,player
     gesture={pointer:e.pointerId,node:n,c,edge,x:e.clientX,lastX:e.clientX,y:e.clientY,lastY:e.clientY,initialScroll:scroll.scrollLeft,changed:false,alt:e.altKey};
     try{scroll.setPointerCapture(e.pointerId);}catch{/* Synthetic input has no native capture. */}
     if(!c){player()?.pause();scrub(e.clientX,true);return;}
+    const anchor=e.target.closest('.tl-anchor');
+    if(anchor&&canAnimate(c)){
+      const key=anchor.dataset.key;
+      gesture.anchor={node:anchor,index:Number(anchor.dataset.index),key,rows:localKeys(c,key)};
+      player()?.pause();return;
+    }
     if(e.shiftKey||e.metaKey){
       const unit=expand([c.id]);
       if(ids.has(c.id)&&ids.size>unit.size)for(const k of unit)ids.delete(k);else for(const k of unit)ids.add(k);
@@ -255,7 +275,13 @@ export function timelineView({root,p,view,title,seek,select,commit,action,player
       sheet.style.width=(rail+canvasEnd*scale)+'px';ticks();
     }
     if(over)scroll.scrollLeft+=clamp(over,-24,24);
-    if(!g.c)scrub(g.lastX,true);
+    if(g.anchor){
+      const {node,rows,index,key}=g.anchor,f=coordinate(g.lastX)-g.c.start;
+      const k=rows[index];moveAnchor(rows,index,f,k.value,channels[key][1],channels[key][2],g.c.duration);
+      node.style.left=(k.frame+.5)/g.c.duration*100+'%';guide.hidden=false;
+      guide.style.transform='translateX('+(g.c.start+k.frame)*scale+'px)';
+    }
+    else if(!g.c)scrub(g.lastX,true);
     else if(!g.locked&&!g.toggle){
       const c=g.c,stop=c.start+c.duration,asset=assets.get(c.assetId);
       const delta=(g.lastX-g.x+scroll.scrollLeft-g.initialScroll)/scale;
@@ -305,6 +331,15 @@ export function timelineView({root,p,view,title,seek,select,commit,action,player
     if(raf)cancelAnimationFrame(raf);raf=0;gesture=null;guide.hidden=true;
     if(!g.c){if(!cancel)scrub(e.clientX,false);return;}
     g.node.classList.remove('dragging');g.node.style.transform='';g.lane?.classList.remove('drop-hover');
+    if(g.anchor){
+      const {node,key,rows,index}=g.anchor;
+      const reset=()=>{node.style.left=(localKeys(g.c,key)[index].frame+.5)/g.c.duration*100+'%';};
+      if(!cancel&&g.changed)Promise.resolve(commit([{op:'update',id:g.c.id,changes:{envelope:editEnvelope(g.c,key,rows)}}],p.revision))
+        .catch(e=>{reset();report(e);});
+      else if(!cancel){choose(g.c.id,true);select(g.c.id,false);jump(g.c.start+rows[index].frame);}
+      else reset();
+      return;
+    }
     if(g.toggle)return;
     const restore=()=>{for(const k of g.visual)geometry(nodeById.get(k.id),k.start,k.duration);};
     if(cancel||g.locked||!g.changed||g.result===null){
@@ -334,6 +369,14 @@ export function timelineView({root,p,view,title,seek,select,commit,action,player
   }
   function command(id){
     if(buttons[id]?.disabled||dead)return;
+    if(id==='mask'||id==='grade'){
+      const c=byId.get(selected);
+      if(c?.track==='video'&&!locked(c)){player()?.pause();return (id==='mask'?maskEditor:colorRoom)(context,c);}
+      return;
+    }
+    if(id==='keyframes'){
+      player()?.pause();return envelopeEditor(context,byId.get(selected),format);
+    }
     if(['roll','slip','slide','transition'].includes(id)){
       if(!buttons.precision.disabled){player()?.pause();return precisionEditor(context,selected,id,format);}
       return;
@@ -470,7 +513,8 @@ export function timelineView({root,p,view,title,seek,select,commit,action,player
   }
   listen(scroll,'dblclick',e=>{
     const n=e.target.closest('[data-clip]'),group=linked.get(n?.dataset.clip);
-    if(group?.kind==='compound'){e.preventDefault();guard(toggleGroup)(group);}
+    if(e.target.closest('.tl-anchor')){e.preventDefault();guard(command)('keyframes');}
+    else if(group?.kind==='compound'){e.preventDefault();guard(toggleGroup)(group);}
   });
   listen(scroll,'contextmenu',e=>{
     const lane=e.target.closest('[data-track-op]'),marker=markers.get(Number(e.target.dataset.marker));
@@ -487,7 +531,7 @@ export function timelineView({root,p,view,title,seek,select,commit,action,player
     const groupItems=group&&group.members.every(k=>ids.has(k))||group&&view.isolated===group.id?
       [['isolate',view.isolated===group.id?'完成组内编辑':'展开编辑成员'],['group-settings','组属性…'],['unlink','解除关联']]:
       ids.size>1?[['link','关联片段'],['compound','创建复合片段']]:[];
-    for(const [key,label] of [...groupItems,['split','在播放头分割'],['copy','复制'],['paste','粘贴到播放头'],['styleCopy','复制片段属性'],['stylePaste','粘贴属性到所选'],['detach','分离音频'],['ripple','同轨波纹删除'],['remove','删除']]){
+    for(const [key,label] of [...groupItems,['split','在播放头分割'],['copy','复制'],['paste','粘贴到播放头'],['keyframes','编辑关键帧…'],['styleCopy','复制片段属性'],['stylePaste','粘贴属性到所选'],['detach','分离音频'],['ripple','同轨波纹删除'],['remove','删除']]){
       const b=document.createElement('button');b.type='button';b.textContent=label;b.disabled=key==='styleCopy'?!!(byId.get(id).motion||byId.get(id).shape):key==='stylePaste'?!selectedClips().every(canPasteStyle):buttons[key]?.disabled??(key!=='isolate'&&selectedClips().some(locked));
       b.onclick=guard(()=>{closeMenu();return command(key);});menu.append(b);
     }
@@ -547,7 +591,7 @@ export function timelineView({root,p,view,title,seek,select,commit,action,player
       guard(commit)(group.filter(c=>!ids.has(c.soundBinding?.ownerId)).map(c=>({op:'move',id:c.id,start:c.start+delta,individual:!!view.isolated&&linked.get(c.id)?.id===view.isolated})),p.revision);return;
     }
     if(e.altKey&&key==='x'&&!cmd){e.preventDefault();command('clearRange');return;}
-    const id=cmd?({z:e.shiftKey?'redo':'undo',y:'redo',c:e.shiftKey?'styleCopy':'copy',v:e.shiftKey?'stylePaste':'paste'}[key]):({' ':'play',arrowleft:'step-back',arrowright:'step-next',s:e.shiftKey?'splitAll':'split',n:'snap',arrowup:'cutBack',arrowdown:'cutNext',m:'marker',i:'markIn',o:'markOut',l:'loop','[':'markerBack',']':'markerNext',delete:e.shiftKey?'ripple':'remove',backspace:e.shiftKey?'ripple':'remove','+':'in','=':'in','-':'out'}[key]);
+    const id=cmd?({z:e.shiftKey?'redo':'undo',y:'redo',c:e.shiftKey?'styleCopy':'copy',v:e.shiftKey?'stylePaste':'paste'}[key]):({' ':'play',arrowleft:'step-back',arrowright:'step-next',s:e.shiftKey?'splitAll':'split',n:'snap',k:'keyframes',arrowup:'cutBack',arrowdown:'cutNext',m:'marker',i:'markIn',o:'markOut',l:'loop','[':'markerBack',']':'markerNext',delete:e.shiftKey?'ripple':'remove',backspace:e.shiftKey?'ripple':'remove','+':'in','=':'in','-':'out'}[key]);
     if(id){if(cmd&&['c','v'].includes(key)&&(!selected&&!view.clipboard||String(window.getSelection())))return;e.preventDefault();guard(command)(id);}
     else if(!cmd&&['home','end'].includes(key)){e.preventDefault();seek(key==='home'?0:Math.max(0,end-1),false);}
   });
@@ -556,7 +600,7 @@ export function timelineView({root,p,view,title,seek,select,commit,action,player
   layout();scroll.scrollLeft=view.scroll||0;scroll.scrollTop=view.top||0;choose(selected);
   history().then(h=>{if(!dead&&h.revision===p.revision){buttons.undo.disabled=!h.canUndo;buttons.redo.disabled=!h.canRedo;
       buttons.undo.title=h.undoReason||h.undoLabel||'撤销（⌘Z）';buttons.redo.title=h.redoReason||h.redoLabel||'重做（⇧⌘Z）';}}).catch(report);
-  return {frame,choose,setPlaying(active){playing=active;buttons.play.textContent=active?'Ⅱ':'▶';},
+  return {frame,choose,command:guard(command),setPlaying(active){playing=active;buttons.play.textContent=active?'Ⅱ':'▶';},
     destroy(){dead=true;closeMenu();resize.disconnect();events.abort();cancelAnimationFrame(raf);},
     get dragging(){return !!gesture;}};
 }

@@ -1,3 +1,4 @@
+import {parseCube,digest,readCube} from './color-grade.mjs';
 import {laneFor,isLocked} from '../www/tracks.js';
 import {structureOps,changeLayout,linkedMoves,checkLayout,reconcileGroups,protectTracks} from './track-edit.mjs';
 import {intentHash,validRequestId} from './request-key.mjs';
@@ -45,6 +46,8 @@ function profileOf(p = {}) {
   return {width,height,fps};
 }
 export function validateClip(clip,p) {
+  const cube=clip?.pictureAdjust?.look?.lut;
+  if(cube&&!p.luts?.some(a=>a.sha256===cube))throw fault('调色表不属于本工程。');
   checkId(clip.id);
   try{validateAdjustments(clip,p.assets?.find(a=>a.id===clip.assetId));}catch(e){throw fault(e.message);}
   if (!tracks.includes(clip.track)) throw fault('未知轨道。');
@@ -175,6 +178,19 @@ export function createStore(root=defaultRoot(),{probeMedia,onRevision}={}) {
       return persist(p,true);
     });
   }
+  function addLut(id,base,name,bytes){
+    if(!Number.isInteger(base)||!Buffer.isBuffer(bytes))throw fault('请指定工程版本与 .cube 文件。');
+    const {size}=parseCube(bytes),sha256=digest(bytes),file=path.join(paths(id).assets,sha256+'.cube');
+    return mutate(id,base,p=>{
+      const list=p.luts??=[];
+      if(list.some(a=>a.sha256===sha256))return false;
+      if(list.length>=64)throw fault('每个工程最多保存 64 份调色表。');
+      const tmp=file+'.'+randomUUID()+'.tmp';
+      try{writeFileSync(tmp,bytes,{mode:0o600,flag:'wx'});renameSync(tmp,file);}
+      finally{rmSync(tmp,{force:true});}
+      list.push({name:text(path.basename(name||'调色表.cube'),128),sha256,path:file,size});
+    });
+  }
   async function addAsset(id,file,source={},guard) {
     const registered=(p,hash)=>{
       const match=p.assets.find(a=>a.sha256===hash);
@@ -273,7 +289,7 @@ export function createStore(root=defaultRoot(),{probeMedia,onRevision}={}) {
       if(sceneMeta)Object.assign(p,copy(sceneMeta));
       syncMotionSounds(p,before,expanded,paths(id).assets,actor);
       reconcileGroups(p,commands);
-      sortClips(clips);checkLayout(p);protectTracks(timelineBefore,p);
+      sortClips(clips);checkLayout(p);protectTracks(timelineBefore,p,actor);
       if(actor==='user'){
         if(!isDeepStrictEqual(timelineBefore,p.timeline))journal.record(p,commands);
         else if(!sceneMeta)return false;
@@ -334,6 +350,7 @@ export function createStore(root=defaultRoot(),{probeMedia,onRevision}={}) {
   function revision(id,rev){const row=db.prepare('SELECT body FROM history WHERE project=? AND revision=?').get(checkId(id),rev);if(!row)throw fault('工程版本不存在。',404);return JSON.parse(row.body);}
   function snapshot(p,destination=path.join(paths(p.id).directory,'project.vstudio.json')){
     const out=copy(p), dir=path.dirname(destination);
+    if(out.luts)out.luts=out.luts.map(a=>({...a,path:path.relative(dir,a.path)}));
     out.assets=out.assets.map(a=>({...a,path:path.relative(dir,a.path)}));
     delete out.threadId;delete out.directorThreadStore;delete out.previousDirectorThreads;delete out.directorState;
     const tmp=destination+'.'+randomUUID()+'.tmp';
@@ -363,6 +380,18 @@ export function createStore(root=defaultRoot(),{probeMedia,onRevision}={}) {
       for(const dir of Object.values(dirs))await mkdir(dir,{recursive:true,mode:0o700});
       const assets=[];
       for(const a of validated){checkId(a.id);const dest=path.join(dirs.assets,a.sha256+path.extname(a.path));await copyFile(a.path,dest,constants.COPYFILE_FICLONE);assets.push({...a,path:dest});}
+      if(Object.hasOwn(data,'luts')){
+        if(!Array.isArray(data.luts)||data.luts.length>64)throw fault('工程调色表目录无效。');
+        const list=[];
+        for(const ref of data.luts){
+          if(typeof ref?.path!=='string'||!(/^[a-f0-9]{64}$/.test(ref?.sha256))||list.some(a=>a.sha256===ref.sha256))throw fault('工程调色表索引无效。');
+          const bytes=await readCube(path.resolve(directory,ref.path),ref.sha256,directory),{size}=parseCube(bytes);
+          const file=path.join(dirs.assets,ref.sha256+'.cube');
+          writeFileSync(file,bytes,{mode:0o600,flag:'wx'});
+          list.push({name:text(ref.name,128),sha256:ref.sha256,size,path:file});
+        }
+        data.luts=list;
+      }
       const p={...data,id,assets,revision:1,profile:profileOf(data.profile),settings:newSettings(data.mode,data.settings),createdAt:now(),updatedAt:now()};
       checkLayout(p);
       for(const clip of p.timeline.clips)validateClip(clip,p);
@@ -374,5 +403,5 @@ export function createStore(root=defaultRoot(),{probeMedia,onRevision}={}) {
       return transaction(()=>persist(p,true));
     }catch(e){rmSync(dirs.directory,{recursive:true,force:true});throw e;}
   }
-  return {root,db,paths,get,list,create,addAsset,history:id=>transaction(()=>journal.state(get(id)),true),undo:(id,base)=>playHistory(id,base,false),redo:(id,base)=>playHistory(id,base,true),apply:(id,base,commands,actor)=>apply(id,base,commands,actor),applySceneEdit,setMeta,configure,revision,snapshot,importSnapshot,saveJob,saveCutPair,getJob,listJobs,close:()=>db.close()};
+  return {root,db,paths,get,list,create,addAsset,addLut,history:id=>transaction(()=>journal.state(get(id)),true),undo:(id,base)=>playHistory(id,base,false),redo:(id,base)=>playHistory(id,base,true),apply:(id,base,commands,actor)=>apply(id,base,commands,actor),applySceneEdit,setMeta,configure,revision,snapshot,importSnapshot,saveJob,saveCutPair,getJob,listJobs,close:()=>db.close()};
 }

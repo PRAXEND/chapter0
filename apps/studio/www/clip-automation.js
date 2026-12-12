@@ -119,12 +119,38 @@ export function curveRuns(clip){
   return runs;
 }
 export const defaultMask={shape:'ellipse',x:.5,y:.5,width:.6,height:.65,feather:0,invert:false};
+export const maskOperations={add:'相加',subtract:'相减',intersect:'交集',exclude:'排除'};
+export function maskLayers(mask){
+  if(!mask)return [];
+  const {layers,...first}=mask;
+  return [first,...(layers||[])];
+}
+export function combineMasks(items){
+  if(!items.length)return null;
+  const [{op,...first},...layers]=items;
+  return layers.length?{...first,layers}:first;
+}
 export function validateMask(mask){
   if(mask==null)return;
-  check(Object.keys(mask).every(k=>['shape','x','y','width','height','feather','invert'].includes(k))&&['ellipse','rectangle'].includes(mask.shape)&&[mask.x,mask.y].every(n=>Number.isFinite(n)&&n>=0&&n<=1)&&
-    [mask.width,mask.height].every(n=>Number.isFinite(n)&&n>0&&n<=2)&&Number.isFinite(mask.feather??0)&&(mask.feather??0)>=0&&(mask.feather??0)<=.5&&
-    (mask.invert==null||typeof mask.invert==='boolean'),'蒙版需要有效形状、中心、宽高及 0–0.5 的羽化比例。');
+  check(typeof mask==='object'&&(!Object.hasOwn(mask,'layers')||Array.isArray(mask.layers)&&mask.layers.length<=7),'最多可使用八层蒙版。');
+  const fraction=v=>Number.isFinite(v)&&v>=0&&v<=1;
+  for(const [i,m] of maskLayers(mask).entries()){
+    check(m&&typeof m==='object'&&Object.keys(m).every(k=>['shape','x','y','width','height','feather','invert','angle','points','op'].includes(k))&&
+      ['ellipse','rectangle','polygon'].includes(m.shape)&&[m.x,m.y].every(fraction)&&
+      [m.width,m.height].every(n=>Number.isFinite(n)&&n>0&&n<=2)&&Number.isFinite(m.feather??0)&&(m.feather??0)>=0&&(m.feather??0)<=.5&&
+      (m.invert==null||typeof m.invert==='boolean')&&Number.isFinite(m.angle??0)&&Math.abs(m.angle??0)<=360&&
+      (i?Object.hasOwn(maskOperations,m.op):m.op===undefined),'蒙版需要有效形状、中心、宽高及 0–0.5 的羽化比例。');
+    if(m.shape==='polygon'){
+      check(Array.isArray(m.points)&&m.points.length>=3&&m.points.length<=32&&
+        m.points.every(x=>Array.isArray(x)&&x.length===2&&x.every(fraction)),'钢笔蒙版需要 3–32 个有效顶点。');
+      const area=m.points.reduce((sum,[x,y],i)=>{
+        const [xx,yy]=m.points[(i+1)%m.points.length];return sum+x*yy-y*xx;
+      },0);
+      check(Math.abs(area)>1e-6,'蒙版顶点不能都在同一直线上。');
+    }else check(m.points===undefined,'矩形及椭圆蒙版不能包含钢笔顶点。');
+  }
 }
+
 export const defaultFocus={x:.5,y:.5,zoom:1};
 export function focusKeys(clip){
   const f=clip.framing,last=clip.duration-1,from=f?.from??defaultFocus,to=f?.to??from;

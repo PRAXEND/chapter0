@@ -33,6 +33,7 @@ export function activeClips(p){
     if(!used.has(l.id))continue;
     const z=counts.get(l.role)||0;orders.set(l.id,z);counts.set(l.role,z+1);
   }
+  const clips=new Map(p.timeline.clips.map(c=>[c.id,c]));
   const solo=lanes.some(l=>l.solo&&audioRole(l.role));
   return p.timeline.clips.map(c=>{
     const lane=laneMap.get(laneOf(c)),group=members.get(c.id);
@@ -40,9 +41,16 @@ export function activeClips(p){
     const next={...c};
     if(lane.locked)next.locked=true;
     if(lane.hidden||group?.hidden)next.hidden=true;
+    const owner=clips.get(c.soundBinding?.ownerId);
+    if(owner){
+      const parent=laneMap.get(laneOf(owner)),container=members.get(owner.id);
+      if(parent?.hidden||container?.hidden||owner.hidden||owner.enabled===false)next.hidden=true;
+      if(parent?.muted||container?.muted||owner.muted)next.muted=true;
+      if(container?.gainDb)next.gain=Math.min(16,(next.gain??1)*decibels(container.gainDb));
+    }
     if(audioRole(c.track)){
       if(lane.muted||group?.muted||solo&&!lane.solo)next.muted=true;
-      if(lane.gainDb||group?.gainDb)next.gain=Math.min(16,(c.gain??1)*decibels((lane.gainDb||0)+(group?.gainDb||0)));
+      if(lane.gainDb||group?.gainDb)next.gain=Math.min(16,(next.gain??1)*decibels((lane.gainDb||0)+(group?.gainDb||0)));
       if(lane.pan)next.busPan=lane.pan;
       if(lane.compression)next.busCompression=lane.compression;
     }

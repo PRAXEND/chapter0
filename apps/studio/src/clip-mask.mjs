@@ -1,22 +1,53 @@
 import {createHash} from 'node:crypto';
 import {stat,writeFile} from 'node:fs/promises';
 import path from 'node:path';
-import {validateMask} from '../www/clip-automation.js';
+import {validateMask,maskLayers} from '../www/clip-automation.js';
 
 // Express the feather in pixels relative to the shorter dimension of the current pane.
-export function maskSampler(mask,width,height){
+function singleMask(mask,width,height){
   const cx=mask.x*width,cy=mask.y*height,rx=mask.width*width/2,ry=mask.height*height/2;
   const feather=Math.max(1,(mask.feather??0)*Math.min(width,height));
+  const rad=(mask.angle||0)*Math.PI/180,cos=Math.cos(rad),sin=Math.sin(rad);
+  const points=mask.points?.map(([x,y])=>[(x*2-1)*rx,(y*2-1)*ry]);
+  const segments=points?.map(([ax,ay],i)=>{
+    const [bx,by]=points[(i+1)%points.length],dx=bx-ax,dy=by-ay;
+    return {ax,ay,dx,dy,by,den:Math.max(1e-12,dx*dx+dy*dy)};
+  });
   return (x,y)=>{
-    const dx=Math.abs(x-cx),dy=Math.abs(y-cy);
-    const edge=mask.shape==='ellipse'?(1-Math.hypot(dx/rx,dy/ry))*Math.min(rx,ry):Math.min(rx-dx,ry-dy);
+    const dx=(x-cx)*cos+(y-cy)*sin,dy=(y-cy)*cos-(x-cx)*sin;
+    let edge;
+    if(segments){
+      if(Math.abs(dx)>rx+feather||Math.abs(dy)>ry+feather)return mask.invert?1:0;
+      let dist=Infinity,inside=false;
+      for(const s of segments){
+        if((s.ay>dy)!==(s.by>dy)&&dx<s.ax+(dy-s.ay)*s.dx/s.dy)inside=!inside;
+        const vx=dx-s.ax,vy=dy-s.ay,t=Math.max(0,Math.min(1,(vx*s.dx+vy*s.dy)/s.den));
+        const ax=vx-t*s.dx,ay=vy-t*s.dy;dist=Math.min(dist,ax*ax+ay*ay);
+      }
+      edge=(inside?1:-1)*Math.sqrt(dist);
+    }else edge=mask.shape==='ellipse'?(1-Math.sqrt((dx/rx)**2+(dy/ry)**2))*Math.min(rx,ry):Math.min(rx-Math.abs(dx),ry-Math.abs(dy));
     const alpha=Math.max(0,Math.min(1,.5+edge/feather));
     return mask.invert?1-alpha:alpha;
   };
 }
+export function maskSampler(mask,width,height){
+  const [first,...rest]=maskLayers(mask).map(m=>({op:m.op,at:singleMask(m,width,height)}));
+  if(!rest.length)return first.at;
+  return (x,y)=>{
+    let a=first.at(x,y);
+    for(const layer of rest){
+      const b=layer.at(x,y);
+      if(layer.op==='intersect')a*=b;
+      else if(layer.op==='subtract')a*=1-b;
+      else if(layer.op==='exclude')a=a*(1-b)+(1-a)*b;
+      else a=a+b*(1-a);
+    }
+    return a;
+  };
+}
 export async function writeMask(mask,width,height,work,signal){
   validateMask(mask);
-  const hash=createHash('sha256').update(JSON.stringify([mask.shape,mask.x,mask.y,mask.width,mask.height,mask.feather??0,mask.invert??false,width,height])).digest('hex');
+  const hash=createHash('sha256').update(JSON.stringify([mask,width,height])).digest('hex');
   const file=path.join(work,'mask-'+hash+'.pgm');
   if(await stat(file).catch(()=>false))return file;
   const header=Buffer.from('P5\n'+width+' '+height+'\n255\n'),pixels=Buffer.allocUnsafe(header.length+width*height);

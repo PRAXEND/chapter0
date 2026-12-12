@@ -1,3 +1,6 @@
+import {prepareGrades} from './color-grade.mjs';
+import {animatedLayer,volumeFilter} from './envelopes.mjs';
+import {sectionEnvelope} from '../www/envelopes.js';
 import {decibels,outputView} from '../www/tracks.js';
 import {validateAdjustments,hasAlpha,sectionAudio} from '../www/adjustments.js';
 import {transformSource,grade,matteChain,audioFilters} from './adjustments.mjs';
@@ -168,6 +171,14 @@ async function composePanes(span, media, profile,work,signal) {
       chains.push(`color=c=black:s=${profile.width}x${profile.height}:r=${profile.fps},format=yuv420p[canvas]`);
       picture = 'canvas';
     }
+    const blend=clip.pictureAdjust?.blend;
+    if(blend&&blend!=='normal'){
+      chains.push(`[${picture}]split[base${i}][over${i}]`,
+        `[over${i}]crop=${rect.width}:${rect.height}:${rect.x}:${rect.y},format=gbrp[below${i}]`,
+        `[${source}]format=gbrp[above${i}]`,
+        `[below${i}][above${i}]blend=all_mode=${blend}:shortest=1,format=yuv420p[result${i}]`);
+      source='result'+i;picture='base'+i;
+    }
     if (fade) {
       let under = picture;
       if (!full || hasAlpha(clip)) {
@@ -187,7 +198,8 @@ async function composePanes(span, media, profile,work,signal) {
     source=matte.apply(source);
     if (full && !hasAlpha(clip)) picture = source;
     else {
-      chains.push(`[${picture}][${source}]overlay=x=${rect.x}:y=${rect.y}:shortest=1[stage${i}]`);
+      const placement=animatedLayer(chains,clip,i,source,rect,span,profile.fps);
+      chains.push(`[${picture}][${placement.source}]overlay=x=${placement.x}:y=${placement.y}:shortest=1[stage${i}]`);
       picture = 'stage' + i;
     }
   }
@@ -198,7 +210,7 @@ async function renderSpan(span, media, profile, ffmpeg, target, signal, still=fa
   const { width, height, fps } = profile;
   const lavfi = ['-f', 'lavfi', '-i', `color=c=black:s=${width}x${height}:r=${fps}`];
   const out = still?['-frames:v','1','-threads','1','-c:v','png',target]:['-frames:v', String(span.duration), ...videoEncode, target];
-  if (span.layers) return run(ffmpeg, [...ffBase, ...await composePanes(span, media, profile,path.dirname(target),signal), ...out], {signal});
+  if (span.layers) return run(ffmpeg, [...ffBase, ...await composePanes(span, media, profile,path.dirname(target),signal), ...out], {signal,cwd:path.dirname(target)});
   if (!span.top) return run(ffmpeg, [...ffBase, ...lavfi, ...out], { signal });
   const top = span.top;
   const fade = transitionEnvelope(top);
@@ -215,7 +227,7 @@ async function renderSpan(span, media, profile, ffmpeg, target, signal, still=fa
     filter += `;${lower.chain};[v0][v1]${blendFilter(top,span.start)}[composed]`;
     outputLabel = 'composed';
   }
-  return run(ffmpeg, [...ffBase, ...args, '-filter_complex', filter, '-map', `[${outputLabel}]`, ...out], { signal });
+  return run(ffmpeg, [...ffBase, ...args, '-filter_complex', filter, '-map', `[${outputLabel}]`, ...out], {signal,cwd:path.dirname(target)});
 }
 
 async function assemblePicture(spans, work, profile, ffmpeg, melt, signal) {
@@ -255,6 +267,7 @@ export function audioDecode(clip,fps,first,end) {
   const duration=rate*clock.duration/fps-seek/48000;
   const filter=[`atrim=duration=${rounded(duration)}`,'asetpts=PTS-STARTPTS','aresample=48000',...tempo(rate),
     `volume=${rounded(clip.gain??1)}`,'apad',`atrim=start_sample=${skip-seek}:end_sample=${skip-seek+count}`,'asetpts=PTS-STARTPTS',...audioFilters(clip,fps,first)];
+  if(clip.envelope?.volume)filter.push(volumeFilter(clip,fps,first));
   if(clip.busPan){
     const pan=clip.busPan/100;
     filter.push('aformat=channel_layouts=stereo','pan=stereo|c0='+rounded(1-Math.max(0,pan))+'*c0|c1='+rounded(1+Math.min(0,pan))+'*c1');
@@ -267,7 +280,7 @@ async function renderMix(clips, media, work, fps, mixStart, mixEnd, ffmpeg, sign
   const audioClips = clips.filter(c => ['video', 'narration', 'music'].includes(c.track) && media.get(c.assetId)?.hasAudio && (c.gain ?? 1) > 0 && !c.muted);
   const buses = { voice: [], music: [], fixed: [] };
   const sampleAt = frame => Math.round(frame * 48000 / fps);
-  for (const [index, c] of audioClips.flatMap(c=>curveRuns(c).map(run=>c.timeMap?{...run,audioAdjust:sectionAudio(c,run.start-c.start,run.duration)}:run)).entries()) {
+  for (const [index, c] of audioClips.flatMap(c=>curveRuns(c).map(run=>c.timeMap?{...run,audioAdjust:sectionAudio(c,run.start-c.start,run.duration),envelope:sectionEnvelope(c,run.start-c.start)}:run)).entries()) {
     const first = Math.max(c.start, mixStart), end = Math.min(c.start + c.duration, mixEnd);
     if (end <= first) continue;
     const asset = media.get(c.assetId);
@@ -365,7 +378,14 @@ async function pictureLayers(project,{work,directory,profile,layout,fromFrame,to
 
 // Render only the requested picture. Reuse the same picture span, ASS, native JSX and
 // portrait compositor as MP4; decoding the sound buses is unnecessary during a scrub.
-export async function renderProjectFrame(project,{directory,output,frame,signal,maxWidth=960}){
+// An export never accepts proxy paths. Only the short playback entry points
+// pass a validated map; renderMix always uses the original media map.
+function pictureSources(media,proxies){
+  if(!proxies?.size)return media;
+  return new Map([...media].map(([id,a])=>[id,proxies.has(id)?{...a,...proxies.get(id)}:a]));
+}
+export async function renderProjectFrame(project,{directory,output,frame,signal,maxWidth=960,proxies}){
+  project=outputView(project);
   const {width,height,fps,clips,length:projectLength}=validate(outputView(project));
   if(!Number.isSafeInteger(frame)||frame<0||frame>=projectLength||!path.isAbsolute(output)||path.extname(output)!=='.jpg')
     throw Error('请选择工程内的帧和有效的预览输出。');
@@ -376,7 +396,8 @@ export async function renderProjectFrame(project,{directory,output,frame,signal,
   await mkdir(path.dirname(output),{recursive:true});
   await scratch(path.dirname(output),async work=>{
     const base=path.join(work,'base.png'),final=path.join(work,'frame.jpg');
-    await renderSpan(span,sources,profile,ffmpeg,base,signal,true);
+    await prepareGrades(project,span.layers||[span.top,span.under].filter(Boolean),work,signal);
+    await renderSpan(span,pictureSources(sources,proxies),profile,ffmpeg,base,signal,true);
     const {motion,filters,map}=await pictureLayers(project,{work,directory,profile,layout,fromFrame:frame,toFrame:frame+1,projectLength,clips,signal,firstInput:1});
     const w=Math.max(2,Math.min(width,2*Math.floor(maxWidth/2))),h=Math.max(2,2*Math.round(height*w/width/2));
     await run(ffmpeg,[...ffBase,'-loop','1','-framerate',String(fps),...inputArgs(base),...(motion?.inputs||[]),...filters,
@@ -393,10 +414,11 @@ export function renderProject(project, options) {
 // The playback service serializes these short intervals separately from full exports.
 export function renderPreviewWindow(project,options){
   if(!options.window||options.window.toFrame-options.window.fromFrame>6*project.profile.fps)throw Error('播放预览须为六秒内的工程区间');
-  return render(project,{...options,preview:true},options.frozenPicture);
+  return render(project,{...options,preview:true},options.frozenPicture,options.proxies);
 }
 
-async function render(project, { directory, output, preview = false, window, signal, onProgress = () => {} }, frozenPicture) {
+async function render(project, { directory, output, preview = false, window, signal, onProgress = () => {} }, frozenPicture, proxies) {
+  project=outputView(project);
   if (!path.isAbsolute(output) || path.extname(output).toLowerCase() !== '.mp4') throw new Error('导出目标须为 MP4 的绝对路径');
   const { width, height, fps, clips, length: projectLength } = validate(outputView(project));
   const { fromFrame, toFrame } = window ?? { fromFrame: 0, toFrame: projectLength };
@@ -411,13 +433,14 @@ async function render(project, { directory, output, preview = false, window, sig
   const relevant = window ? new Set([...audible, ...spans.flatMap(s => s.layers || [s.top, s.under]).filter(Boolean)]) : clips.filter(c => ['video', 'narration', 'music'].includes(c.track));
   const ffmpeg = await requiredTool('ffmpeg');
   const melt = process.env.VIDEO_STUDIO_RENDER_ENGINE === 'ffmpeg' ? null : await mediaTool('melt');
-  const media=await readSources(project,relevant,directory,fps,signal);
+  const media=await readSources(project,relevant,directory,fps,signal),pictures=pictureSources(media,proxies);
   const srtPath = output.slice(0, -4) + '.srt';
   await mkdir(path.dirname(output), { recursive: true });
   const result = await scratch(path.dirname(output), async work => {
+    await prepareGrades(project,spans.flatMap(s=>s.layers||[s.top,s.under].filter(Boolean)),work,signal);
     for (const [i, span] of spans.entries()) {
       onProgress((i / spans.length) * 0.45);
-      await renderSpan(span, media, profile, ffmpeg, path.join(work, `span-${i}.mp4`), signal);
+      await renderSpan(span, pictures, profile, ffmpeg, path.join(work, `span-${i}.mp4`), signal);
     }
     onProgress(0.45);
     const picture = frozenPicture || await assemblePicture(spans, work, profile, ffmpeg, melt, signal);

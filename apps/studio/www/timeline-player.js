@@ -18,7 +18,7 @@ function waitFor(element,events,ready,signal){
   });
 }
 const timeFrame=(seconds,fps)=>Math.floor(seconds*fps+0.00005);
-export function createTimelinePlayer({project:initial,jobs=[],video,onFrame=()=>{},onState=()=>{},frame:initialFrame=0,request=fetch,range=()=>null}){
+export function createTimelinePlayer({project:initial,jobs=[],video,onFrame=()=>{},onState=()=>{},frame:initialFrame=0,request=fetch,quality='auto',range=()=>null}){
   const doc=video.ownerDocument,host=video.parentElement,buffer=doc.createElement('video'),images=[doc.createElement('img'),doc.createElement('img')];
   const videos=[video,buffer],saved=videos.map(v=>({controls:v.controls,display:v.style.display,visibility:v.style.visibility}));
   buffer.className=video.className;
@@ -28,7 +28,8 @@ export function createTimelinePlayer({project:initial,jobs=[],video,onFrame=()=>
   let p=null,length=0,position=0,playing=false,status='empty',source=null,error=null,dead=false;
   let epoch=0,task=new AbortController(),front=0,timer=0,tick=null,readyNext=null,ended=false,full=null,jobStamp='';
   let slots=[null,null],known=new Map(),lastSeekAt=0,scrubbing=null,displayedFrame=null,visible=null,imageFront=0;
-  const state=()=>({status,playing,source,error,frame:position,displayedFrame,length});
+  let output=null;
+  const state=()=>({status,playing,source,error,frame:position,displayedFrame,length,output});
   function notify(next,origin=source,failure=null){status=next;source=origin;error=failure;onState(state());}
   function mark(next){next=Math.min(Math.max(0,next),Math.max(0,length-1));if(position!==next){position=next;onFrame(position);}}
   function present(index){visible='video';for(const img of images)img.style.display='none';videos.forEach((v,i)=>{v.style.display=i===index?'':'none';v.style.visibility=i===index?'visible':'hidden';});}
@@ -44,7 +45,7 @@ export function createTimelinePlayer({project:initial,jobs=[],video,onFrame=()=>
   async function describe(f,mode,signal){
     if(matches(full,f))return full;
     const cached=[...known.values()].find(d=>matches(d,f)&&(mode==='still'||d.toFrame-f>=Math.min(2*d.fps,length-f)));if(cached)return cached;
-    const q=new URLSearchParams({revision:String(p.revision),frame:String(f),mode});
+    const q=new URLSearchParams({revision:String(p.revision),frame:String(f),mode,quality});
     const result=await request('/api/projects/'+encodeURIComponent(p.id)+'/playback?'+q,{signal,cache:'no-store'});
     const d=await result.json();signal.throwIfAborted();
     if(!result.ok)throw Error(d.error||'读取时间线预览失败。');
@@ -76,7 +77,7 @@ export function createTimelinePlayer({project:initial,jobs=[],video,onFrame=()=>
   async function showFrame(f,n){
     const signal=task.signal;lastSeekAt=Date.now();
     try{
-      const d=await describe(f,'still',signal);if(!mayPresent(f,n))return;
+      const d=await describe(f,'still',signal);if(!mayPresent(f,n))return;output=d;
       if(d.source==='frame'){
         const next=visible==='image'?1-imageFront:imageFront,img=images[next];
         if(img.getAttribute('src')!==d.url)img.src=d.url;
@@ -148,7 +149,7 @@ export function createTimelinePlayer({project:initial,jobs=[],video,onFrame=()=>
   async function run(index,d,f,n){
     if(!alive(n)||!playing)return;
     if(front!==index){videos[index].muted=videos[front].muted;videos[index].volume=videos[front].volume;videos[index].playbackRate=videos[front].playbackRate;}
-    front=index;present(front);displayedFrame=f;mark(f);source=d.source;
+    front=index;present(front);displayedFrame=f;output=d;mark(f);source=d.source;
     await videos[front].play();
     if(!alive(n)||!playing)return;
     notify('playing',d.source);clock(front,n);
@@ -208,7 +209,7 @@ export function createTimelinePlayer({project:initial,jobs=[],video,onFrame=()=>
       p=next;if(stamp!==jobStamp){known.clear();full=null;jobStamp=stamp;}
       return;
     }
-    const same=next?.id===p?.id,old=position;invalidate();playing=false;ended=false;clearSources();blank();p=next;jobStamp=stamp;length=lengthOf(p);
+    const same=next?.id===p?.id,old=position;invalidate();playing=false;ended=false;clearSources();blank();output=null;p=next;jobStamp=stamp;length=lengthOf(p);
     position=Math.min(Math.max(0,Math.round(frame??(same?old:0))),Math.max(0,length-1));onFrame(position);
     if(length){notify('loading',null);showFrame(position,epoch);}else notify('empty',null);
   }

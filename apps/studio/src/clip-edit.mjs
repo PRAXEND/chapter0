@@ -4,6 +4,7 @@ import {timeSection,setTimeMap,sourceAt,remapFocus,focusKeys,framingFor} from '.
 import {splitGraphicKeys} from './graphic-keys.mjs';
 import {transitionEnvelope,validFraming} from './framing.mjs';
 
+import {sectionEnvelope,rateEnvelope} from '../www/envelopes.js';
 const fail=(message,status=422)=>{throw Object.assign(new Error(message),{status});};
 const end=c=>c.start+c.duration;
 const mediaTracks=new Set(['video','music','narration']);
@@ -50,6 +51,7 @@ function croppedEffects(effects,from,to) {
 // Local bounds may extend outside the previous trim, but only within the underlying source.
 function section(clip,from,to,project) {
   const changes={duration:to-from};
+  if(clip.envelope)changes.envelope=sectionEnvelope(clip,from);
   if(clip.audioAdjust)changes.audioAdjust=sectionAudio(clip,from,to-from);
   if(from!==0)changes.start=clip.start+from;
   const asset=mediaClip(clip,project);
@@ -107,6 +109,7 @@ function changeSpeed(clip,requested,project) {
   const speed=span/duration;
   const flat=clip.timeMap&&duration===clip.duration?setTimeMap(clip,null):{sampleWindow:null,...(clip.timeMap&&{timeMap:null})};
   const changes={duration,speed,...flat};
+  if(clip.envelope)changes.envelope=rateEnvelope(clip,duration);
   const local=n=>Math.round(n*duration/clip.duration);
   if(clip.audioAdjust?.totalFrames){
     const offsetFrames=local(clip.audioAdjust.offsetFrames||0);

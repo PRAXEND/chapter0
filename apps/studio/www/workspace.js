@@ -73,6 +73,8 @@ export function workspaceMenu(icon){
     <div class="tool-setting"><span>外观</span><div class="switch"><button data-display="theme" value="graphite">${icon('moon')}石墨</button><button data-display="theme" value="pearl">${icon('sun')}珍珠</button></div></div>
     <label class="tool-setting">轨道高度<select id="workspace-density"><option value="compact">紧凑</option><option value="normal">标准</option><option value="large">放大</option></select></label>
     <label class="tool-setting">素材显示<select id="workspace-bin"><option value="grid">缩略图</option><option value="rows">列表</option></select></label>
+    <label class="tool-setting">播放精度<select id="workspace-preview"><option value="auto">自动</option><option value="source">原画</option><option value="half">1/2</option><option value="quarter">1/4</option><option value="proxy">本地代理</option></select></label>
+    <button type="button" hidden id="manage-proxies">管理本工程代理…</button>
     <button id="reset-workspace" type="button">恢复默认布局</button>
   </div>`;
 }

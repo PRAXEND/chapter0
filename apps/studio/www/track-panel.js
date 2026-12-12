@@ -20,7 +20,7 @@ export function sheet({title,content,confirm='保存',submit,extra='',signal,ini
     <button type="submit" class="primary">${confirm}</button></footer></form>`;
   const f=d.firstElementChild,note=d.querySelector('[role=alert]');
   const close=()=>{d.close();d.remove();signal?.removeEventListener('abort',close);};
-  d.onclose=()=>{d.remove();signal?.removeEventListener('abort',close);};
+  d.onclose=()=>{d.remove();signal?.removeEventListener('abort',close);document.dispatchEvent(new Event('sheet-closed'));};
   signal?.addEventListener('abort',close,{once:true});
   for(const b of d.querySelectorAll('[data-close]'))b.onclick=close;
   f.onsubmit=async e=>{

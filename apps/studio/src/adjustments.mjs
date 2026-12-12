@@ -1,3 +1,4 @@
+import {lookFile} from './color-grade.mjs';
 // Called after validateAdjustments, before sizing to the destination viewport.
 export function transformSource(asset,a){
   if(!a)return {asset,filters:[]};
@@ -33,6 +34,7 @@ export function grade(a={}){
     filters.push(`eq=brightness=${(a.brightness||0)/200}:contrast=${1+(a.contrast||0)/100}:saturation=${1+(a.saturation||0)/100}`);
   if(a?.temperature)filters.push(`colorbalance=rm=${a.temperature/300}:bm=${-a.temperature/300}:pl=1`);
   if(a?.hue)filters.push('hue=h='+a.hue);
+  if(a?.look)filters.push('format=gbrp,lut3d=file='+lookFile(a.look)+':interp=tetrahedral');
   if(a?.sharpness)filters.push('unsharp=5:5:'+a.sharpness/50+':5:5:0');
   if(a?.blur)filters.push('gblur=sigma='+a.blur);
   return filters;

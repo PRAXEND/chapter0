@@ -1,5 +1,7 @@
 // One parameter contract for inspector, project writes, renderer and director.
 // [display name, min, max, neutral, step]. No raw filter strings cross this boundary.
+import {validLook} from './color-grade.js';
+import {validateEnvelopes,hasMotion} from './envelopes.js';
 export const pictureRanges={
   opacity:['不透明度 %',0,100,100],brightness:['亮度',-100,100,0],contrast:['对比度',-100,100,0],
   saturation:['饱和度',-100,100,0],temperature:['色温',-100,100,0],hue:['色相 °',-180,180,0],
@@ -11,7 +13,8 @@ export const audioRanges={
   fadeIn:['淡入 秒',0,60,0,.01],fadeOut:['淡出 秒',0,60,0,.01],balance:['左右平衡',-100,100,0],
   bass:['低频 dB',-12,12,0],treble:['高频 dB',-12,12,0]
 };
-export const hasAlpha=c=>!!(c.mask||c.pictureAdjust?.keyColor||(c.pictureAdjust?.opacity??100)<100);
+export const blendModes={normal:'正常',multiply:'正片叠底',screen:'滤色',overlay:'叠加',softlight:'柔光',hardlight:'强光',addition:'相加',darken:'变暗',lighten:'变亮',difference:'差值',exclusion:'排除'};
+export const hasAlpha=c=>!!(hasMotion(c)||c.pictureAdjust?.blend&&c.pictureAdjust.blend!=='normal'||c.mask||c.pictureAdjust?.keyColor||(c.pictureAdjust?.opacity??100)<100);
 const bool=v=>typeof v==='boolean',clock=v=>Number.isSafeInteger(v)&&v>=0&&v<=86400*60;
 function fields(obj,ranges,extra){
   if(typeof obj!=='object'||Array.isArray(obj))throw Error('请使用片段调整参数。');
@@ -26,11 +29,12 @@ function fields(obj,ranges,extra){
   }
 }
 export function validateAdjustments(c,asset){
+  validateEnvelopes(c,asset);
   if(c.layer!=null&&(c.track!=='video'||!Number.isSafeInteger(c.layer)||Math.abs(c.layer)>10000))throw Error('画面层级须为 -10000 到 10000 之间的整数。');
   const p=c.pictureAdjust,a=c.audioAdjust;
   if(p!=null){
     if(c.track!=='video')throw Error('画面参数只适用于画面轨。');
-    fields(p,pictureRanges,{mirrorX:bool,mirrorY:bool,rotate:v=>[0,90,180,270].includes(v),keyColor:v=>typeof v==='string'&&/^#[0-9a-f]{6}$/i.test(v)});
+    fields(p,pictureRanges,{look:validLook,blend:v=>typeof v==='string'&&Object.hasOwn(blendModes,v),mirrorX:bool,mirrorY:bool,rotate:v=>[0,90,180,270].includes(v),keyColor:v=>typeof v==='string'&&/^#[0-9a-f]{6}$/i.test(v)});
     if((p.left||0)+(p.right||0)>95||(p.top||0)+(p.bottom||0)>95)throw Error('裁剪后每边至少保留 5%。');
   }
   if(a!=null){

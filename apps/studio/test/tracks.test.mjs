@@ -183,3 +183,58 @@ test('precision roll, slip, slide and centered overlap use real source handles i
   f.apply([{op:'lock',id:'m',locked:true}]);
   assert.throws(()=>plan('slide',3),/锁/);
 });
+
+test('linked mixed updates follow exactly once while a range splice leaves earlier members in place',async t=>{
+  const f=await fixture(t),a=f.asset.id;
+  const p=f.apply([add(a,'x',{start:10,duration:10}),add(a,'y',{start:50,duration:10})]);
+  f.apply(groupSelection(p,['x','y']));
+  const shifted=f.apply([{op:'move',id:'x',start:12},{op:'update',id:'x',changes:{gain:.5}}]);
+  assert.equal(clip(shifted,'y').start,52);
+  const moved=f.apply([{op:'update',id:'y',changes:{start:50}}],'codex');
+  assert.equal(clip(moved,'x').start,10);
+  const result=f.apply(editRange(moved,30,40,true));
+  assert.equal(clip(result,'x').start,10);assert.equal(clip(result,'y').start,40);
+});
+
+test('a director cannot modify locked audio via track controls and unrelated first edits can undo independently',async t=>{
+  const f=await fixture(t);
+  f.apply([add(f.asset.id,'word',{track:'narration'})]);
+  f.apply([update('video',{name:'主画面'})]);
+  f.apply([update('music',{gainDb:-12})],'codex');
+  const restored=f.undo();
+  assert.equal(lanesOf(restored).find(k=>k.id==='music').gainDb,-12);
+  assert.equal(lanesOf(restored).find(k=>k.id==='video').name,'画面');
+  f.apply([{op:'lock',id:'word',locked:true}]);
+  assert.throws(()=>f.apply([update('narration',{gainDb:-50})],'codex'),/锁/);
+  assert.throws(()=>f.apply([{op:'master',changes:{gainDb:-20}}],'codex'),/锁/);
+  assert.throws(()=>f.apply([update('music',{solo:true})],'codex'),/锁/);
+});
+
+test('a hidden graphic silences its own bound cue but keeps other music audible',()=>{
+  const p={timeline:{clips:[{id:'title',track:'graphic'},{id:'cue',track:'music',soundBinding:{ownerId:'title'}},{id:'song',track:'music'}]}};
+  p.timeline.lanes=lanesOf(p).map(l=>l.role==='graphic'?{...l,hidden:true}:l);
+  const [title,cue,song]=activeClips(p);
+  assert.equal(title.hidden,true);assert.equal(cue.hidden,true);assert.ok(!song.hidden&&!song.muted);
+});
+
+test('v8 portrait hides the same subtitles in burned frames, sidecar and MP4 as the underlying timeline',async t=>{
+  const f=await fixture(t,true);
+  let p=f.apply([add(f.asset.id,'movie'),{op:'add',clip:{id:'word',track:'caption',start:0,duration:23,text:'隐藏对照'}}]);
+  const portrait=p=>({...p,title:'测试',profile:{width:180,height:320,fps:24},style:{id:'henry-hot-news',version:8}});
+  async function image(project,label){
+    const output=path.join(f.dir,label+'.jpg');
+    await renderProjectFrame(portrait(project),{output,directory:f.dir,frame:3});
+    return readFile(output);
+  }
+  const on=await image(p,'on');
+  p=f.apply([update('caption',{hidden:true})]);
+  const off=await image(p,'off');
+  const absent={...p,timeline:{clips:p.timeline.clips.filter(c=>c.id!=='word')}};
+  assert.notDeepEqual(on,off);assert.deepEqual(off,await image(absent,'absent'));
+  const full=async (project,name)=>renderProject(portrait(project),{output:path.join(f.dir,name+'.mp4'),directory:f.dir});
+  const hidden=await full(p,'with-hidden'),empty=await full(absent,'without');
+  assert.equal((await readFile(hidden.srtPath,'utf8')).trim(),'');
+  const tool=await requiredTool('ffmpeg');
+  const decoded=movie=>execFileSync(tool,[...ffBase,'-i',movie.videoPath,'-map','0:v:0','-f','framemd5','-']);
+  assert.deepEqual(decoded(hidden),decoded(empty));
+});

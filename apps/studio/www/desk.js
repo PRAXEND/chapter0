@@ -1,9 +1,15 @@
-import {pictureRanges,audioRanges,sectionAudio} from './adjustments.js';
+import {sectionEnvelope} from './envelopes.js';
+import {blendModes,pictureRanges,audioRanges,sectionAudio} from './adjustments.js';
 import {laneFor,laneOf,groupsOf} from './tracks.js';
 import {attachDividers,changeDisplay,displayOptions} from './workspace.js';
 import {curveRuns} from './clip-automation.js';
 
 const paths={
+  'start-topic':'M10 3H5Q3 3 3 5V9M3 15V19Q3 21 5 21H9M21 15V19Q21 21 19 21H15M10 8L16 12L10 16ZM18 2V8M15 5H21',
+  'start-script':'M5 3H14L19 8V11M19 8H14V3M5 3V21H10M8 8H11M8 12H13M8 16H10M14 14L21 17.5L14 21Z',
+  'start-interview':'M2 10V14M6 7V17M10 4V20M14 8V16M18 6V18M22 10V14',
+  'left-top':'M4 11V5Q4 4 5 4H11M13 20H19Q20 20 20 19V13M14 4H20V10M4 14V20H10M8 12H16M12 8V16',
+  down:'M6 9L12 15L18 9',
   locked:'M5 10H19V21H5ZM8 10V7A4 4 0 0 1 16 7V10M12 14V17',
   unlocked:'M5 10H19V21H5ZM8 10V7A4 4 0 0 1 16 7M12 14V17',
   speaker:'M3 9V15H7L13 20V4L7 9ZM16 8Q20 12 16 16M19 5Q25 12 19 19',
@@ -11,6 +17,8 @@ const paths={
   music:'M8 17V6L20 3V14M8 18A3 3 0 1 1 2 18A3 3 0 1 1 8 18M20 15A3 3 0 1 1 14 15A3 3 0 1 1 20 15',
   eye:'M2 12Q12 -2 22 12Q12 26 2 12ZM15 12A3 3 0 1 1 9 12A3 3 0 1 1 15 12Z',
   'eye-off':'M2 12Q12 -2 22 12Q12 26 2 12ZM4 20L20 4',
+  grade:'M16 8A5 5 0 1 1 6 8A5 5 0 1 1 16 8M12 15A5 5 0 1 1 2 15A5 5 0 1 1 12 15M22 15A5 5 0 1 1 12 15A5 5 0 1 1 22 15',
+  keyframes:'M12 3L21 12L12 21L3 12ZM8 12H16M12 8V16',
   compound:'M4 5H16V16H4ZM8 19H20V9M10 8V13M7.5 10.5H12.5',
   link:'M10 7L12 5A5 5 0 0 1 19 12L16 15M8 9L5 12A5 5 0 0 0 12 19L14 17M9 15L15 9',
   layers:'M4 5H16V16H4ZM8 19H20V9M10 8V13M7.5 10.5H12.5',
@@ -69,6 +77,7 @@ export function adjustmentPanel(c,asset){
     ${sliders(pictureRanges,p,['left','right','top','bottom'])}</details>
     <details><summary>层级、透明度与色度抠图</summary>
     <label class="field">层级（数值越大越靠前）<input id="fx-layer" type="number" step="1" min="-10000" max="10000" value="${c.layer??0}"></label>
+    <label class="field">混合模式<select id="fx-blend">${Object.entries(blendModes).map(([key,label])=>`<option value="${key}" ${p.blend===key?'selected':''}>${label}</option>`).join('')}</select></label>
     ${sliders(pictureRanges,p,['opacity'])}
     <div class="actions">${toggle('key','抠去指定颜色',p.keyColor)}${color('keyColor','取色',safeColor(p.keyColor,'#00ff00'))}</div>
     ${sliders(pictureRanges,p,['similarity','softness'])}</details>`:'';
@@ -96,6 +105,7 @@ export function readAdjustments(c,changed){
       if(k==='fadeIn'||k==='fadeOut'){delete data.offsetFrames;delete data.totalFrames;}
     }
     for(const k of flags)if(changed('fx-'+k)){dirty=true;data[k]=on(k);}
+    if(picture&&changed('fx-blend')){dirty=true;data.blend=value('blend');}
     if(picture&&changed('fx-rotate')){dirty=true;data.rotate=Number(value('rotate'));}
     if(picture&&(changed('fx-key')||changed('fx-keyColor'))){
       dirty=true;if(on('key'))data.keyColor=value('keyColor');else delete data.keyColor;
@@ -129,7 +139,7 @@ export function refreshAdjustments(){
 export function resetAdjustments(kind){
   const sound=kind==='sound',ranges=sound?audioRanges:pictureRanges;
   const values=Object.fromEntries(Object.entries(ranges).map(([k,s])=>[k,s[3]]));
-  Object.assign(values,sound?{lowCut:false}:{mirrorX:false,mirrorY:false,rotate:0,key:false,keyColor:'#00ff00',layer:0});
+  Object.assign(values,sound?{lowCut:false}:{mirrorX:false,mirrorY:false,rotate:0,blend:'normal',key:false,keyColor:'#00ff00',layer:0});
   for(const [k,v] of Object.entries(values)){
     const input=by('fx-'+k);
     if(!input||input.disabled)continue;
@@ -143,6 +153,7 @@ export function separateAudio(c,asset){
   const audio=curveRuns(c).map(run=>{
     const {assetId,start,duration,sourceIn,speed,sampleWindow}=run;
     return {op:'add',clip:{id:crypto.randomUUID(),track:'narration',assetId,start,duration,sourceIn,speed,sampleWindow,
+      ...c.envelope?.volume&&{envelope:{volume:c.envelope.volume,offset:sectionEnvelope(c,start-c.start).offset}},
       gain:c.gain??1,hidden:c.hidden,enabled:c.enabled,audioAdjust:sectionAudio(c,start-c.start,duration)}};
   });
   return [{op:'update',id:c.id,changes:{muted:true}},...audio];
@@ -253,7 +264,7 @@ export function addMedia(a,start,fps,track=a.kind==='audio'?'music':'video'){
 function splice(project,start,stop,space,track){
   if(![start,stop,space].every(n=>Number.isSafeInteger(n)&&n>=0)||stop<start)throw Error('入点与出点无效。');
   const shift=space-(stop-start),commands=[],clips=project.timeline.clips;
-  const move=(id,from)=>{if(shift)commands.push({op:'move',id,start:from+shift});};
+  const move=(id,from)=>{if(shift)commands.push({op:'move',id,start:from+shift,...groupsOf(project).length&&{individual:true}});};
   const participates=c=>track?track===laneOf(c):laneFor(project,c)?.sync!==false;
   for(const g of groupsOf(project)){
     const members=new Set(g.members);

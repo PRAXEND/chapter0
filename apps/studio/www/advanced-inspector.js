@@ -67,7 +67,7 @@ export function mountClipInspector({element,project,clip,frame=0,commit,seek,get
       actions=button('rectangle','矩形')+button('ellipse','椭圆')+button('clear','移除蒙版');
       if(p){fields=['x','y','width','height','feather'].map(k=>input(k,properties[k][0],p[k]??0,...properties[k].slice(1))).join('')+
         '<label class="ae-check"><input data-ae-value="invert" type="checkbox" '+(p.invert?'checked':'')+'>反选区域</label>';}
-      caption=p?'拖动轮廓中心移动，拖动右下角调整尺寸。':'选择形状后，上层画面仅在蒙版内可见。';
+      caption=p?.layers||p?.angle?'这里只显示第一层的未旋转轮廓。请在「蒙版与钢笔」查看实际合成。':p?'拖动轮廓中心移动，拖动右下角调整尺寸。':'选择形状后，上层画面仅在蒙版内可见。';
     }else{
       const end=m==='focus'?clip.duration-1:clip.duration;
       markers=items.map((k,j)=>button('key-'+j,'第 '+k.frame+' 帧','aria-pressed="'+(i===j)+'"')).join('');
@@ -125,7 +125,7 @@ export function mountClipInspector({element,project,clip,frame=0,commit,seek,get
       }else{const area=portraitCaption?project.profile:graphicBounds(project,clip);ratio=area.width/area.height;const image=composedBackdrop();if(image)content='<image href="'+image+'" width="1000" height="1000" preserveAspectRatio="none"/>';}
       if(m==='mask'&&p){
         const x=(p.x-p.width/2)*1000,y=(p.y-p.height/2)*1000,w=p.width*1000,h=p.height*1000;
-        content+=p.shape==='ellipse'?'<ellipse class="ae-outline" cx="'+p.x*1000+'" cy="'+p.y*1000+'" rx="'+w/2+'" ry="'+h/2+'"/>':
+        content+=p.shape==='polygon'?'<polygon class="ae-outline" points="'+p.points.map(([a,b])=>[x+a*w,y+b*h].join(',')).join(' ')+'"/>':p.shape==='ellipse'?'<ellipse class="ae-outline" cx="'+p.x*1000+'" cy="'+p.y*1000+'" rx="'+w/2+'" ry="'+h/2+'"/>':
           '<rect class="ae-outline" x="'+x+'" y="'+y+'" width="'+w+'" height="'+h+'"/>';
         content+=dot(p.x,p.y,'center',true)+dot((x+w)/1000,(y+h)/1000,'scale',false);
       }else if(m!=='mask'){
@@ -170,7 +170,7 @@ export function mountClipInspector({element,project,clip,frame=0,commit,seek,get
       if(m==='graphic')state.graphic=graphicKeys({...clip,keyframes:null});
       if(m==='curve'){state.curve=timeKeys({...clip,timeMap:null});state.flat=true;}
       state.selected[m]=0;mark();if(m==='graphic')state.graphicOff=true;
-    }else if(action==='ellipse'||action==='rectangle'){state.mask={...defaultMask,...state.mask,shape:action};mark();}
+    }else if(action==='ellipse'||action==='rectangle'){state.mask={...defaultMask,...state.mask,shape:action};delete state.mask.points;mark();}
     else if(action==='slow'||action==='fast'){
       if(clip.duration<2){message='片段至少需要两帧才能加入中间锚点。';draw();return;}
       const rows=timeKeys({...clip,timeMap:null}),f=Math.round(clip.duration/2),end=rows.at(-1);

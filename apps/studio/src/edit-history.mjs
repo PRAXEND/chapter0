@@ -1,4 +1,5 @@
 import {isDeepStrictEqual as same} from 'node:util';
+import {stockLanes} from '../www/tracks.js';
 import {metaKeys,checkLayout,protectTracks} from './track-edit.mjs';
 import {overlapOnStage} from './viewport.mjs';
 
@@ -38,7 +39,8 @@ export function createEditHistory(db,{revision,validateClip,sortClips}){
       if(key==='master')throw conflict('主输出混音已更新。');
       // A concurrent change to a different marker, lane, or group can be
       // preserved. Never erase somebody else's insertion or reorder.
-      const old=byId(a||[]),needed=byId(b||[]),items=byId(live||[]);
+      const empty=key==='lanes'?stockLanes:[];
+      const old=byId(a||empty),needed=byId(b||empty),items=byId(live||empty);
       const kept=x=>[...x.keys()].filter(k=>old.has(k)&&needed.has(k)&&items.has(k));
       const reordered=!same(kept(old),kept(needed));
       if(reordered&&!same(kept(old),kept(items)))throw conflict('轨道顺序已有其他改动。');
@@ -47,7 +49,6 @@ export function createEditHistory(db,{revision,validateClip,sortClips}){
         if(!same(old.get(id),items.get(id)))throw conflict('轨道、编组或标记已有其他改动。');
         if(needed.has(id))items.set(id,needed.get(id));else items.delete(id);
       }
-      if(key==='lanes'&&(!a||!b))throw conflict('轨道已有其他改动，请单独调整。');
       const rows=[...items.values()];
       if(key==='markers')rows.sort((x,y)=>x.frame-y.frame);
       else if(reordered||[...needed.keys()].some(id=>!old.has(id))){

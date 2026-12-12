@@ -1,6 +1,6 @@
 import {randomUUID} from 'node:crypto';
 import {isDeepStrictEqual as same} from 'node:util';
-import {lanesOf,roles,laneOf,laneFor,groupsOf,audioRole,stockLanes} from '../www/tracks.js';
+import {lanesOf,roles,laneOf,laneFor,groupsOf,audioRole,stockLanes,activeClips} from '../www/tracks.js';
 
 const fail=(s,status=422)=>{throw Object.assign(Error(s),{status});};
 const check=(ok,s)=>{if(!ok)fail(s);};
@@ -136,19 +136,30 @@ export function changeLayout(p,cmd,actor){
   }
 }
 
-// Only direct moves auto-follow a linked selection. A splice operation already
-// computes the destination of each survivor and must never move a second time.
+// A normal move follows sync partners even if combined with a color edit or
+// expressed as update.start. Range edits already address every survivor.
 export function linkedMoves(p,commands,actor){
-  if(!groupsOf(p).length||!commands.every(c=>c?.op==='move'))return commands;
-  const live=new Map(p.timeline.clips.map(c=>[c.id,c])),edits=new Map(commands.map(c=>[c.id,c]));
+  if(!groupsOf(p).length)return commands;
+  const live=new Map(p.timeline.clips.map(c=>[c.id,c])),edits=new Map(),manual=new Set(),removed=new Set();
+  const result=[...commands];
+  for(const cmd of commands){
+    if(!cmd)continue;
+    if(cmd.op==='ungroup')removed.add(cmd.id);
+    const start=cmd.op==='move'?cmd.start:cmd.op==='update'?cmd.changes?.start:undefined;
+    if(start===undefined||!live.has(cmd.id))continue;
+    if(actor==='user'&&cmd.individual===true){manual.add(cmd.id);continue;}
+    edits.set(cmd.id,start-live.get(cmd.id).start);
+  }
   for(const group of groupsOf(p)){
-    if(actor==='user'&&group.members.some(k=>edits.has(k))&&group.members.every(k=>!edits.has(k)||edits.get(k).individual===true))continue;
-    const deltas=group.members.filter(k=>edits.has(k)&&live.has(k)).map(k=>edits.get(k).start-live.get(k).start);
+    if(removed.has(group.id))continue;
+    const deltas=group.members.filter(k=>edits.has(k)).map(k=>edits.get(k));
     if(!deltas.length)continue;
     if(!deltas.every(n=>n===deltas[0]))fail('关联片段应按相同距离移动，若要单独调整请先解除关联。');
-    for(const id of group.members)if(!edits.has(id)&&live.has(id))edits.set(id,{op:'move',id,start:live.get(id).start+deltas[0]});
+    if(!deltas[0])continue;
+    for(const id of group.members)if(!edits.has(id)&&!manual.has(id)&&live.has(id))
+      result.push({op:'move',id,start:live.get(id).start+deltas[0]});
   }
-  return [...edits.values()];
+  return result;
 }
 export function reconcileGroups(p,commands){
   if(!p.timeline.groups?.length)return;
@@ -170,7 +181,15 @@ export function reconcileGroups(p,commands){
     return bins.map((parts,i)=>({...g,id:i?randomUUID():g.id,members:parts}));
   });
 }
-export function protectTracks(before,p){
+export function protectTracks(before,p,actor='user'){
+  if(actor!=='user'){
+    const previous=activeClips({timeline:before}),current=new Map(activeClips(p).map(c=>[c.id,c]));
+    for(const c of previous){
+      if(!c.locked)continue;
+      if(!same(c,current.get(c.id))||audioRole(c.track)&&!same(before.master,p.timeline.master))
+        fail('该操作会改变已锁定片段的输出。',409);
+    }
+  }
   // Also run after implicit sound regeneration and on history replay.
   const old=new Map(before.clips.map(c=>[c.id,c])),now=new Map(p.timeline.clips.map(c=>[c.id,c]));
   const locked=new Set(lanesOf({timeline:before}).filter(l=>l.locked).map(l=>l.id));

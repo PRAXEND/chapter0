@@ -2,6 +2,7 @@ import path from 'node:path';
 import {realpath,stat} from 'node:fs/promises';
 import {fault} from './project.mjs';
 import {hasResizedText} from './motion-components.mjs';
+import {previewQuality,previewProject} from './proxies.mjs';
 import {draftPrefix} from './draft-preview.mjs';
 import {playbackIdentity,pictureIdentity,timelineFrames} from './playback-identity.mjs';
 
@@ -15,7 +16,13 @@ async function inside(file,root){
   const [target,parent]=await Promise.all([realpath(file),realpath(root)]);
   return target.startsWith(parent+path.sep)?target:null;
 }
-export function timelinePlayback(store,media,drafts){
+export function timelinePlayback(store,media,drafts,proxyStore){
+  async function context(p,quality,signal){
+    quality=previewQuality(quality);
+    const proxies=await proxyStore?.sources(p,quality,signal);
+    const key=quality==='proxy'?quality+':'+[...(proxies?.keys()||[])].sort().join(','):quality;
+    return {proxies,key,quality};
+  }
   const verified=new Map();
   async function matchingCut(p,job,identity,signal){
     if(!job||job.projectId!==p.id||job.status!=='done'||!job.files?.video||job.qa?.candidatePlayable===false)return null;
@@ -39,16 +46,18 @@ export function timelinePlayback(store,media,drafts){
     if(verified.size>64)verified.delete(verified.keys().next().value);
     return valid?target:null;
   }
-  async function describe(p,{revision,frame,mode,signal}){
+  async function describe(p,{revision,frame,mode,signal,quality}){
     current(store,p,revision);signal?.throwIfAborted();
     const fps=p.profile.fps,length=timelineFrames(p);
     if(!length)throw fault('时间线为空。',409);
     if(!Number.isSafeInteger(frame)||frame<0||frame>=length||!['play','still'].includes(mode))throw fault('播放帧或预览方式无效。',422);
-    const identity=playbackIdentity(p);
+    const identity=playbackIdentity(p),options=await context(p,quality,signal);
     const jobs=store.listJobs(p.id).filter(j=>j.status==='done'&&j.files?.video)
       .sort((a,b)=>Number(a.kind==='preview')-Number(b.kind==='preview'));
     let descriptor,frozenPicture,pictureKey;
-    for(const job of jobs){
+    // Prefer a finished cut for automatic playback. An explicit reduced
+    // resolution always composes the timeline so the requested size is honored.
+    for(const job of ['auto','source'].includes(options.quality)?jobs:[]){
       try{
         if(await matchingCut(p,job,identity,signal)){
           descriptor={source:'cut',name:'cut-'+job.id+'.mp4',fromFrame:0,toFrame:length};break;
@@ -62,22 +71,23 @@ export function timelinePlayback(store,media,drafts){
       }catch{signal?.throwIfAborted();}
     }
     if(!descriptor){
-      const still=mode==='still',existing=still&&await drafts.cachedSegment(p,frame,1,Boolean(frozenPicture));
-      const file=existing||await (still?drafts.still:drafts.segment)(p,frame,signal,frozenPicture);
+      const still=mode==='still',existing=still&&await drafts.cachedSegment(p,frame,1,Boolean(frozenPicture),options);
+      const file=existing||await (still?drafts.still:drafts.segment)(p,frame,signal,frozenPicture,options);
       descriptor={source:still&&!existing?'frame':'window',...file};
     }
     current(store,p,revision);signal?.throwIfAborted();
-    const url='/api/projects/'+encodeURIComponent(p.id)+'/playback/'+descriptor.name+'?revision='+revision+'&identity='+identity;
-    return {...descriptor,revision,frame,fps,length,url};
+    const url='/api/projects/'+encodeURIComponent(p.id)+'/playback/'+descriptor.name+'?revision='+revision+'&identity='+identity+'&quality='+options.quality;
+    const profile=descriptor.source==='cut'||frozenPicture?p.profile:previewProject(p,options.quality).profile;
+    return {...descriptor,revision,frame,fps,length,url,width:profile.width,height:profile.height,proxyCount:options.proxies?.size||0};
   }
-  async function file(p,name,{revision,identity,signal}){
+  async function file(p,name,{revision,identity,signal,quality}){
     current(store,p,revision);
     if(!identity||identity!==playbackIdentity(p))throw fault('该预览已经过期。',409);
-    const cut=jobFile.exec(name),draft=draftFile.exec(name);
+    const cut=jobFile.exec(name),draft=draftFile.exec(name),options=await context(p,quality,signal);
     let file;
     if(cut){
       file=await matchingCut(p,store.getJob(cut[1]),identity,signal);
-    }else if(draft&&Number(draft[2])===revision&&(name.startsWith(await draftPrefix(p))||name.startsWith(await draftPrefix(p,true)))){
+    }else if(draft&&Number(draft[2])===revision&&(name.startsWith(await draftPrefix(p,false,options))||name.startsWith(await draftPrefix(p,true,options)))){
       const folder=path.join(store.paths(p.id).cache,'drafts');
       file=await inside(path.join(folder,name),folder).catch(()=>null);
     }

@@ -1,3 +1,5 @@
+import {maxCube} from './color-grade.mjs';
+import {validateMask} from '../www/clip-automation.js';
 import {isLocked} from '../www/tracks.js';
 import {sourceAt} from '../www/clip-automation.js';
 import {v8Readiness} from './v8-readiness.mjs';
@@ -22,6 +24,7 @@ import {deriveClip} from './derived-media.mjs';
 import {validateAdjustments} from '../www/adjustments.js';
 import {createStore,defaultRoot,fault} from './project.mjs';
 import {createQueue} from './jobs.mjs';
+import {createProxyStore} from './proxies.mjs';
 import {timelinePlayback} from './timeline-playback.mjs';
 import {draftPreviews} from './draft-preview.mjs';
 import {currentStyle,selectedStyle} from './style-catalog.mjs';
@@ -47,7 +50,7 @@ async function readJson(req){
   try{return blocks.length?JSON.parse(Buffer.concat(blocks)):{};}catch{throw fault('请求内容无效。',400);}
 }
 const equal=(a,b)=>typeof a==='string'&&typeof b==='string'&&Buffer.byteLength(a)===Buffer.byteLength(b)&&timingSafeEqual(Buffer.from(a),Buffer.from(b));
-function disclose(p){return {...p,assets:p.assets.map(({path,...a})=>a)};}
+function disclose(p){return {...p,...p.luts&&{luts:p.luts.map(({path,...a})=>a)},assets:p.assets.map(({path,...a})=>a)};}
 function exposeJob(j){const {snapshot,priorCandidates,published,...safe}=j;return {...safe,creativeEngine:j.creativeResult?.engine||(['produce','revise'].includes(j.kind)?j.input?.engine:snapshot?.lastDirection?.engine),publishedFolder:published?.video?path.dirname(published.video):undefined,files:j.files?Object.keys(j.files):[]};}
 function openWithMac(file,reveal=false){
   if(process.platform!=='darwin')throw fault('系统打开操作需要 macOS。');
@@ -75,7 +78,8 @@ export async function startStudio({root=defaultRoot(),port=0,legacyRoot,dependen
   const artwork=trackArtwork();
   const shortlist=sourceSelection(store,dependencies.sourceSelection);
   const drafts=draftPreviews(store,dependencies.media||media);
-  const playback=timelinePlayback(store,dependencies.media||media,drafts);
+  const proxies=createProxyStore(store,dependencies.media||media);
+  const playback=timelinePlayback(store,dependencies.media||media,drafts,proxies);
   const director=dependencies.director||createDirector({store,styleLibrary:styles,media,audio,drafts});
   const standardLibrary=path.resolve(root)===path.resolve(defaultRoot())&&!process.env.STUDIO_DATA_ROOT;
   const movies=path.join(os.homedir(),'Movies','Video Studio');
@@ -125,7 +129,7 @@ export async function startStudio({root=defaultRoot(),port=0,legacyRoot,dependen
       }
       if(parts[0]!=='api'){
         const name=url.pathname==='/'?'index.html':url.pathname.slice(1);
-        const pageFiles=['index.html','app.js','motion-clock.js','timeline-player.js','timeline.js','studio.css','timeline.css','workbench.css','guide.js','guide-data.js','guide-controls.js','control-state.js','clip-automation.js','advanced-inspector.js','advanced-inspector.css','adjustments.js','desk.js','workspace.js','tracks.js','track-panel.js','precision.js','glass.css'];
+        const pageFiles=['index.html','app.js','motion-clock.js','timeline-player.js','timeline.js','studio.css','timeline.css','workbench.css','guide.js','guide-data.js','guide-controls.js','control-state.js','clip-automation.js','advanced-inspector.js','advanced-inspector.css','adjustments.js','desk.js','workspace.js','tracks.js','track-panel.js','precision.js','monitor-tools.js','envelopes.js','envelope-editor.js','mask-editor.js','frame-tools.js','color-grade.js','color-room.js','glass.css'];
         const helpImage=/^guide\/(new|edit|inspector|advanced|assets|style|settings|deliver|tools|blind)\.jpg$/.test(name);
         if((!pageFiles.includes(name)&&!helpImage)||method!=='GET')throw fault('页面不存在。',404);
         res.setHeader('Content-Type',helpImage?'image/jpeg':name.endsWith('.css')?'text/css; charset=utf-8':name.endsWith('.js')?'text/javascript; charset=utf-8':'text/html; charset=utf-8');
@@ -215,14 +219,34 @@ export async function startStudio({root=defaultRoot(),port=0,legacyRoot,dependen
           const b=await readJson(req);
           return json(res,disclose(store[action](id,b.baseRevision)));
         }
+        if(action==='luts'&&!part&&method==='POST'){
+          const blocks=[];let size=0;
+          for await(const block of req){
+            size+=block.length;if(size>maxCube)throw fault('单份调色表不能超过 20 MB。',413);
+            blocks.push(block);
+          }
+          const name=decodeURIComponent(req.headers['x-file-name']||'调色表.cube');
+          const result=store.addLut(id,Number(req.headers['x-project-revision']),name,Buffer.concat(blocks));
+          return json(res,disclose(result),201);
+        }
+        if(action==='proxies'&&!part&&['GET','POST'].includes(method)){
+          const cancel=new AbortController(),abort=()=>{if(!res.writableEnded)cancel.abort();};
+          res.once('close',abort);
+          try{
+            if(method==='GET')return json(res,await proxies.list(p,cancel.signal));
+            const b=await readJson(req);
+            if(b.baseRevision!==p.revision)throw fault('工程已更新，请重新打开代理管理。',409);
+            return json(res,await proxies.apply(p,b,cancel.signal));
+          }finally{res.off('close',abort);}
+        }
         if(action==='playback'&&['GET','HEAD'].includes(method)){
           const cancel=new AbortController(),aborted=()=>{if(!res.writableEnded)cancel.abort();};
           res.once('close',aborted);
           const integer=name=>url.searchParams.has(name)&&/^\d+$/.test(url.searchParams.get(name))?Number(url.searchParams.get(name)):NaN;
           try{
-            if(part) return await streamFile(req,res,await playback.file(p,part,{revision:integer('revision'),identity:url.searchParams.get('identity'),signal:cancel.signal}));
+            if(part) return await streamFile(req,res,await playback.file(p,part,{revision:integer('revision'),identity:url.searchParams.get('identity'),quality:url.searchParams.get('quality'),signal:cancel.signal}));
             if(method!=='GET')throw fault('请选择预览文件。',404);
-            return json(res,await playback.describe(p,{revision:integer('revision'),frame:integer('frame'),mode:url.searchParams.get('mode'),signal:cancel.signal}));
+            return json(res,await playback.describe(p,{revision:integer('revision'),frame:integer('frame'),mode:url.searchParams.get('mode'),quality:url.searchParams.get('quality'),signal:cancel.signal}));
           }finally{res.off('close',aborted);}
         }
         if(['derive','adjust-frame'].includes(action)&&!part&&method==='POST'){
@@ -240,7 +264,9 @@ export async function startStudio({root=defaultRoot(),port=0,legacyRoot,dependen
               throw fault('请选择未锁定的画面和片段内的帧。');
             // p is a detached read. Only accept visual values, never a path or a filter expression.
             c.pictureAdjust=b.pictureAdjust;c.layer=b.layer;
-            try{validateAdjustments(c,p.assets.find(a=>a.id===c.assetId));}catch(e){throw fault(e.message);}
+            if(Object.hasOwn(b,'envelope'))c.envelope=b.envelope;
+            if(Object.hasOwn(b,'mask'))c.mask=b.mask;
+            try{validateMask(c.mask);validateAdjustments(c,p.assets.find(a=>a.id===c.assetId));}catch(e){throw fault(e.message);}
             const still=await drafts.still(p,b.frame,signal);
             const bytes=await readFile(path.join(store.paths(id).cache,'drafts',still.name));
             if(store.get(id).revision!==p.revision)throw fault('工程已更改，请重试。',409);
@@ -340,7 +366,7 @@ export async function startStudio({root=defaultRoot(),port=0,legacyRoot,dependen
   server.requestTimeout=0;
   await new Promise((resolve,reject)=>{server.once('error',reject);server.listen(port,'127.0.0.1',resolve);});
   authority='127.0.0.1:'+server.address().port;queue.recover();
-  return {url:'http://'+authority+'/open/'+token,store,queue,async close(){if(stopped)return;stopped=true;const done=new Promise(r=>server.close(r));for(const streams of subscribers.values())for(const stream of streams)stream.end();server.closeIdleConnections();const installer=installChild;const settled=installer?once(installer,'close').catch(()=>{}):Promise.resolve();installer?.kill('SIGTERM');await Promise.all([settled,queue.close(),drafts.close()]);await director.close?.();await done;store.close();await release();}};
+  return {url:'http://'+authority+'/open/'+token,store,queue,async close(){if(stopped)return;stopped=true;const done=new Promise(r=>server.close(r));for(const streams of subscribers.values())for(const stream of streams)stream.end();server.closeIdleConnections();const installer=installChild;const settled=installer?once(installer,'close').catch(()=>{}):Promise.resolve();installer?.kill('SIGTERM');await Promise.all([settled,queue.close(),drafts.close(),proxies.close()]);await director.close?.();await done;store.close();await release();}};
 }
 async function pinnedStyle(styles,selector){const pin=selectedStyle(selector);await styles.get(pin.id,pin.version);return pin;}
 if(process.argv[1]&&import.meta.url===pathToFileURL(path.resolve(process.argv[1])).href){

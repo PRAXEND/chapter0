@@ -14,6 +14,10 @@ function identity(p,pictureOnly){
   // copy edit can coexist with an identical frozen picture and mix.
   const clips=(p.timeline?.clips||[]).filter(c=>!c.hidden&&c.enabled!==false&&(!pictureOnly||['video','graphic','caption'].includes(c.track))).map(({locked,laneId,...clip})=>{
     if(pictureOnly){
+      if(clip.envelope?.volume){
+        const {volume,...visual}=clip.envelope;
+        if(Object.keys(visual).some(k=>k!=='offset'))clip.envelope=visual;else delete clip.envelope;
+      }
       for(const key of ['muted','gain','busPan','busCompression','audioAdjust','ducking'])delete clip[key];
     }
     return clip;

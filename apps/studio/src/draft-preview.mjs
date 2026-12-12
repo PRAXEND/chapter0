@@ -2,11 +2,12 @@ import path from 'node:path';
 import {stat,readFile,readdir,unlink} from 'node:fs/promises';
 import {createHash} from 'node:crypto';
 import os from 'node:os';
+import {previewProject} from './proxies.mjs';
 import {fault} from './project.mjs';
 import {playbackIdentity,timelineFrames} from './playback-identity.mjs';
 
 // Projects can be reopened at the same revision after upgrading the compositor.
-const inputs=['../www/tracks.js','./adjustments.mjs','../www/adjustments.js','./media.mjs','./motion-components.mjs','./motion-dom.mjs','./motion-render.mjs','./motion-font.mjs',
+const inputs=['./color-grade.mjs','../www/color-grade.js','./envelopes.mjs','../www/envelopes.js','./proxies.mjs','../www/tracks.js','./adjustments.mjs','../www/adjustments.js','./media.mjs','./motion-components.mjs','./motion-dom.mjs','./motion-render.mjs','./motion-font.mjs',
   './motion-jsx.generated.mjs','../scripts/motion-webkit.swift','../www/motion-clock.js',
   './presentation.mjs','../www/clip-automation.js','./clip-mask.mjs','./clip-edit.mjs','./framing.mjs','./news-effects.mjs','./graphic-keys.mjs','./text-tracks.mjs','./polygon.mjs','./viewport.mjs'];
 const rendererVersion=Promise.all(inputs.map(name=>readFile(new URL(name,import.meta.url)))).then(parts=>{
@@ -16,8 +17,8 @@ const rendererVersion=Promise.all(inputs.map(name=>readFile(new URL(name,import.
 });
 const safeFile=/^[a-f0-9]{16}-\d+-\d+-\d+\.(mp4|jpg)$/;
 // Independent QA must never compare an encoded candidate against its own preview.
-export async function draftPrefix(p,fromFrozenPicture=false) {
-  return createHash('sha256').update(await rendererVersion).update(playbackIdentity(p)).update(fromFrozenPicture?'frozen-picture':'timeline-composition').digest('hex').slice(0,16)+'-'+p.revision+'-';
+export async function draftPrefix(p,fromFrozenPicture=false,options={}) {
+  return createHash('sha256').update(await rendererVersion).update(options.key||'source').update(playbackIdentity(p)).update(fromFrozenPicture?'frozen-picture':'timeline-composition').digest('hex').slice(0,16)+'-'+p.revision+'-';
 }
 export function draftPreviews(store,media){
   const active=new Map(),lastClean=new Map();
@@ -72,8 +73,8 @@ export function draftPreviews(store,media){
       if(f.file.endsWith('.mp4'))await unlink(f.file.slice(0,-4)+'.srt').catch(()=>{});
     }
   }
-  async function cachedSegment(project,frame,minAhead=1,fromFrozenPicture=false){
-    const folder=path.join(store.paths(project.id).cache,'drafts'),prefix=await draftPrefix(project,fromFrozenPicture),length=timelineFrames(project);
+  async function cachedSegment(project,frame,minAhead=1,fromFrozenPicture=false,options={}){
+    const folder=path.join(store.paths(project.id).cache,'drafts'),prefix=await draftPrefix(project,fromFrozenPicture,options),length=timelineFrames(project);
     const names=await readdir(folder).catch(()=>[]);
     let best;
     for(const name of names){
@@ -84,7 +85,7 @@ export function draftPreviews(store,media){
     }
     return best;
   }
-  async function request(project,frame,mode,signal,frozenPicture){
+  async function request(project,frame,mode,signal,frozenPicture,options={}){
     signal?.throwIfAborted();
     if(!Number.isSafeInteger(frame)||frame<0)throw fault('请选择有效的预览帧。');
     const length=timelineFrames(project);
@@ -92,7 +93,7 @@ export function draftPreviews(store,media){
     if(frame>=length&&mode!=='draft')throw fault('播放头已超出时间线。',422);
     const span=6*project.profile.fps,still=mode==='still';
     if(mode==='window'){
-      const present=await cachedSegment(project,frame,2*project.profile.fps,Boolean(frozenPicture));
+      const present=await cachedSegment(project,frame,2*project.profile.fps,Boolean(frozenPicture),options);
       if(present)return present;
     }
     const grid=Math.floor(frame/span)*span;
@@ -100,18 +101,21 @@ export function draftPreviews(store,media){
     // play a few frames and stall. Give the next segment a full prefetch interval.
     const fromFrame=still?frame:mode==='draft'?Math.max(0,Math.min(frame,length-span)):frame-grid>span/2?frame:grid;
     const toFrame=Math.min(length,still?frame+1:fromFrame+span);
-    const name=(await draftPrefix(project,Boolean(frozenPicture)))+fromFrame+'-'+toFrame+(still?'.jpg':'.mp4');
+    const name=(await draftPrefix(project,Boolean(frozenPicture),options))+fromFrame+'-'+toFrame+(still?'.jpg':'.mp4');
     const directory=store.paths(project.id).cache,folder=path.join(directory,'drafts'),output=path.join(folder,name);
+    const {quality,proxies}=options;
+    const scaled=frozenPicture?project:previewProject(project,quality);
+    const maxWidth=quality?scaled.profile.width:960;
     await share(output,async signal=>{
       if(still){
         if(frozenPicture&&media.frameAt){
           const seconds=Math.max(0,frame/project.profile.fps-0.000001);
-          return media.frameAt(frozenPicture,seconds,output,{signal,maxWidth:960});
+          return media.frameAt(frozenPicture,seconds,output,{signal,maxWidth});
         }
-        return media.renderProjectFrame(project,{directory,output,frame,signal});
+        return media.renderProjectFrame(scaled,{directory,output,frame,signal,maxWidth,proxies});
       }
       const render=mode==='window'&&media.renderPreviewWindow||media.renderProject;
-      return render(project,{directory,output,preview:true,window:{fromFrame,toFrame},signal,frozenPicture});
+      return render(scaled,{directory,output,proxies,preview:true,window:{fromFrame,toFrame},signal,frozenPicture});
     },signal);
     signal?.throwIfAborted();await trim(folder);
     return {name,revision:project.revision,fromFrame,toFrame};
@@ -120,5 +124,5 @@ export function draftPreviews(store,media){
     closed=true;const pending=[...active.values()];for(const e of pending)e.controller.abort();
     await Promise.allSettled([...pending.map(e=>e.work),stillQueue,windowQueue]);
   }
-  return {cachedSegment,open:(p,f=0,s)=>request(p,f,'draft',s),still:(p,f,s,picture)=>request(p,f,'still',s,picture),segment:(p,f,s,picture)=>request(p,f,'window',s,picture),close};
+  return {cachedSegment,open:(p,f=0,s)=>request(p,f,'draft',s),still:(p,f,s,picture,options)=>request(p,f,'still',s,picture,options),segment:(p,f,s,picture,options)=>request(p,f,'window',s,picture,options),close};
 }
