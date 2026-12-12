@@ -76,10 +76,10 @@ export function focalFrames(p,limit=3,priority=[]){
   if(n>1)push(Math.min(n-1,Math.round(fps)));
   return frames;
 }
-export async function stripFor(p,cache,frame,count,signal,{source='timeline',candidate,role}={}){
+export async function stripFor(p,cache,frame,count,signal,{source='timeline',candidate,role,total}={}){
   const frozen=source==='candidate';
   if(frozen){check(candidate,'本次未绑定已冻结的首版。');await candidate.assertFrozen();}
-  const {bytes,meta}=await sequenceStrip(p,cache,frame,count,signal,frozen?candidate.file:null);
+  const {bytes,meta}=await sequenceStrip(p,cache,frame,count,signal,frozen?candidate.file:null,total);
   if(frozen)await candidate.assertFrozen();
   const inspected=meta.frames.map((k,i)=>({source,seconds:k/p.profile.fps,frame:k,sha256:meta.sha256,tile:i,
     ...(frozen?{artifactSha256:candidate.sha256,revision:candidate.revision,jobId:candidate.jobId}:
@@ -127,6 +127,7 @@ export async function imageDelta(dir,left,right,signal){
 export async function reviewChange({p,store,signal,a}){
   const {revision=p.revision-1,mode='picture',count=8}=a;
   check(['picture','sound','both'].includes(mode),'请指定 picture、sound 或 both。');
+  if(mode!=='sound')check(Number.isInteger(count)&&count>=2&&count<=16,'对照片帧数应为 2–16。');
   const before=priorTake(p,store,revision,{audio:mode==='sound'});
   const result=compareWindow(before,p),n=Math.min(endFrame(before),endFrame(p));
   check(n>0,'修改前后需要有可重叠的时间。');
@@ -140,7 +141,7 @@ export async function reviewChange({p,store,signal,a}){
     check(Number.isSafeInteger(frame)&&frame>=0&&frame<n,'对比位置须同时存在于两个版本。');
     for(const take of [before,p]){
       const old=take===before;
-      const row=await stripFor(take,cache,focus,Math.min(count,Math.max(2,n)),signal,{role:old?'修改前':'修改后'});
+      const row=await stripFor(take,cache,focus,Math.min(count,Math.max(2,n)),signal,{role:old?'修改前':'修改后',total:n});
       if(old)delete row.image.inspected;
       strips.push(row.data);images.push(row.image);
     }
@@ -152,4 +153,51 @@ export async function reviewChange({p,store,signal,a}){
     data.sound={before:await auditMix(before,cache,w,signal,store),after:await auditMix(p,cache,w,signal,store)};
   }
   return {data,images};
+}
+
+// A successful local change remains committed even when inspection is
+// unavailable. Do not invite a retry of the write, or attach a stale image.
+export async function reviewPatch({p,previous,edits,targets,store,signal}){
+  const revision=previous.revision;
+  const bare=status=>({data:{status,beforeRevision:revision,revision:p.revision},images:[]});
+  let picture=false,sound=false;
+  const audioKeys=['mixBus','gain','muted','ducking','audioAdjust'];
+  for(const {clipId,changes} of edits){
+    const clip=previous.timeline.clips.find(c=>c.id===clipId);
+    const audioTrack=['music','narration'].includes(clip?.track);
+    for(const key of Object.keys(changes)){
+      if(audioTrack||audioKeys.includes(key)||key==='envelope'&&changes.envelope?.volume)sound=true;
+      if(!audioTrack&&!audioKeys.includes(key)&&(key!=='envelope'||!changes.envelope||
+           Object.keys(changes.envelope).some(k=>!['volume','offset'].includes(k))))picture=true;
+      if(key==='sourceIn'&&clip?.track==='video'&&!clip.muted)sound=true;
+    }
+  }
+  if(p.settings.shareFrames!==true)picture=false;
+  if(!picture&&!sound)return bare('private');
+  const {fromFrame,toFrame}=targets[0];
+  const frame=Math.floor((fromFrame+toFrame-1)/2);
+  const mode=!picture?'sound':sound?'both':'picture';
+  const pad=Math.round(.8*p.profile.fps);
+  const current=()=>{
+    const latest=store.get(p.id);
+    return latest.revision===p.revision&&(!picture||latest.settings.shareFrames===true);
+  };
+  if(!current())return bare('superseded');
+  try{
+    const a={frame,count:6,mode,revision,fromFrame:Math.max(0,frame-pad),toFrame:Math.min(endFrame(p),frame+pad+1)};
+    const {images,data}=await reviewChange({p,store,signal,a});
+    if(!current())return bare('superseded');
+    // Only the current strip counts as evidence. Keep tool output small;
+    // review.compare can supply the full per-layer map for another window.
+    const summary={status:'checked',beforeRevision:revision,revision:p.revision,mode,frame,
+      ...(data.picture&&{picture:{frames:data.picture.strips[1].frames,metrics:data.picture.metrics}})};
+    if(data.sound){
+      const compact=({master,buses,sha256,total,subjective})=>({master,buses,sha256,flags:total,subjective});
+      summary.sound={fromFrame:a.fromFrame,toFrame:a.toFrame,before:compact(data.sound.before),after:compact(data.sound.after)};
+    }
+    return {images,data:summary};
+  }catch(error){
+    signal?.throwIfAborted();
+    return bare(current()?'inspection-unavailable':'superseded');
+  }
 }

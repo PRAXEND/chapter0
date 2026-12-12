@@ -45,9 +45,9 @@ export async function filmstrip(file,{cache,signal,seconds=0,fps,frames,width,he
     return {bytes,sha256:digest(bytes),columns:cols,rows};
   });
 }
-export async function sequenceStrip(p,cache,frame,count,signal,frozen){
+export async function sequenceStrip(p,cache,frame,count,signal,frozen,total=endFrame(p)){
   const {fps,width,height}=p.profile;
-  const range=around(frame,endFrame(p),count);
+  const range=around(frame,Math.min(endFrame(p),total),count);
   return scratch(cache,async dir=>{
     const file=frozen||path.join(dir,'strip.mp4');
     if(!frozen)await renderProject(p,{directory:cache,output:file,window:range,preview:true,signal});

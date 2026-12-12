@@ -50,7 +50,7 @@ export const actionHelp={
     'revision 为本工程较早版本，默认上版。mode 为 picture、sound 或 both。frame 是对照中心帧，fromFrame 和 toFrame 可另定声音范围。需要帧分享才可看画面。'),
   'timeline.patch':edit('只修改目标区间并保留两端','fromFrame toFrame edits',
     {fromFrame:12,toFrame:36,edits:[{clipId,changes:{pictureAdjust:{contrast:12}}}]},
-    '每项指定 clipId 和 changes。切出区间内的部分，其他轨和前后段保持。换镜给 assetId 和 sourceIn，保留原声请先分离。preview 返回同帧前后图，提交后用 review.compare 复核。'),
+    '每项指定 clipId 和 changes。切出区间内的部分，其他轨和前后段保持。换镜给 assetId 和 sourceIn，保留原声请先分离。preview 返回同帧前后图。apply 自动附首个目标附近的前后连续帧或声音对照。更多位置用 review.compare。'),
   'timeline.edit':edit('逐帧剪辑、替换原片、剪点、轨道、标记、编组与总混','commands',
     {commands:[{op:'move',id:clipId,start:72},{op:'lane-update',id:'music',changes:{gainDb:-8}}]},'通用命令数组，与 studio_edit 相同，按顺序整体校验。',operations),
   'timeline.place':edit('插入、覆盖、叠加和全轨插入','assetId id track laneId sourceIn start duration mode gain muted speed fit ducking',

@@ -441,6 +441,12 @@ test('targeted revision splits only its window and exposes matched continuous fr
   assert.equal(current().revision,before.revision);
   const result=await call('timeline.patch',patch);
   assert.equal(result.saved.revision,before.revision+1);
+  assert.equal(result.response.result.localReview.status,'checked');
+  assert.equal(result.response.result.localReview.frame,25);
+  assert.ok(result.response.result.localReview.picture.metrics.changedFraction>.25);
+  assert.equal(result.images.length,2);
+  assert.equal(result.images[0].inspected,undefined);
+  assert.ok(result.images[1].inspected.every(k=>k.revision===result.saved.revision));
   const pictures=current().timeline.clips.filter(c=>c.track==='video').sort((a,b)=>a.start-b.start);
   assert.deepEqual(pictures.map(c=>[c.start,c.duration,c.sourceIn,c.pictureAdjust?.brightness]),
     [[0,15,24,undefined],[15,21,39,-54],[36,24,60,undefined]]);
@@ -469,4 +475,17 @@ test('terminal inspection plates preserve the signed still and show the numbered
   assert.deepEqual(plate.frames,[38,39,40,41,42,43,44,45]);
   assert.ok(plate.bytes.length>bytes.length);
   assert.ok(bytes.equals(await readFile(anchor)));
+});
+
+test('a local patch compares only the shared channels and never relabels old audio as a human verdict',async t=>{
+  const {call,files,apply}=await setup(t,{real:true,shareFrames:false});
+  apply([shot('main',files[0]),add({id:'voice',track:'narration',assetId:files[0],start:0,duration:60})]);
+  const video=await call('timeline.patch',{fromFrame:0,toFrame:60,edits:[{clipId:'main',changes:{pictureAdjust:{brightness:-10}}}]});
+  assert.equal(video.response.result.localReview.status,'private');assert.equal(video.images.length,0);
+  const mix=await call('timeline.patch',{fromFrame:0,toFrame:60,edits:[{clipId:'voice',changes:{gain:.022}}]});
+  const compare=mix.response.result.localReview;
+  assert.equal(compare.status,'checked');
+  assert.equal(compare.mode,'sound');assert.equal(mix.images.length,0);
+  assert.notEqual(compare.sound.before.sha256,compare.sound.after.sha256);
+  assert.equal(compare.sound.after.subjective,'unverified');
 });

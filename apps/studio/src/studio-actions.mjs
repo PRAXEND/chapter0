@@ -1,7 +1,7 @@
 import {libraryPlan,librarySearch,libraryDraft,libraryReuse} from './creative-bank.mjs';
 import {alignAction,followLayer} from '../www/motion-anchor.js';
 import {listObservations} from './shot-evidence.mjs';
-import {reviewStrips,reviewChange,imageDelta,compareWindow} from './take-review.mjs';
+import {reviewPatch,reviewStrips,reviewChange,imageDelta,compareWindow} from './take-review.mjs';
 import {auditMix} from './audio-audit.mjs';
 import {sourceCompare,sourceNote,browseObservations} from './shot-evidence.mjs';
 import {musicFit,tempo} from '../www/music-fit.js';
@@ -377,6 +377,11 @@ export async function studioAction(deps,p,args,{signal,restoreUtterance,history,
   const changed=!!saved&&saved.revision!==p.revision;
   if(!changed)fresh(ctx,!!result.images?.length);
   if(changed&&action!=='timeline.step')history?.capture(p,saved);
+  if(changed&&action==='timeline.patch'){
+    const reviewed=await reviewPatch({store:ctx.store,p:saved,previous:p,signal,edits:a.edits,targets:result.data.targets});
+    result.data.localReview=reviewed.data;
+    result.images=reviewed.images;
+  }
   const response={action,mode,...(changed&&history&&{history:history.state(saved.revision)}),revision:saved?.revision??p.revision,changed,result:result.data,
     ...(changed&&{changes:describe(p,saved)})};
   return {saved:changed?saved:null,response,images:result.images||[]};
