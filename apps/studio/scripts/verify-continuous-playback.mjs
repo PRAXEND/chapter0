@@ -1,4 +1,6 @@
 // macOS. Usage: node scripts/verify-continuous-playback.mjs 1080 10 auto
+// Use 'uhd-single 1 auto editor' to exercise automatic proxies, full-resolution
+// export and the complete editor instead of the isolated playback component.
 // Generated sources only. Measures presented frame callbacks, not physical display or speaker latency.
 import {editorMonitor} from '../test/editor-playback-webkit.js';
 import {execFile,execFileSync} from 'node:child_process';
@@ -50,8 +52,33 @@ try{
  const quality=process.argv[4]||'auto',editor=process.argv[5]==='editor';
  log('sequence',{layers:n,input:p.profile,preview:previewProject(p,quality).profile,quality,editor});
  if(quality==='proxy')for(const a of assets)assert.ok((await proxies.apply(p,{id:a.id,op:'prepare'},signal)).ready);
+ if(uhd&&quality==='auto'){
+   await run('background-proxies',async()=>{
+     // Exercise the same on-demand path as opening the monitor. Do not
+     // manufacture a proxy with the manual prepare command for this case.
+     const head=await player.describe(p,{revision:p.revision,frame:2,mode:'still',quality,signal});
+     assert.equal(head.proxyCount,0);
+     const limit=Date.now()+120000;
+     while((await proxies.list(p,signal)).filter(a=>a.ready).length<n){
+       assert.ok(Date.now()<limit,'automatic UHD proxy not ready');
+       await new Promise(r=>setTimeout(r,250));
+     }
+     const used=await proxies.sources(p,quality,signal);
+     assert.equal(used.size,n);
+     for(const a of used.values())assert.equal(a.width,960);
+   });
+   await run('uhd-export-30-frames',async()=>{
+     const output=path.join(dir,'master.mp4');
+     await media.renderProject(p,{directory:dir,output,window:{fromFrame:170,toFrame:200},signal});
+     const m=await media.probeMedia(output,{signal});
+     assert.deepEqual([m.width,m.height,m.frames,m.hasAudio],[width,height,30,true]);
+     execFileSync(ff,[...ffBase,'-xerror','-i',output,'-f','null','-']);
+     assert.equal(store.get(id).revision,p.revision);
+   });
+ }
  for(let frame=0;frame<1800;frame+=180){
    const d=await run('prepare-'+frame,()=>player.describe(p,{revision:p.revision,frame,mode:'append',quality,signal}));
+   if(uhd&&quality==='auto')assert.equal(d.proxyCount,n);
    assert.deepEqual([d.fromFrame,d.toFrame],[frame,frame+180]);
  }
  const json=JSON.stringify({id:p.id,timeline:p.timeline,profile:p.profile,revision:p.revision,assets:p.assets.map(({path,...a})=>a)});
