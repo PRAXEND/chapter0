@@ -791,7 +791,7 @@ export function timelineView({record,root,p,view,title,seek,select,commit,action
   layout();scroll.scrollLeft=view.scroll||0;scroll.scrollTop=view.top||0;choose(selected);
   history().then(h=>{if(!dead&&h.revision===p.revision){buttons.undo.disabled=!h.canUndo;buttons.redo.disabled=!h.canRedo;
       buttons.undo.title=h.undoReason||h.undoLabel||'撤销（⌘Z）';buttons.redo.title=h.redoReason||h.redoLabel||'重做（⇧⌘Z）';}}).catch(report);
-  return {frame,choose,command:guard(command),setPlaying(active){playing=active;buttons.play.textContent=active?'Ⅱ':'▶';},
+  return {frame,choose,jump:guard(jump),command:guard(command),setPlaying(active){playing=active;buttons.play.textContent=active?'Ⅱ':'▶';},
     destroy(){dead=true;closeMenu();resize.disconnect();events.abort();cancelAnimationFrame(raf);cancelAnimationFrame(wheelFrame);},
     get dragging(){return !!gesture;}};
 }

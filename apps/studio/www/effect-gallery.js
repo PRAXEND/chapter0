@@ -14,6 +14,8 @@ const items={
   color:labels(looks),local:localEffects,graphic:labels({...titleLooks,...shapeLooks}),
   transition:transitions,speed:eases,
 };
+export const effectIndex=Object.entries(items).flatMap(([family,list])=>
+  Object.entries(list).map(([key,label])=>({family,key,label,section:names[family]})));
 const hints={
   color:'预览所选原片的色彩风格，可在调色台细调。',
   local:'有入出点时处理选区，否则按镜头时长添加调节层。',

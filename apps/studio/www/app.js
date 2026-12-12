@@ -8,6 +8,7 @@ import {displayOptions,changeDisplay,workspaceMenu,initDisplay} from './workspac
 import {switchAngle} from './angles.js';
 import {presetType} from './library-tools.js';
 import {parseCaptions} from './captions.js';
+import {quickFind} from './quick-find.js';
 import {projectMenu,updatePosters,versionBrowser} from './version-browser.js';
 import {effectShelf} from './effect-gallery.js';
 import {icon,adjustmentPanel,readAdjustments,refreshAdjustments,bindWorkspace,showPane,mediaShelf,addMedia,placeMedia,detachPlan} from './desk.js';
@@ -175,6 +176,25 @@ const toggleDrawer=open=>{
   updatePosters(open);
   el('library-toggle').setAttribute('aria-expanded',String(open));
 };
+el('quick-find').innerHTML=icon('search')+'<kbd>⌘ K</kbd>';
+function findTool(){
+  if(document.querySelector('dialog[open]')||document.documentElement.classList.contains('preview-expanded'))return;
+  toggleDrawer(false);transport?.pause();
+  const {p,tab,clip}=s;
+  const editing=!!(p&&tab==='edit'&&timeline);
+  quickFind({p,id:clip,editing,view:editorView,notice,
+    length:editing?activeClips(p).reduce((n,c)=>c.hidden||c.enabled===false?n:Math.max(n,c.start+c.duration),0):0,
+    command:(id,spec)=>timeline?.command(id,spec),jump:n=>timeline?.jump(n),
+    open:()=>{toggleDrawer(true);requestAnimationFrame(()=>el('project-query').focus());},
+    project:id=>{transport?.pause();versionBrowser(id,{api,choose,refresh:refreshList,notify:notice});},
+    current:()=>s.p?.id===p?.id&&s.p?.revision===p?.revision&&s.tab===tab&&s.clip===clip,
+    help:()=>document.querySelector('.help-entry').click(),edit:()=>choose(p.id)});
+}
+el('quick-find').onclick=findTool;
+document.addEventListener('keydown',e=>{
+  if(e.defaultPrevented||e.isComposing||e.altKey||e.shiftKey||!e.metaKey||e.key.toLowerCase()!=='k')return;
+  e.preventDefault();findTool();
+});
 el('library-toggle').innerHTML=icon('menu');
 el('layout-control').innerHTML=workspaceMenu(icon);
 el('library-toggle').onclick=()=>toggleDrawer(!document.body.classList.contains('drawer-open'));

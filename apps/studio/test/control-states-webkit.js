@@ -258,6 +258,22 @@ try{
      const card=k=>q('[data-effect="'+k+'"]');
      const dismiss=()=>editor().querySelector('[data-close]').click();
      const panel=k=>q('[data-bin-tab="'+k+'"]').click();
+     {
+       const fps=(await projectNow()).profile.fps;
+       const key=(name,opts={})=>new KeyboardEvent('keydown',{key:name,cancelable:true,bubbles:true,...opts});
+       const search=async term=>{
+         document.body.dispatchEvent(key('k',{metaKey:true}));
+         const input=q('dialog.finder[open] input');truth(!!input,'快速查找');
+         input.value=term;input.dispatchEvent(new Event('input'));
+         input.dispatchEvent(key('Enter'));
+         await wait(()=>!q('dialog.finder[open]'),'打开查找结果');
+       };
+       await search('00:00:01:04');await wait(()=>+el('monitor-seek').value===(fps+4),'输入指定帧');
+       await search('9');await wait(()=>+el('monitor-seek').value===9,'返回工程标记');
+       await search('蒙版');await wait(()=>editor()?.querySelector('.mask-board'),'从快速查找打开蒙版');dismiss();
+       await search('银盐黑白');await wait(()=>editor()?.querySelector('[data-look=silver][aria-pressed=true]'),'查找滤镜');dismiss();
+       ok('快捷查找、键盘定位时间码、打开选中的效果与蒙版');
+     }
      panel('effects');
      await wait(()=>q('.fx-cards canvas.ready'),'效果缩略图');
      truth(!el('media-list').offsetWidth&&!!card('coast').offsetWidth,'效果和素材只占一栏');

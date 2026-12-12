@@ -1765,3 +1765,30 @@ dialog.editor-sheet.version-browser {width:min(890px,94vw);max-width:94vw;max-he
 .version-browser [data-stop-copy]:not([hidden]) {display:block;margin:8px 0 0 auto}
 @media (max-width:680px){.history-layout{grid-template-columns:minmax(0,1fr)}.history-list{display:flex;overflow-x:auto;border-right:0;max-height:76px}.history-list button{flex:none}.history-list span{white-space:nowrap}}
 @media (max-height:720px){.sidebar #projects{min-height:68px}.sidebar#drawer{padding-block:11px}.sidebar .brand{margin-bottom:9px}.sidebar .side-bottom :is(a,button){padding-block:5px}}
+
+#quick-find {flex:none;display:flex;align-items:center;gap:7px;padding:4px 6px;min-height:28px;color:var(--subtle);background:none;border-color:transparent;box-shadow:none}
+#quick-find:hover {color:var(--ink);background:var(--film)}
+#quick-find .glyph {width:16px;height:16px}
+#quick-find kbd,.finder form button {font:11px var(--ui);font-weight:510;color:var(--subtle);padding:2px 5px;border-radius:6px;box-shadow:inset 0 0 0 1px var(--edge);background:var(--film);white-space:nowrap}
+@media (max-width:1290px){#quick-find kbd {display:none}}
+@media (max-width:950px){#quick-find {padding:3px 4px} #layout-control{margin:0}}
+dialog.finder {width:min(614px,92vw);max-width:92vw;max-height:min(592px,84dvh);padding:0;overflow:hidden;border-radius:26px;background:radial-gradient(ellipse at 0 0,#5bd1aa10,transparent 50%),radial-gradient(ellipse at 100% 0,#ebb19010,transparent 55%),var(--enamel),color-mix(in srgb,var(--solid) 96%,transparent);backdrop-filter:blur(36px) saturate(1.5);-webkit-backdrop-filter:blur(36px) saturate(1.5);box-shadow:var(--rim),0 20px 84px #0006}
+dialog.finder[open] {display:grid;grid-template-rows:auto minmax(0,1fr) auto}
+.finder::backdrop {background:#070b1054}
+.finder form,.finder footer {display:flex;align-items:center;gap:14px;padding:13px 20px;color:var(--subtle);border-bottom:1px solid var(--edge)}
+.finder form .glyph {width:22px;height:22px;color:var(--glow)}
+.finder form input {font-size:18px;border:none;box-shadow:none;outline:none;background:none;padding:5px 0;flex:1}
+.finder form button {min-height:24px;padding:3px 9px;border:none}
+.finder footer {border:0;border-top:1px solid var(--edge);justify-content:space-between;font-size:12px}
+.finder footer small {font-size:12px}
+#finder-list {max-height:min(460px,55dvh);overflow:auto;overscroll-behavior:contain;scroll-padding:10px;padding:9px}
+#finder-list p {padding:8px 14px;color:var(--subtle)}
+#finder-list button {background:transparent;border:0;box-shadow:none;display:flex;align-items:center;gap:13px;min-height:43px;width:100%;text-align:left;padding:7px 13px;border-radius:13px}
+#finder-list button[aria-selected=true] {box-shadow:inset 0 0 0 1px var(--edge);background:var(--highlight)}
+#finder-list button:hover:not(:disabled) {background:var(--hover)}
+#finder-list button:disabled {opacity:.7}
+#finder-list b {font-size:14px;font-weight:520}
+#finder-list .glyph {width:17px;height:17px;color:var(--subtle)}
+#finder-list [aria-selected=true] .glyph {color:var(--glow)}
+#finder-list small {margin-left:auto;max-width:54%;font-size:12px;color:var(--subtle)}
+@media(prefers-contrast:more),(prefers-reduced-transparency:reduce){dialog.finder{background:var(--solid);-webkit-backdrop-filter:none;backdrop-filter:none}}
