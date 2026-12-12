@@ -58,3 +58,43 @@ export async function addToBus(bus,pcm,samples,offset,length,create,signal){
     }finally{await input.close();}
   }finally{await output.close();}
 }
+
+// The foreground and bed are already placed on the same interleaved 48 kHz
+// sample grid. Maintaining one RMS state across blocks avoids filter-scheduler
+// EOF races and ensures that tapping a bus never changes the last packet.
+export async function duckMusic(music,voice,samples,{duck=100,attack=12,release=320},signal){
+  if(!duck||!voice||!music)return;
+  const fg=await open(voice,'r');
+  try{
+    const bg=await open(music,'r+');
+    try{
+      const a=Buffer.alloc(blockBytes),b=Buffer.alloc(blockBytes);
+      const key=new Float32Array(a.buffer,a.byteOffset,a.length/4),bed=new Float32Array(b.buffer,b.byteOffset,b.length/4);
+      const rising=1-Math.exp(-4/(48*attack)),falling=1-Math.exp(-4/(48*release));
+      const ratio=1+7*duck/100,threshold=.025**2,power=(1/ratio-1)/2;
+      let current=0;
+      for(let at=0;at<samples*frameBytes;at+=blockBytes){
+        signal?.throwIfAborted();
+        const bytes=Math.min(blockBytes,samples*frameBytes-at);
+        await Promise.all([read(fg,a,bytes,at),read(bg,b,bytes,at)]);
+        if(endianness()!=='LE'){a.swap32();b.swap32();}
+        for(let i=0;i<bytes/4;i+=2){
+          const magnitude=(Math.abs(key[i])+Math.abs(key[i+1]))*.5;
+          const target=magnitude*magnitude;
+          current+=(target-current)*(target>current?rising:falling);
+          if(current>threshold){
+            const scale=Math.pow(current/threshold,power);
+            bed[i]*=scale;bed[i+1]*=scale;
+          }
+        }
+        if(endianness()!=='LE')b.swap32();
+        let done=0;
+        while(done<bytes){
+          const {bytesWritten}=await bg.write(b,done,bytes-done,at+done);
+          if(!bytesWritten)throw Error('音乐避让写入失败，请检查存储空间。');
+          done+=bytesWritten;
+        }
+      }
+    }finally{await bg.close();}
+  }finally{await fg.close();}
+}

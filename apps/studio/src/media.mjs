@@ -1,7 +1,7 @@
 export async function inspectionPlate(...args){
   return (await import('./filmstrip.mjs')).inspectionPlate(...args);
 }
-import {mixGraph} from './audio-channel.mjs';
+import {finishBuses} from './audio-channel.mjs';
 import {rawBus,route,busKeys} from '../www/mix-routing.js';
 import {extraFrames,lensChain,particleFiles} from './lens-effects.mjs';
 import {clockRate,baseText,rateText,frameSample} from '../www/frame-clock.js';
@@ -412,7 +412,8 @@ async function renderMix(clips, media, work, fps, mixStart, mixEnd, ffmpeg, sign
   const busFor=c=>rawBus(c,media.get(c.assetId));
   const sampleAt = frame => frameSample(frame,fps);
   const samples=sampleAt(mixEnd)-sampleAt(mixStart);
-  await reserveMix(work,samples,new Set(audioClips.map(busFor)).size,samples);
+  const names=new Set(audioClips.map(busFor));
+  await reserveMix(work,samples,names.size+(tap?names.size:0)+1,samples);
   const runs=audioClips.flatMap(c=>changingTempo(c)?[c]:curveRuns(c));
   for (const [index,c] of runs.entries()) {
     const first = Math.max(c.start, mixStart), end = Math.min(c.start + c.duration, mixEnd);
@@ -438,17 +439,7 @@ async function renderMix(clips, media, work, fps, mixStart, mixEnd, ffmpeg, sign
     buses[bus]=target;
     await unlink(out);
   }
-  const mix = path.join(work, 'mix.wav');
-  const {inputs,filters}=mixGraph(buses,master,fps,mixStart,{preMaster,busId,tap});
-  if (inputs.length) {
-    await run(ffmpeg,[...ffBase,...inputs.flatMap(file=>['-f','f32le','-ar','48000','-ac','2',...inputArgs(file)]),'-filter_complex',filters.join(';'),
-      '-map','[out]','-c:a',preMaster||busId?'pcm_f32le':'pcm_s24le','-rf64','auto',mix,
-      ...(tap?.keys||[]).flatMap(id=>['-map','[tap_'+id+']','-c:a','pcm_f32le',path.join(tap.directory,id+'.wav')])],{signal});
-    await Promise.all(inputs.map(file=>unlink(file)));
-  } else {
-    await run(ffmpeg, [...ffBase, '-f', 'lavfi', '-i', 'anullsrc=r=48000:cl=stereo', '-af', `atrim=end_sample=${samples}`, '-c:a', 'pcm_s24le','-rf64','auto', mix], { signal });
-  }
-  return mix;
+  return finishBuses(buses,{work,master,fps,first:mixStart,preMaster,busId,tap,samples,ffmpeg,signal});
 }
 
 const probedGenerations=new Map();

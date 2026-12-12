@@ -1,3 +1,7 @@
+import path from 'node:path';
+import {stat,unlink} from 'node:fs/promises';
+import {ffBase,run,inputArgs} from './media-runtime.mjs';
+import {addToBus,duckMusic} from './mix-bus.mjs';
 import {audioFilters} from './adjustments.mjs';
 import {volumeFilter} from './envelopes.mjs';
 import {busKeys,audible,validateBuses} from '../www/mix-routing.js';
@@ -13,61 +17,51 @@ function channel(b,fps,first){
   return out.length?out.join(','):'anull';
 }
 
-// Route one constant-length PCM file per category, not one open descriptor per
-// clip. A fixed bed shares musical processing but bypasses the voice follower.
-// Post-fader taps retain the sidechain. Lane stems bypass mix processing.
-export function mixGraph(paths,master={},fps,first,{preMaster=false,busId=null,tap=null}={}){
+// Process every bus to completion before summing. FFmpeg's parallel
+// asplit / sidechaincompress / amix diamond can lose the last input buffer
+// if one consumer reaches EOF early. Monitoring is a read-only tap here.
+export async function finishBuses(paths,{work,master,fps,first,preMaster,busId,tap,samples,ffmpeg,signal}){
   const settings=preMaster?{}:master.buses||{};
   validateBuses(settings);
-  const inputs=[],src={},filters=[];
-  if(busId==='music'&&(!paths.music||settings.music?.duck===0))paths={music:paths.music,fixed:paths.fixed};
-  for(const role of [...busKeys,'fixed']){
-    if(!paths[role])continue;
-    src[role]='['+inputs.length+':a]';inputs.push(paths[role]);
-  }
-  const channels={};
-  function assign(id,source){
-    if(!source)return;
-    const chain=preMaster?'anull':channel(settings[id]||{},fps,first);
-    const mute=audible(settings,id)?'':',volume=0';
-    filters.push(source+chain+mute+'[out_'+id+']');
-    channels[id]='[out_'+id+']';
-  }
-  for(const name of ['voice','ambience','effects'])assign(name,src[name]);
-  const {duck=100,attack=12,release=320}=settings.music||{};
-  if(!preMaster&&duck&&src.music&&src.voice){
-    if(busId!=='music')filters.push('[out_voice]asplit[voice][key]');
-    filters.push(src.music+(busId==='music'?'[out_voice]':'[key]')+'sidechaincompress=threshold=0.025:ratio='+
-      round(1+7*duck/100)+':attack='+attack+':release='+release+'[dipped]');
-    if(busId==='music')delete channels.voice;else channels.voice='[voice]';
-    src.music='[dipped]';
-  }
-  if(src.music&&src.fixed){
-    filters.push(src.music+src.fixed+'amix=inputs=2:normalize=0[music]');
-    assign('music','[music]');
-  }else assign('music',src.music||src.fixed);
-
-  if(tap){
-    for(const [id,v] of Object.entries(channels)){
-      filters.push(v+'asplit[main_'+id+'][pre_'+id+']','[pre_'+id+']atrim=start_sample='+tap.start+
-        ':end_sample='+tap.end+',asetpts=PTS-STARTPTS[tap_'+id+']');
-      channels[id]='[main_'+id+']';
+  const mix=path.join(work,'mix.wav');
+  const raw=file=>['-f','f32le','-ar','48000','-ac','2',...inputArgs(file)];
+  async function processBus(id,file){
+    if(!file||!audible(settings,id))return null;
+    const fx=channel(settings[id]||{},fps,first);
+    if(fx!=='anull'){
+      const out=path.join(work,id+'-post.f32');
+      await run(ffmpeg,[...ffBase,...raw(file),'-af',fx+',apad,atrim=end_sample='+samples,'-c:a','pcm_f32le',
+        '-ar','48000','-ac','2','-f','f32le',out],{signal});
+      if((await stat(out)).size!==samples*8)throw Error('总线处理后的采样数不一致。');
+      await unlink(file);file=out;
+    }
+    if(tap){
+      await run(ffmpeg,[...ffBase,...raw(file),'-af','atrim=start_sample='+tap.start+':end_sample='+tap.end+
+        ',asetpts=PTS-STARTPTS','-c:a','pcm_f32le','-rf64','auto',path.join(tap.directory,id+'.wav')],{signal});
       tap.keys.push(id);
     }
+    return file;
   }
-  if(busId){
-    for(const [k,v] of Object.entries(channels))if(k!==busId)filters.push(v+'anullsink');
-    if(!channels[busId])return {inputs:[],filters:[]};
-    filters.push(channels[busId]+'anull[out]');
-  }else{
-    const streams=busKeys.map(k=>channels[k]).filter(Boolean);
-    const merge=streams.length>1?'amix=inputs='+streams.length+':normalize=0,':'';
-    const post=[];
-    if(master.gainDb)post.push('volume='+round(decibels(master.gainDb)));
-    if(master.compression)post.push(compression(master.compression));
-    post.push(master.limiter==null?'alimiter=limit=0.96:latency=1':
+  const channels={voice:await processBus('voice',paths.voice)};
+  if(!preMaster)await duckMusic(paths.music,channels.voice,samples,settings.music||{},signal);
+  if(paths.music&&paths.fixed)await addToBus(paths.music,paths.fixed,samples,0,samples,false,signal);
+  channels.music=await processBus('music',paths.music||paths.fixed);
+  for(const id of ['ambience','effects'])channels[id]=await processBus(id,paths[id]);
+  let total;
+  for(const id of busKeys){
+    const file=channels[id];if(!file||busId&&busId!==id)continue;
+    if(!total)total=file;
+    else await addToBus(total,file,samples,0,samples,false,signal);
+  }
+  const filters=[];
+  if(!preMaster&&!busId){
+    if(master.gainDb)filters.push('volume='+round(decibels(master.gainDb)));
+    if(master.compression)filters.push(compression(master.compression));
+    filters.push(master.limiter==null?'alimiter=limit=0.96:latency=1':
       'alimiter=limit='+round(decibels(master.limiter))+':latency=1:level=0');
-    filters.push(streams.join('')+merge+(preMaster?'anull':post.join(','))+'[out]');
   }
-  return {inputs,filters};
+  const input=total?raw(total):['-f','lavfi','-i','anullsrc=r=48000:cl=stereo'];
+  await run(ffmpeg,[...ffBase,...input,'-af',[...filters,'apad','atrim=end_sample='+samples].join(','),
+    '-c:a',preMaster||busId?'pcm_f32le':'pcm_s24le','-rf64','auto',mix],{signal});
+  return mix;
 }

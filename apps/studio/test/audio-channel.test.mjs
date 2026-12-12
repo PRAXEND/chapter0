@@ -6,7 +6,7 @@ import {execFileSync} from 'node:child_process';
 import {mkdtemp,rm,stat} from 'node:fs/promises';
 import {createStore} from '../src/project.mjs';
 import {ffBase,requiredTool} from '../src/media-runtime.mjs';
-import {probeMedia,renderSoundFile} from '../src/media.mjs';
+import {fileHash,probeMedia,renderSoundFile} from '../src/media.mjs';
 import {listeningDeck} from '../src/mix-listen.mjs';
 import {busPlan,busKeys,scorePlan,route} from '../www/mix-routing.js';
 import {windowIdentity} from '../src/playback-identity.mjs';
@@ -106,6 +106,11 @@ test('actual mix SHA and user marks are scoped to the audible version with numer
   const mix=await deck.generate(p,{baseRevision:p.revision});
   const mark=deck.mark(p,mix.key,{frame:42,verdict:'music-high'});
   assert.throws(()=>deck.mark(p,mix.key,{frame:91,verdict:'clear'}));
+  for(let i=0;i<3;i++){
+    const output=path.join(dir,'stable-'+i+'.wav');
+    await renderSoundFile(p,{directory:dir,output,taps:i%2?{directory:dir,keys:[]}:null});
+    assert.equal(await fileHash(output),mark.sha256,'tapping bus audio must leave the full mix unchanged');
+  }
   const result=await auditMix(p,dir,{},undefined,store);
   assert.equal(result.sha256,mark.sha256);assert.equal(result.feedback[0].frame,42);
   assert.equal(result.subjective,'user-marked-positions');
