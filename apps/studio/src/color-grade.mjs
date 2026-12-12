@@ -64,7 +64,7 @@ export async function prepareGrades(p,clips,work,signal){
       if(!ref)fail('找不到原调色表，请重新导入。');
       cube=parseCube(await readCube(ref.path,ref.sha256));
     }
-    const size=Math.max(33,cube?.size||0),grade=grading(look,cube?.sample);
+    const size=Math.max(look.qualifier?49:33,cube?.size||0),grade=grading(look,cube?.sample);
     const text=['LUT_3D_SIZE '+size],step=1/(size-1);
     for(let b=0;b<size;b++){
       signal?.throwIfAborted();

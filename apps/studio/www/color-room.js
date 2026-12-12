@@ -1,6 +1,6 @@
 import {sheet,escapeText} from './track-panel.js';
 import {draftSurface} from './frame-tools.js';
-import {wheels,bands,channels,identity,looks,sat} from './color-grade.js';
+import {wheels,bands,channels,identity,looks,sat,defaultKey,keySample} from './color-grade.js';
 
 const option=(value,title)=>`<option value="${escapeText(value)}">${escapeText(title)}</option>`;
 const trim=x=>Math.round(x*1000)/1000;
@@ -21,6 +21,25 @@ function draggable(surface,move,begin){
   surface.onpointerup=surface.onpointercancel=surface.onlostpointercapture=()=>{pressed=false;};
 }
 const line=(ctx,x,y,x2,y2)=>{ctx.beginPath();ctx.moveTo(x,y);ctx.lineTo(x2,y2);ctx.stroke();};
+const keyFields=[
+ ['center','色相',360],['spread','色宽',180],['sMin','饱和下限',100],['sMax','饱和上限',100],
+ ['lMin','明度下限',100],['lMax','明度上限',100],['softness','羽化',100],
+];
+function sampleColor(image,e){
+  const r=image.getBoundingClientRect(),w=image.naturalWidth,h=image.naturalHeight;
+  const scale=Math.min(r.width/w,r.height/h);
+  // Account for the letterbox in the monitor. Read just the local 3x3 patch.
+  const x=(e.clientX-r.left-r.width/2)/scale+w/2,y=(e.clientY-r.top-r.height/2)/scale+h/2;
+  if(x<0||y<0||x>=w||y>=h||!w)return null;
+  const ctx=document.createElement('canvas').getContext('2d');
+  ctx.drawImage(image,Math.max(0,Math.min(w-3,Math.round(x)-1)),Math.max(0,Math.min(h-3,Math.round(y)-1)),3,3,0,0,3,3);
+  const pixels=ctx.getImageData(0,0,3,3).data;
+  return [0,1,2].map(i=>{
+    let sum=0;
+    for(let n=i;n<pixels.length;n+=4)sum+=pixels[n];
+    return sum/(9*255);
+  });
+}
 function plot(canvas,image,mode){
   if(!image?.naturalWidth)return;
   const source=document.createElement('canvas'),ctx=canvas.getContext('2d'),w=canvas.width,h=canvas.height;
@@ -75,7 +94,7 @@ export function colorRoom({p,view,commit,signal},clip){
       ${Object.entries(looks).map(([k,[name]])=>`<button type="button" data-look="${k}"><i></i>${name}</button>`).join('')}</div>
     <label class="lut-source">工程 LUT<select name="lut">${option('','无')+(p.luts||[]).map(ref=>option(ref.sha256,ref.name)).join('')}</select></label>
     ${field('strength','强度',0,100,'%')}
-    <nav>${[['curve','曲线'],['hsl','HSL'],['wheel','色轮']].map(([id,t])=>`<button type="button" data-grade="${id}">${t}</button>`).join('')}</nav>
+    <nav>${[['curve','曲线'],['hsl','HSL'],['wheel','色轮'],['key','选区']].map(([id,t])=>`<button type="button" data-grade="${id}">${t}</button>`).join('')}</nav>
     <section data-grade-view="curve"><select name="channel" aria-label="曲线通道">${Object.entries(channels).map(([k,t])=>option(k,t)).join('')}</select>
     <svg class="curve-graph" preserveAspectRatio="none" viewBox="0 0 240 144" aria-label="拖动五个曲线控制点"></svg>
     <button type="button" data-neutral="curve">还原此曲线</button></section>
@@ -85,6 +104,13 @@ export function colorRoom({p,view,commit,signal},clip){
     <section data-grade-view="wheel" hidden><select name="zone" aria-label="明暗范围">${Object.entries(wheels).map(([k,t])=>option(k,t)).join('')}</select>
     <div class="color-wheel" aria-label="拖动色轮控制色偏"><i></i></div>
     ${field('exposure','亮度')}<button type="button" data-neutral="wheel">还原此色轮</button></section>
+    <section data-grade-view="key" hidden>
+      <div class="key-actions"><button type="button" data-key="pick">画面取色</button><button type="button" data-key="matte">查看选区</button>
+        <button type="button" data-key="invert">反选</button><button type="button" data-key="clear">清除</button></div>
+      <div class="key-strip"></div>
+      ${keyFields.map(([k,t,max])=>field(k,t,0,max,max>100?'°':'%')).join('')}
+      <small data-key-note></small>
+    </section>
     </section></div>`;
   const resolve=()=>{
     const changes={...clip.pictureAdjust};
@@ -96,16 +122,21 @@ export function colorRoom({p,view,commit,signal},clip){
       const fields=f.elements,image=f.querySelector('img'),canvas=f.querySelector('canvas'),svg=f.querySelector('svg');
       const wheel=f.querySelector('.color-wheel'),toggle=f.querySelector('[data-compare]');
       const scopes=()=>plot(canvas,image,fields.scope.value);
+      let picking=false,ready=false,matte=false;
       const hsl=['hue','sat','light'];
       let band='red',anchor=0,tab='curve',preset=null;
       const curveKey=()=>fields.channel.value,zone=()=>fields.zone.value;
       const curves=()=>look.curves?.[curveKey()]||identity;
       const cast=()=>look.wheels?.[zone()]||[0,0,0];
       const value=(k,v)=>{const n=fields[k];n.value=v;const out=n.nextElementSibling;out.value=n.value+out.dataset.unit;};
-      surface=draftSurface({p,clip,image,status:f.querySelector('.color-frame small'),frame,signal,loaded:scopes});
+      surface=draftSurface({p,clip,image,status:f.querySelector('.color-frame small'),frame,signal,loaded:()=>{ready=true;scopes();}});
       const show=()=>{
         toggle.textContent=compare?'查看调整后':'查看调整前';toggle.setAttribute('aria-pressed',String(compare));
-        surface.show(compare?{}:{pictureAdjust:resolve()});
+        const preview=resolve();
+        if(picking)delete preview.look;
+        else if(matte&&preview.look?.qualifier)preview.look={qualifier:preview.look.qualifier,previewMatte:true};
+        ready=false;
+        surface.show(compare?{}:{pictureAdjust:preview});
       };
       function graph(){
         const list=curves(),points=list.map((v,i)=>[9+55.5*i,135-126*v]);
@@ -119,6 +150,18 @@ export function colorRoom({p,view,commit,signal},clip){
         for(const n of f.querySelectorAll('[data-look]'))n.setAttribute('aria-pressed',String(n.dataset.look===preset));
         for(const n of f.querySelectorAll('[data-grade]'))n.setAttribute('aria-pressed',String(n.dataset.grade===tab));
         for(const n of f.querySelectorAll('[data-grade-view]'))n.hidden=n.dataset.gradeView!==tab;
+        const key=look.qualifier||defaultKey;
+        for(const [k] of keyFields)value(k,key[k]);
+        for(const n of f.querySelectorAll('[data-key]')){
+          const k=n.dataset.key;
+          n.disabled=k!=='pick'&&!look.qualifier;
+          n.setAttribute('aria-pressed',String(k==='pick'?picking:k==='matte'?matte:k==='invert'&&key.invert));
+        }
+        image.classList.toggle('key-target',picking);
+        f.querySelector('.key-strip').style.setProperty('--center',key.center/3.6+'%');
+        f.querySelector('[data-key-note]').textContent=picking?'点选合成画面取样。选区按基础校正后、套用 LUT 前的颜色计算。':
+          matte?'白色区域受调色影响。黑白选区仅用于预览。':
+          look.qualifier?'选区已生效，预设、曲线、色轮和 LUT 会一起受限。':'在画面取色或拖动滑块建立二级选区。';
         fields.lut.value=look.lut||'';value('strength',look.strength??100);
         hsl.forEach((k,i)=>value(k,look.bands?.[band]?.[i]??0));
         const [r,g,b]=cast(),exp=(r+g+b)/3;
@@ -127,7 +170,29 @@ export function colorRoom({p,view,commit,signal},clip){
         dot.style.left=sat(.5+x/2)*100+'%';dot.style.top=sat(.5+y/2)*100+'%';
         value('exposure',Math.round(exp));graph();
       }
-      const edit=()=>{preset=null;compare=false;paint();show();};
+      const edit=()=>{preset=null;picking=compare=false;paint();show();};
+      for(const [name] of keyFields)fields[name].oninput=()=>{
+        const key=look.qualifier??={...defaultKey};
+        key[name]=Number(fields[name].value);
+        if(name.endsWith('Min')||name.endsWith('Max')){
+          const low=name[0]+'Min',high=name[0]+'Max';
+          if(key[low]>key[high])key[name===low?high:low]=key[name];
+        }
+        edit();
+      };
+      image.onclick=e=>{
+        if(!picking||!ready)return;
+        const rgb=sampleColor(image,e);
+        if(rgb){look.qualifier=keySample(rgb);matte=true;edit();}
+      };
+      for(const n of f.querySelectorAll('[data-key]'))n.onclick=()=>{
+        const k=n.dataset.key;
+        compare=false;matte=k==='matte'?!matte:k==='invert'&&matte;
+        picking=k==='pick'&&!picking;
+        if(k==='clear')delete look.qualifier;
+        if(k==='invert')look.qualifier.invert=!look.qualifier.invert;
+        paint();show();
+      };
       draggable(svg,([,y])=>{
         const points=[...curves()];points[anchor]=trim(sat((135-y*144)/126));
         (look.curves??={})[curveKey()]=points;edit();
@@ -139,9 +204,9 @@ export function colorRoom({p,view,commit,signal},clip){
         edit();
       });
       fields.scope.onchange=scopes;fields.zone.onchange=fields.channel.onchange=paint;
-      toggle.onclick=()=>{compare=!compare;show();};
+      toggle.onclick=()=>{compare=!compare;picking=matte=false;paint();show();};
       fields.lut.onchange=()=>{if(fields.lut.value)look.lut=fields.lut.value;else delete look.lut;edit();};
-      fields.strength.oninput=()=>{look.strength=Number(fields.strength.value);compare=false;paint();show();};
+      fields.strength.oninput=()=>{look.strength=Number(fields.strength.value);compare=picking=false;paint();show();};
       fields.exposure.oninput=()=>{
         const current=cast(),mean=current.reduce((a,b)=>a+b)/3;
         (look.wheels??={})[zone()]=current.map(v=>Math.round(Math.max(-100,Math.min(100,v-mean+Number(fields.exposure.value)))));
@@ -152,9 +217,16 @@ export function colorRoom({p,view,commit,signal},clip){
         const box=e.target.closest('button');if(!box)return;
         const {look:name,grade,band:chosen,neutral}=box.dataset;
         if(name){
-          preset=name;look=structuredClone(looks[name][1]);compare=false;paint();show();
+          const {qualifier}=look;
+          preset=name;look=structuredClone(looks[name][1]);
+          if(qualifier&&name!=='clean')look.qualifier=qualifier;
+          compare=picking=matte=false;paint();show();
         }else if(chosen){band=chosen;paint();}
-        else if(grade){tab=grade;paint();}
+        else if(grade){
+          const changed=grade!=='key'&&(picking||matte);
+          if(changed)picking=matte=false;
+          tab=grade;paint();if(changed)show();
+        }
         else if(neutral){
           if(neutral==='hsl')delete look.bands?.[band];
           if(neutral==='curve')delete look.curves?.[curveKey()];

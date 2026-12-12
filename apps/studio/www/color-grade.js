@@ -12,8 +12,41 @@ export const looks={
 };
 const isObject=x=>x&&typeof x==='object'&&!Array.isArray(x);
 const range=(x,min,max)=>Number.isFinite(x)&&x>=min&&x<=max;
+// HSL limits gate the original pixel. Applying a LUT or a mono preset must
+// not change which part of the picture the editor sampled.
+export const defaultKey={center:30,spread:30,softness:12,sMin:10,sMax:100,lMin:0,lMax:100,invert:false};
+export function validKey(k){
+  return isObject(k)&&Object.keys(k).every(n=>Object.hasOwn(defaultKey,n))&&range(k.center,0,360)&&
+    range(k.spread,0,180)&&range(k.softness,0,100)&&typeof k.invert==='boolean'&&
+    range(k.sMin,0,100)&&range(k.sMax,k.sMin,100)&&range(k.lMin,0,100)&&range(k.lMax,k.lMin,100);
+}
+export function hslOf([r,g,b]){
+  const min=Math.min(r,g,b),max=Math.max(r,g,b),d=max-min,l=(min+max)/2;
+  if(d<1e-7)return [0,0,100*l];
+  const h=(max===r?(g-b)/d:max===g?(b-r)/d+2:(r-g)/d+4)*60;
+  return [(h+360)%360,100*d/(1-Math.abs(2*l-1)),100*l];
+}
+export function keySample(rgb){
+  const [h,s,l]=hslOf(rgb).map(Math.round);
+  return {...defaultKey,center:h,spread:s<6?180:23,sMin:Math.max(0,s-35),sMax:Math.min(100,s+35),
+    lMin:Math.max(0,l-24),lMax:Math.min(100,l+24)};
+}
+function smooth(distance,edge){
+  if(distance<=0)return 1;
+  if(distance>=edge)return 0;
+  const t=distance/edge;
+  return (1-t)*(1-t)*(1+2*t);
+}
+export function coverage(k,input){
+  const [h,s,l]=hslOf(input),hue=Math.abs((h-k.center+540)%360-180);
+  const value=(k.spread>=180?1:s<.01?0:smooth(hue-k.spread,k.softness*1.8))*
+    smooth(Math.max(k.sMin-s,s-k.sMax),k.softness)*smooth(Math.max(k.lMin-l,l-k.lMax),k.softness);
+  return k.invert?1-value:value;
+}
 export function validLook(look){
-  if(!isObject(look)||Object.keys(look).some(key=>!['lut','strength','curves','wheels','bands','mono'].includes(key)))return false;
+  if(!isObject(look)||Object.keys(look).some(key=>!['lut','strength','curves','wheels','bands','mono','qualifier','previewMatte'].includes(key)))return false;
+  if(look.qualifier!==undefined&&!validKey(look.qualifier))return false;
+  if(look.previewMatte!==undefined&&(!look.qualifier||look.previewMatte!==true))return false;
   if(look.lut!==undefined&&(typeof look.lut!=='string'||!/^[0-9a-f]{64}$/.test(look.lut)))return false;
   if(look.mono!==undefined&&typeof look.mono!=='boolean'||!range(look.strength??100,0,100))return false;
   for(const [field,values] of [['wheels',wheels],['bands',bands],['curves',channels]]){
@@ -51,6 +84,9 @@ export function grading(look,lut){
   const controls=Object.entries(look.bands||{}).map(([key,v])=>[bands[key][1],v]);
   const mix=(look.strength??100)/100,curves=look.curves;
   return input=>{
+    const mask=look.qualifier?coverage(look.qualifier,input):1;
+    if(look.previewMatte)return [mask,mask,mask];
+    if(mask===0)return [...input];
     let rgb=lut?lut(input).map(sat):input;
     if(controls.length)rgb=tune(rgb,controls);
     const lum=rgb[0]*.2126+rgb[1]*.7152+rgb[2]*.0722;
@@ -60,6 +96,6 @@ export function grading(look,lut){
       rgb=rgb.map((v,i)=>sat(v+((shadow?.[i]||0)*(1-lum)**2+(mid?.[i]||0)*4*lum*(1-lum)+(high?.[i]||0)*lum**2)/200));
     }
     if(curves)rgb=rgb.map((v,i)=>curve(curves['rgb'[i]],curve(curves.rgb,v)));
-    return rgb.map((v,i)=>sat(input[i]+(v-input[i])*mix));
+    return rgb.map((v,i)=>sat(input[i]+(v-input[i])*mix*mask));
   };
 }

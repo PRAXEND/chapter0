@@ -6,7 +6,7 @@ import os from 'node:os';
 import path from 'node:path';
 import {grade} from '../src/adjustments.mjs';
 import {parseCube} from '../src/color-grade.mjs';
-import {grading,validLook,looks} from '../www/color-grade.js';
+import {grading,validLook,looks,coverage,keySample,defaultKey} from '../www/color-grade.js';
 import {requiredTool,ffBase} from '../src/media-runtime.mjs';
 import {createStore} from '../src/project.mjs';
 import {renderProject,renderProjectFrame,probeMedia} from '../src/media.mjs';
@@ -102,4 +102,42 @@ test('a masked adjustment spans shots, grades the underlying picture before titl
   assert.ok(v[at]>100&&v[at+2]>100);
   const hidden=store.apply(id,half.revision,[{op:'lane-update',id:'adj',changes:{hidden:true}}]);
   await renderProjectFrame(hidden,{directory:dir,output:still,frame:7});check(pixels(still),0,false);
+});
+
+test('hue-qualified grades wrap red, honor softness, invert and isolate achromatics',()=>{
+  const key={...defaultKey,center:355,spread:8,softness:10};
+  assert.equal(coverage(key,[1,0,0]),1);
+  const partial=coverage(key,[1,.18,0]);assert.ok(partial>0&&partial<1);
+  assert.equal(coverage(key,[.5,.5,.5]),0);
+  assert.equal(coverage(keySample([.5,.5,.5]),[.5,.5,.5]),1);
+  assert.equal(coverage({...key,invert:true},[0,1,0]),1);
+  assert.equal(validLook({qualifier:{...key,sMax:3}}),false);
+  assert.equal(validLook({previewMatte:true}),false);
+  assert.deepEqual(grading({qualifier:key,mono:true})([0,0,1]),[0,0,1]);
+  assert.deepEqual(grading({qualifier:key,previewMatte:true})([1,0,0]),[1,1,1]);
+});
+test('qualifier limits the rendered monochrome effect to red, matte is preview only',async t=>{
+  const dir=await mkdtemp(path.join(os.tmpdir(),'look-keys-')),store=createStore(dir,{probeMedia});
+  t.after(async()=>{store.close();await rm(dir,{recursive:true,force:true});});
+  const tool=await requiredTool('ffmpeg'),run=(...args)=>execFileSync(tool,[...ffBase,...args]);
+  const src=path.join(dir,'rgb.png'),output=path.join(dir,'out.jpg');
+  run('-f','lavfi','-i','color=red:s=160x90:d=1,drawbox=x=80:y=0:w=80:h=90:color=blue:t=fill','-frames:v','1',src);
+  const {id}=store.create({mode:'script',profile:{width:160,height:90,fps:24}});
+  const original=await store.addAsset(id,src);
+  const look={mono:true,qualifier:keySample([1,0,0])};
+  const clip={id:'shot',track:'video',assetId:original.id,start:0,duration:10,pictureAdjust:{look}};
+  const edit=store.apply(id,store.get(id).revision,[{op:'add',clip}]);
+  const pixels=async p=>{
+    await renderProjectFrame(p,{directory:dir,output,frame:3});
+    const buf=run('-i',output,'-pix_fmt','rgb24','-f','rawvideo','-');
+    return [40,120].map(x=>[0,1,2].map(k=>buf[(160*42+x)*3+k]));
+  };
+  const [gray,blue]=await pixels(edit);
+  assert.ok(Math.max(...gray)-Math.min(...gray)<12&&gray[0]>35);
+  assert.ok(blue[2]>210&&blue[0]<20);
+  const ghost=structuredClone(edit);
+  ghost.timeline.clips[0].pictureAdjust.look.previewMatte=true;
+  const [on,off]=await pixels(ghost);
+  assert.ok(Math.min(...on)>210&&Math.max(...off)<20);
+  assert.throws(()=>store.apply(id,edit.revision,[{op:'update',id:'shot',changes:{pictureAdjust:ghost.timeline.clips[0].pictureAdjust}}]),/黑白选区/);
 });

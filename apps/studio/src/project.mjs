@@ -55,6 +55,7 @@ export function validateClip(clip,p) {
   const cube=clip?.pictureAdjust?.look?.lut;
   if(cube&&!p.luts?.some(a=>a.sha256===cube))throw fault('调色表不属于本工程。');
   checkId(clip.id);
+  if(clip.pictureAdjust?.look?.previewMatte!=null)throw fault('黑白选区仅用于调色预览。');
   try{validateAdjustments(clip,p.assets?.find(a=>a.id===clip.assetId));}catch(e){throw fault(e.message);}
   if (!tracks.includes(clip.track)) throw fault('未知轨道。');
   for(const key of ['start','duration']) {

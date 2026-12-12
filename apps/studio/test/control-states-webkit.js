@@ -258,8 +258,17 @@ try{
    room.querySelector('[data-grade=hsl]').click();
    room.elements.hue.value=12;room.elements.hue.dispatchEvent(new Event('input',{bubbles:true}));
    await wait(()=>room.querySelector('.color-frame img').naturalWidth>0,'调色预览',15000);
+   room.querySelector('[data-grade=key]').click();room.querySelector('[data-key=pick]').click();
+   const fresh=()=>room.querySelector('.color-frame small').textContent.includes('合成帧');
+   await wait(fresh,'未调色取样帧',15000);
+   const sampleImage=room.querySelector('.color-frame img'),pr=sampleImage.getBoundingClientRect();
+   sampleImage.dispatchEvent(new MouseEvent('click',{clientX:pr.x+pr.width/2,clientY:pr.y+pr.height/2,bubbles:true}));
+   await wait(()=>room.querySelector('[data-key=matte]').getAttribute('aria-pressed')==='true'&&fresh(),'查看取色选区',15000);
+   room.querySelector('[data-key=invert]').click();
    const afterLook=await committed(()=>room.querySelector('button.primary').click(),'应用调色');
    truth(afterLook.timeline.clips[0].pictureAdjust.look.bands.red[0]===12,'HSL 分色值');
+   const keyResult=afterLook.timeline.clips[0].pictureAdjust.look;
+   truth(keyResult.qualifier.invert===true&&!keyResult.previewMatte,'实际保存没有黑白选区');
    await uncommit('撤回调色');await selectSource();
    ok('可编辑曲线、钢笔叠加、分色调色及逐项撤销');
    el('camera-switch').click();
