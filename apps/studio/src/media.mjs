@@ -227,7 +227,7 @@ async function composePanes(span, media, profile,work,signal) {
       picture = 'canvas';
     }
     const blend=clip.pictureAdjust?.blend;
-    const spatial=['rotation','offsetX','offsetY'].some(k=>clip.envelope?.[k]);
+    const spatial=['rotation','offsetX','offsetY','scale'].some(k=>clip.envelope?.[k]);
     const positioned=spatial&&(fade||blend&&blend!=='normal');
     if(blend&&blend!=='normal'&&!positioned){
       chains.push(`[${picture}]split[base${i}][over${i}]`,

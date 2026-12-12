@@ -6,6 +6,7 @@ import {privateVoiceReference} from './style-audio.mjs';
 import {isLocked,laneOf,groupSelection} from '../www/tracks.js';
 import {placeMedia,editRange} from '../www/splice.js';
 import {detachPlan} from '../www/desk.js';
+import {instancePlan,parentPlan} from '../www/layer-links.js';
 import {precisionPlan,editHandles,transitions} from '../www/precision.js';
 import {applyCanvas,canvasLayers,tiling} from '../www/canvas-tools.js';
 import {cameraPlan,switchAngle} from '../www/angles.js';
@@ -20,7 +21,7 @@ import {presetType,copyAttributes} from '../www/library-tools.js';
 import {effectIndex} from '../www/effect-gallery.js';
 
 export const clipFields = [
-  'id','laneId',
+  'id','laneId','parentId',
   'track',
   'assetId',
   'start',
@@ -339,6 +340,8 @@ export const planners={
   'timeline.place':place,
   'timeline.range':(p,a)=>{requireValue(['lift','extract'].includes(a.kind)&&integer(a.fromFrame),'选择 lift 或 extract 和有效的起始帧。');return editRange(p,a.fromFrame,a.toFrame,a.kind==='extract');},
   'timeline.precision':precision,
+  'timeline.instance':instancePlan,
+  'motion.parent':(p,a)=>parentPlan(p,a.clipId,a.parentId),
   'timeline.group':(p,a)=>groupSelection(p,ids(a.ids),a.kind,a.name),
   'timeline.detach':(p,a)=>detachPlan(p,clip(p,a),a.laneId).plan,
   'timeline.cameras':cameras,

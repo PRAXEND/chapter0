@@ -3,6 +3,7 @@ import {copyAttributes} from '../www/library-tools.js';
 import {validateAdjustments} from '../www/adjustments.js';
 import {randomUUID} from 'node:crypto';
 import {isDeepStrictEqual as same} from 'node:util';
+import {checkParents} from '../www/layer-links.js';
 import {activePair,isLocked,decibels,syncPairs,lanesOf,roles,laneOf,laneFor,groupsOf,audioRole,stockLanes,activeClips} from '../www/tracks.js';
 
 const fail=(s,status=422)=>{throw Object.assign(Error(s),{status});};
@@ -63,6 +64,7 @@ function checkCatalog(p){
 }
 
 export function checkLayout(p){
+  try{checkParents(p.timeline.clips);}catch(e){fail(e.message);}
   checkCatalog(p);
   const {timeline:t}=p;
   const lanes=entries(lanesOf(p),128);

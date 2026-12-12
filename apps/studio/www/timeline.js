@@ -17,7 +17,8 @@ import {speedRoom} from './speed-room.js';
 import {canvasRoom} from './canvas-room.js';
 import {graphicRoom} from './graphic-room.js';
 import {activePair,lanesOf,laneOf,groupsOf,activeClips,isLocked,targetLane,linkedIds,groupSelection,timelineRows,dropLane} from './tracks.js';
-import {laneHead,laneEditor,markerEditor,groupEditor} from './track-panel.js';
+import {movableLayer,parentPlan,instancePlan,cloneLayers} from './layer-links.js';
+import {laneHead,laneEditor,markerEditor,groupEditor,sheet} from './track-panel.js';
 import {icon,assetMime,editRange,wavePainter} from './desk.js';
 import {sourceAt,localAtSource} from './clip-automation.js';
 // Project frames are the only timeline unit. Pixel geometry is local to the current gesture.
@@ -528,6 +529,23 @@ export function timelineView({record,root,p,view,title,seek,select,commit,action
       if((c?.track==='video'||c?.adjustment)&&!locked(c)){player()?.pause();return id==='mask'?maskEditor(context,c,format):colorRoom(context,c);}
       return;
     }
+    if(id==='instance'){
+      player()?.pause();
+      return commit(instancePlan(p,{groupId:linked.get(selected)?.id,start:view.frame}),p.revision);
+    }
+    if(id==='parent'){
+      player()?.pause();
+      const c=byId.get(selected);
+      if(!movableLayer(c)||locked(c))return;
+      const options=clips.filter(k=>{
+        if(k===c||!movableLayer(k))return false;
+        try{parentPlan(p,c.id,k.id);return true;}catch{return false;}
+      });
+      return sheet({signal:events.signal,title:'跟随父图层',content:`<label>父图层<select name="parent"><option value="">独立运动</option>${options.map(k=>
+        '<option value="'+escape(k.id)+'" '+(k.id===c.parentId?'selected':'')+'>'+escape(format(k.start)+' · '+(k.text||assets.get(k.assetId)?.name||k.motion?.componentId||k.id).slice(0,36))+'</option>').join('')}</select></label>
+        <p class="help">子层保留自己的锚点和时长，叠加父层的位移、旋转、缩放和透明度。选择独立运动可解除。</p>`,
+        submit:f=>commit(parentPlan(p,c.id,f.elements.parent.value||null),p.revision)});
+    }
     if(id==='keyframes'){
       player()?.pause();return envelopeEditor(context,byId.get(selected),format);
     }
@@ -617,18 +635,7 @@ export function timelineView({record,root,p,view,title,seek,select,commit,action
       view.clipboardGroups=structuredClone(groupsOf(p).filter(g=>g.members.every(k=>ids.has(k))));
       view.clipboard=structuredClone(selectedClips().filter(k=>!ids.has(k.soundBinding?.ownerId)));controls();return;}
     if(id==='paste'){
-      const copied=structuredClone(view.clipboard),origin=Math.min(...copied.map(k=>k.start)),mapping=new Map(copied.map(k=>[k.id,crypto.randomUUID()]));
-      for(const k of copied){
-        k.id=mapping.get(k.id);if(Number.isFinite(k.actionFrame))k.actionFrame+=view.frame-origin;
-        k.start+=view.frame-origin;k.locked=false;delete k.stackOrigin;delete k.soundBinding;
-        if(k.cutPair){
-          if(mapping.has(k.cutPair.left))k.cutPair.left=mapping.get(k.cutPair.left);
-          else delete k.cutPair;
-        }
-        if(k.speechGroup)k.speechGroup=mapping.get(k.speechGroup)||k.id;
-      }
-      const groups=(view.clipboardGroups||[]).map(g=>({...g,id:crypto.randomUUID(),members:g.members.map(k=>mapping.get(k))}));
-      return action('paste',{clips:copied,groups});
+      return action('paste',cloneLayers(view.clipboard,view.clipboardGroups||[],view.frame));
     }
     return action(id,selected);
   }
@@ -708,7 +715,7 @@ export function timelineView({record,root,p,view,title,seek,select,commit,action
     const groupItems=group&&group.members.every(k=>ids.has(k))||group&&view.isolated===group.id?
       [['isolate',view.isolated===group.id?'完成组内编辑':'展开编辑成员'],['group-settings','组属性…'],['unlink','解除关联']]:
       ids.size>1?[['link','关联片段'],['compound','创建复合片段']]:[];
-    for(const [key,label] of [...groupItems,...(byId.get(id).track==='video'?[['canvas','构图与分屏…']]:[]),['split','在播放头分割'],['copy','复制'],['paste','粘贴到播放头'],['keyframes','编辑关键帧…'],['styleCopy','复制片段属性'],['stylePaste','粘贴属性到所选'],['detach','分离音频'],['ripple','同轨波纹删除'],['remove','删除']]){
+    for(const [key,label] of [...groupItems,...(group?.kind==='compound'?[['instance','在播放头复用复合片段']]:[]),...(movableLayer(byId.get(id))?[['parent',byId.get(id).parentId?'修改父图层…':'跟随父图层…']]:[]),...(byId.get(id).track==='video'?[['canvas','构图与分屏…']]:[]),['split','在播放头分割'],['copy','复制'],['paste','粘贴到播放头'],['keyframes','编辑关键帧…'],['styleCopy','复制片段属性'],['stylePaste','粘贴属性到所选'],['detach','分离音频'],['ripple','同轨波纹删除'],['remove','删除']]){
       const b=document.createElement('button');b.type='button';b.textContent=label;b.disabled=key==='styleCopy'?!!(byId.get(id).motion||byId.get(id).shape):key==='stylePaste'?!selectedClips().every(canPasteStyle):buttons[key]?.disabled??(key!=='isolate'&&selectedClips().some(locked));
       b.onclick=guard(()=>{closeMenu();return command(key);});menu.append(b);
     }

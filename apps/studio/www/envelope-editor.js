@@ -1,4 +1,4 @@
-import {channels,easing,editEnvelope,localKeys,moveAnchor,sample} from './envelopes.js';
+import {bezierHandles,channels,easing,editEnvelope,localKeys,moveAnchor,sample} from './envelopes.js';
 import {sheet} from './track-panel.js';
 
 const round=n=>Math.round(n*100)/100;
@@ -18,7 +18,7 @@ export function envelopeEditor({p,view,commit,signal},clip,format,first){
   const title=clip.adjustment?'调节层蒙版关键帧':clip.track==='video'?'画面与声音关键帧':'音量关键帧';
   const content=`<div class="env-top"><select name="lane" aria-label="关键帧属性">${allowed.map(k=>option(k,channels[k][0])).join('')}</select>
     <button type="button" data-node="add">在播放头添加</button><button type="button" data-node="remove">删除此点</button><button type="button" data-node="reset">重置此项</button></div>
-    <p class="help">单击曲线区加点，拖动菱形调整时间和值。缓动作用于到下一个点的区间。</p>
+    <p class="help">单击曲线区加点，拖动菱形调整时间和值。选中一个点，拖两侧小圆点改变到下一点的缓动。</p>
     <div class="env-graph"><svg viewBox="0 0 600 170" preserveAspectRatio="none" aria-label="关键帧曲线"></svg></div>
     <div class="env-scale"><small></small><output name="readout"></output><small></small></div>
     <fieldset class="env-fields">
@@ -72,10 +72,19 @@ export function envelopeEditor({p,view,commit,signal},clip,format,first){
           const t=i*end/280;
           return coords(t,sample(list,t,base)).map(round).join(',');
         }).join(' ');
-        const x=coords(where,0)[0];
+        const x=coords(where,0)[0],next=list[index+1];
+        let links='';
+        if(k&&next&&k.value!==next.value&&k.ease!=='hold'){
+          const [x1,y1,x2,y2]=bezierHandles(k);
+          links=[[x1,y1],[x2,y2]].map(([u,v],i)=>{
+            const [cx,cy]=coords(k.frame+u*(next.frame-k.frame),k.value+v*(next.value-k.value));
+            const pin=i?next:k,[px,py]=coords(pin.frame,pin.value);
+            return `<line class="env-arm" x1="${px}" y1="${py}" x2="${cx}" y2="${cy}"/><circle class="env-knob" data-handle="${i}" cx="${cx}" cy="${cy}" r="5"/>`;
+          }).join('');
+        }
         svg.innerHTML=`<path d="M16 12V158H584V12Z M16 85H584 M300 12V158" class="env-grid"/>
           <line class="env-pointer" x1="${x}" x2="${x}" y1="4" y2="166"/>
-          <polyline points="${line}" class="env-curve"/>`+
+          <polyline points="${line}" class="env-curve"/>`+links+
           list.map((node,i)=>{
             if(!scope(node.frame))return '';
             const [x,y]=coords(node.frame,node.value);
@@ -90,7 +99,8 @@ export function envelopeEditor({p,view,commit,signal},clip,format,first){
         fields.ease.value=k?.ease||'linear';fields.ease.disabled=!k||index===list.length-1;
         f.querySelector('[data-value-title]').textContent=name+' ('+unit+')';
         f.querySelector('.env-handles').hidden=k?.ease!=='custom'||index===list.length-1;
-        fields.startHandle.value=k?.handles?.[0]??0;fields.endHandle.value=k?.handles?.[1]??1;
+        const handles=k?bezierHandles(k):[1/3,0,2/3,1];
+        fields.startHandle.value=handles[1];fields.endHandle.value=handles[3];
         fields.readout.value=where+' 帧　·　'+fields.amount.value+' '+unit;
         sampleFrame();
       }
@@ -120,20 +130,33 @@ export function envelopeEditor({p,view,commit,signal},clip,format,first){
         if(e.button!==0||drag)return;
         const hit=e.target.closest('[data-anchor]');
         e.preventDefault();drag={id:e.pointerId,series:structuredClone(points())};
-        if(hit){index=Number(hit.dataset.anchor);draw();}
+        const knob=e.target.closest('[data-handle]');
+        if(knob)drag.handle=Number(knob.dataset.handle);
+        else if(hit){index=Number(hit.dataset.anchor);draw();}
         else if(points().length<48)add(...pointer(e));
         else {drag=null;return;}
         try{svg.setPointerCapture(e.pointerId);}catch{}
       };
-      svg.onpointermove=e=>{if(drag?.id===e.pointerId)push(...pointer(e));};
+      svg.onpointermove=e=>{
+        if(drag?.id!==e.pointerId)return;
+        if(drag.handle==null)return push(...pointer(e));
+        const a=points()[index],b=points()[index+1];
+        const [l,t]=coords(a.frame,a.value),[r,u]=coords(b.frame,b.value);
+        const rect=svg.getBoundingClientRect(),h=bezierHandles(a).slice();
+        const dx=((e.clientX-rect.left)*600/rect.width-l)/(r-l),dy=((e.clientY-rect.top)*170/rect.height-t)/(u-t);
+        const i=drag.handle*2;
+        h[i]=clamp(dx,i?h[0]:0,i?1:h[2]);h[i+1]=clamp(dy,0,1);
+        a.ease='custom';a.handles=h.map(v=>Math.round(v*1000)/1000);draw();
+      };
       svg.onpointerup=svg.onlostpointercapture=()=>{drag=null;};
       svg.onpointercancel=()=>{if(drag){series[key]=drag.series;drag=null;select();}};
       fields.lane.onchange=()=>{key=fields.lane.value;select();};
       fields.frame.onchange=fields.amount.onchange=()=>push(Number(fields.frame.value),Number(fields.amount.value));
       fields.ease.onchange=fields.startHandle.oninput=fields.endHandle.oninput=()=>{
         const k=points()[index];if(!k)return;
+        const [x1,,x2]=bezierHandles(k);
         k.ease=fields.ease.value;
-        if(k.ease==='custom')k.handles=[Number(fields.startHandle.value),Number(fields.endHandle.value)];else delete k.handles;
+        if(k.ease==='custom')k.handles=[x1,Number(fields.startHandle.value),x2,Number(fields.endHandle.value)];else delete k.handles;
         draw();
       };
       button('add').onclick=()=>add(at);

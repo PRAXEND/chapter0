@@ -127,3 +127,19 @@ test('moving multiply blends with the destination, never the background it left 
   const right=at(112);
   assert.ok(right[2]>105&&right[2]<155&&right[0]<20,String(right));
 });
+
+import {expression} from '../src/envelopes.mjs';
+
+test('two-axis Bézier control handles use the same position on screen, after trim and in FFmpeg',async()=>{
+  const handles=[.13,.62,.42,1];
+  const points=[{frame:0,value:0,ease:'custom',handles},{frame:24,value:100}];
+  const c={track:'video',start:3,duration:25,envelope:{opacity:points}};
+  validateEnvelopes(c);
+  assert.throws(()=>validateEnvelopes({...c,envelope:{opacity:[{...points[0],handles:[.9,.7,.2,.6]}]}}));
+  const ff=await requiredTool('ffmpeg');
+  const pixels=execFileSync(ff,[...ffBase,'-f','lavfi','-i','nullsrc=s=2x2:r=24,format=gray',
+    '-vf',"geq=lum='round(2.55*("+expression(c,'opacity','N',c.start)+"))'",'-frames:v','25','-f','rawvideo','-']);
+  for(let i=0;i<=24;i++)assert.ok(Math.abs(pixels[i*4]-2.55*sample(points,i))<1.1);
+  assert.ok(pixels[12*4]>176);
+  assert.equal(sample(localKeys({...c,envelope:sectionEnvelope(c,6)},'opacity'),6),sample(points,12));
+});

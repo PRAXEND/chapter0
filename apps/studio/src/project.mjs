@@ -51,6 +51,8 @@ function profileOf(p = {}) {
   try{return {width,height,fps:clockRate(fps).fps};}catch{throw fault('画幅或帧率无效。');}
 }
 export function validateClip(clip,p) {
+  if(clip?.parentId!=null)checkId(clip.parentId);
+  if(clip?.parentMotion!=null)throw fault('父图层的输出由时间线计算。');
   if(clip?.cameraAngles!=null){
     const angles=verifiedAngles(p,clip.cameraAngles);
     if(clip.track!=='video'||!angles.some(a=>a.id===clip.assetId))throw fault('机位组与所选画面不匹配。');

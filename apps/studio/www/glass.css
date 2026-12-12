@@ -1930,3 +1930,7 @@ html .control-highlight {outline:2px solid var(--glow)!important;outline-offset:
 .trim-keys{display:flex;justify-content:center;gap:4px;padding:4px;border-radius:14px;background:var(--well,rgba(122,135,141,.09))}
 .trim-keys button{min-width:42px;font-size:12px;box-shadow:none}
 .trim-keys button[aria-pressed=true]{background:var(--glow);color:#152523}
+
+.env-graph svg .env-arm{stroke:var(--glow);stroke-width:1;stroke-dasharray:4 2;opacity:.75;pointer-events:none}
+.env-graph svg .env-knob{fill:var(--glow);stroke:#163830;stroke-width:1.5;cursor:grab}
+.env-graph svg .env-knob:hover{stroke-width:3}

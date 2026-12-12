@@ -2,9 +2,15 @@ import {rateText} from '../www/frame-clock.js';
 import {mergeAlpha} from './adjustments.mjs';
 import {handles,localKeys,sample} from '../www/envelopes.js';
 
-// Emit a bounded numeric expression from validated points. x handles are fixed
-// at 1/3, 2/3 of the time interval. Both the graph and FFmpeg use the same cubic.
+// FFmpeg has no cubic-bezier helper. Solve x(t) with bounded bisection.
+// Registers are private to this expression and reset for every evaluation.
 const n=x=>String(Number(x.toFixed(8)));
+export function bezierExpression(x,[x1,y1,x2,y2]){
+  const cubic=(a,b)=>'(ld(4)*('+n(3*a)+'+ld(4)*('+n(3*b-6*a)+'+ld(4)*'+n(1-3*b+3*a)+')))';
+  return '(st(0,'+x+');st(1,0);st(2,1);st(3,0);while(lt(ld(3),19),st(4,(ld(1)+ld(2))/2);'+
+    'if(lt('+cubic(x1,x2)+',ld(0)),st(1,ld(4)),st(2,ld(4)));st(3,ld(3)+1));'+
+    'if(lte(ld(0),0),0,if(gte(ld(0),1),1,'+cubic(y1,y2)+')))';
+}
 export function expression(c,key,clock,start){
   const keys=localKeys(c,key);
   if(keys.length===1)return n(keys[0].value);
@@ -16,7 +22,7 @@ export function expression(c,key,clock,start){
     let piece=n(a.value);
     if(a.ease!=='hold'&&a.value!==b.value){
       const [u,v]=handles(a),delta=b.value-a.value;
-      const poly=a.ease==='linear'||!a.ease?t:
+      const poly=a.ease==='custom'&&a.handles.length===4?bezierExpression(t,a.handles):a.ease==='linear'||!a.ease?t:
         '('+t+'*('+n(3*u)+'+'+t+'*('+n(3*v-6*u)+'+'+t+'*'+n(1-3*v+3*u)+')))';
       piece+='+'+n(delta)+'*'+poly;
     }
@@ -42,6 +48,15 @@ export function animatedLayer(chains,c,i,source,rect,span,fps,master10=false){
   if(env.rotation){
     chains.push(`[${source}]format=${master10?'yuva422p10le':'yuva420p'},rotate=angle='(${prop('rotation','n')})*PI/180':fillcolor=black@0:bilinear=1[rotated${i}]`);
     source='rotated'+i;
+  }
+  if(env.scale){
+    const scale=prop('scale','n');
+    const a="max(2,round(iw*("+scale+")/200)*2)";
+    const b="max(2,round(ih*("+scale+")/200)*2)";
+    chains.push(`[${source}]scale=w='${a}':h='${b}':eval=frame:flags=bicubic,setsar=1[scaled${i}]`);
+    source='scaled'+i;
+    x+='+'+rect.width+'/2-overlay_w/2';
+    y+='+'+rect.height+'/2-overlay_h/2';
   }
   if(env.offsetX)x="'"+x+"+main_w*("+prop('offsetX','n-1')+")/100'";
   if(env.offsetY)y="'"+y+"+main_h*("+prop('offsetY','n-1')+")/100'";

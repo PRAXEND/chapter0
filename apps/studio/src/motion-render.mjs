@@ -1,3 +1,4 @@
+import {animatedLayer} from './envelopes.mjs';
 import {baseText,rateText} from '../www/frame-clock.js';
 import {createHash} from 'node:crypto';
 import {constants} from 'node:fs';
@@ -159,7 +160,9 @@ export async function prepareMotionOverlay(layers,profile,{work,directory,projec
     // fps expands the duration-bearing PNG entries; trim discards the concat demuxer's terminal sentinel.
     filters.push('['+(inputIndex++)+':v]fps='+rateText(fps)+',trim=end_frame='+frames+','+narrowClock+'+'+start+
       ',format=rgba,scale='+w+':'+h+':flags=lanczos,setsar=1['+ink+']');
-    filters.push('['+current+']['+ink+']overlay=x='+x+':y='+y+':eof_action=pass:repeatlast=0:alpha=straight:format='+(profile.master10?'yuv422p10':'yuv444')+
+    const placement=clip.parentMotion?animatedLayer(filters,{...clip,envelope:clip.parentMotion},'jsx'+serial,ink,
+      {x,y,width:w,height:h},{start:fromFrame,duration:toFrame-fromFrame},fps,profile.master10):{source:ink,x,y};
+    filters.push('['+current+']['+placement.source+']overlay=x='+placement.x+':y='+placement.y+':eof_action=pass:repeatlast=0:alpha=straight:format='+(profile.master10?'yuv422p10':'yuv444')+
       ":enable='between(n,"+start+','+(start+frames-1)+")'["+out+']');current=out;
   }
   // Captions retain their higher track regardless of the order in which timeline edits inserted them.

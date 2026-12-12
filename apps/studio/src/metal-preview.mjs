@@ -21,7 +21,7 @@ export function metalScene(span,media,profile){
        a.colorRange==='pc'||a.pixelAspect&&a.pixelAspect!==1||!/\.(mov|mp4|m4v)$/i.test(a.path)||
        !Number.isInteger(a.frames)||first+span.duration>a.frames||
        c.speed!=null&&c.speed!==1||c.mask||c.framing||c.timeMap||c.transition||c.pictureEffects?.length||
-       c.envelope?.rotation||c.visualFx||c.parentMotion||
+       c.envelope?.rotation||c.envelope?.scale||c.visualFx||c.parentMotion||
        Object.keys(adj).some(k=>!controls.has(k)))return;
     const rect=viewportRect(c.viewport,profile);
     const x=localKeys(c,'offsetX'),y=localKeys(c,'offsetY'),alpha=localKeys(c,'opacity');

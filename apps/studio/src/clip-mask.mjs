@@ -77,11 +77,11 @@ export function exposedMaskRegions(shots,profile,normalized,at){
     const value=(k,def=0)=>interpolate(localKeys(shot.clip,k),(at??shot.clip.start)-shot.clip.start,def);
     const gain=((shot.clip.pictureAdjust?.opacity??100)/100)*(value('opacity',100)/100);
     const tx=value('offsetX')/100,ty=value('offsetY')/100,rad=-value('rotation')*Math.PI/180;
-    const cos=Math.cos(rad),sin=Math.sin(rad);
+    const cos=Math.cos(rad),sin=Math.sin(rad),scale=value('scale',100)/100;
     const sample=shot.clip.mask&&maskSampler(shot.clip.mask,w,h,(at??shot.clip.start)-shot.clip.start);
     const mx=value('maskX')*w/100,my=value('maskY')*h/100;
     return {shot,regions:[],at(x,y){
-      const dx=(x-r.x-tx)/r.width,dy=(y-r.y-ty)/r.height;
+      const dx=((x-r.x-tx)/r.width-.5)/scale+.5,dy=((y-r.y-ty)/r.height-.5)/scale+.5;
       if(dx<0||dy<0||dx>1||dy>1)return 0;
       const u=(dx-.5)*w,v=(dy-.5)*h,px=u*cos-v*sin+w/2,py=u*sin+v*cos+h/2;
       return px<0||py<0||px>w||py>h?0:gain*(sample?sample(px-mx,py-my):1);

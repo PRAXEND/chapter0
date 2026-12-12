@@ -520,3 +520,37 @@ test('J/L edits separate two originals with extended handles and preserve pictur
   const locked=f.apply([{op:'lock',id:'right',locked:true}]);
   assert.throws(()=>precisionPlan(locked,'left','splitAudio','end'),/锁/);
 });
+
+test('parent transforms follow across lanes, cannot cycle or modify protected dependents, and render animated scale',async t=>{
+  const f=await fixture(t,true),a=f.asset.id;
+  const keys=[{frame:0,scale:1,x:.5},{frame:23,scale:.5,x:.68}];
+  const p=f.apply([{op:'add',clip:{id:'pivot',track:'graphic',text:'',start:0,duration:24,keyframes:keys,geometry:{x:.5,y:.5}}},
+    add(a,'screen',{parentId:'pivot'}),{op:'add',clip:{id:'child',start:0,duration:24,text:'A',track:'caption',parentId:'screen'}}]);
+  const enabled=activeClips(p);
+  assert.equal(enabled.find(c=>c.id==='screen').envelope.scale.at(-1).value,50);
+  assert.equal(enabled.find(c=>c.id==='child').keyframes.at(-1).x,.68);
+  assert.equal(clip(p,'screen').envelope,undefined,'no baked transforms persisted');
+  assert.throws(()=>f.apply([{op:'update',id:'pivot',changes:{parentId:'child'}}]),/循环/);
+  assert.throws(()=>f.apply([{op:'remove',id:'pivot'}]),/父图层/);
+  const file=path.join(f.dir,'scale.mp4');
+  await renderProject(p,{directory:f.dir,output:file});
+  const pixels=execFileSync(await requiredTool('ffmpeg'),[...ffBase,'-i',file,'-pix_fmt','rgb24','-f','rawvideo','-'],{maxBuffer:3e6});
+  const red=(n,x)=>pixels[(n*90*160+45*160+x)*3];
+  assert.ok(red(0,12)>210);assert.ok(red(23,12)<25);assert.ok(red(23,105)>210);
+  f.apply([{op:'lock',id:'child',locked:true}]);
+  assert.throws(()=>f.apply([{op:'update',id:'pivot',changes:{keyframes:[]}}],'codex'),/锁定/);
+  f.reopen();assert.equal(clip(f.get(),'screen').parentId,'pivot');
+});
+
+import {instancePlan} from '../www/layer-links.js';
+test('a reusable compound rewires parent motion within new editable members',async t=>{
+  const f=await fixture(t),a=f.asset.id;
+  const original=f.apply([add(a,'v'),{op:'add',clip:{id:'tag',track:'caption',text:'A',duration:24,start:0,parentId:'v'}},
+    {op:'group',group:{id:'pair',members:['v','tag'],kind:'compound',name:'标题'}}]);
+  const p=f.apply(instancePlan(original,{groupId:'pair',start:42}));
+  const copies=p.timeline.clips.filter(c=>c.start===42);
+  const parent=copies.find(c=>c.track==='video'),child=copies.find(c=>c.track==='caption');
+  assert.equal(child.parentId,parent.id);assert.notEqual(parent.id,'v');
+  assert.equal(clip(p,'tag').parentId,'v');
+  assert.equal(p.timeline.groups.length,2);
+});

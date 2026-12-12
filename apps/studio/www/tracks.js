@@ -1,5 +1,6 @@
 // A lane has a stable identity. The role stays compatible with style and audio
 // routing even when two cameras or several music stems occupy separate lanes.
+import {linkedLayers} from './layer-links.js';
 export const roles={video:'画面',narration:'旁白',music:'音乐',caption:'字幕',graphic:'动效'};
 const factory=Object.entries(roles).map(([id,name])=>Object.freeze({id,role:id,name}));
 export const stockLanes=Object.freeze(factory);
@@ -117,7 +118,7 @@ function withCutFades(p,clips){
 const resolved=Symbol('output timeline');
 export function activeClips(p){
   if(p[resolved])return p.timeline.clips;
-  const clips=withCutFades(p,resolveLanes(p));
+  const clips=linkedLayers(withCutFades(p,resolveLanes(p)));
   if(!clips.some(c=>c.adjustment))return clips;
   const video=clips.filter(c=>c.track==='video'&&!c.hidden&&c.enabled!==false);
   const end=video.reduce((n,c)=>Math.max(n,c.start+c.duration),0);

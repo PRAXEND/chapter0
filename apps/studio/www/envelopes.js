@@ -1,8 +1,10 @@
 // Values live on the project frame clock. A trim slides the local window, so
 // cutting in the middle of a cubic segment preserves its complete trajectory.
+import {remap} from './retime.js';
 export const channels={
   volume:['音量',-60,12,0,'dB'],
   opacity:['透明度',0,100,100,'%'],
+  scale:['缩放',5,300,100,'%'],
   rotation:['旋转',-360,360,0,'°'],
   offsetX:['水平位移',-100,100,0,'%'],
   offsetY:['垂直位移',-100,100,0,'%'],
@@ -11,7 +13,7 @@ export const channels={
 };
 export const easing={linear:'线性',smooth:'缓入缓出',in:'缓入',out:'缓出',hold:'保持',custom:'自定义曲线'};
 const plain=o=>o&&typeof o==='object'&&!Array.isArray(o);
-const pair=v=>Array.isArray(v)&&v.length===2&&v.every(n=>Number.isFinite(n)&&n>=0&&n<=1);
+const pair=v=>Array.isArray(v)&&(v.length===2||v.length===4&&v[0]<=v[2])&&v.every(n=>Number.isFinite(n)&&n>=0&&n<=1);
 const clamp=(x,min,max)=>Math.max(min,Math.min(x,max));
 export function validateEnvelopes(c,asset){
   const a=c.envelope;if(a==null)return;
@@ -53,6 +55,10 @@ export const localKeys=(c,key)=>(c.envelope?.[key]||[]).map(k=>({...k,frame:k.fr
 export function handles(k){
   return k.ease==='custom'?k.handles:k.ease==='in'?[0,1/3]:k.ease==='out'?[2/3,1]:k.ease==='smooth'?[0,1]:[1/3,2/3];
 }
+export function bezierHandles(k){
+  const h=handles(k);
+  return h.length===4?h:[1/3,h[0],2/3,h[1]];
+}
 export function sample(points,frame,neutral=0){
   if(!points?.length)return neutral;
   let a=points[0];
@@ -61,6 +67,7 @@ export function sample(points,frame,neutral=0){
     if(frame<b.frame){
       if(a.ease==='hold')return a.value;
       const t=(frame-a.frame)/(b.frame-a.frame),u=1-t;
+      if(a.ease==='custom'&&a.handles.length===4)return a.value+(b.value-a.value)*remap(a.handles,t);
       const [y1,y2]=handles(a);
       return a.value+(b.value-a.value)*(3*t*u*u*y1+3*t*t*u*y2+t*t*t);
     }
