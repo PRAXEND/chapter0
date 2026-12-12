@@ -1,4 +1,4 @@
-import {groupsOf,laneOf} from '../www/tracks.js';
+import {activePair,groupsOf,laneOf} from '../www/tracks.js';
 import {sectionAudio} from '../www/adjustments.js';
 import {canRemap,timeSection,setTimeMap,curveEdit,sourceAt,remapFocus,focusKeys,framingFor} from '../www/clip-automation.js';
 import {splitGraphicKeys} from './graphic-keys.mjs';
@@ -173,6 +173,10 @@ export function* timelineCommands(commands,project) {
       const left=section(clip,0,head,project),right={...clip,...section(clip,head,clip.duration,project),id:cmd.newId};
       // An explicitly split sound is now two independently editable audio pieces.
       delete right.soundBinding;
+      // Only the retained start owns an incoming cut. Transfer any outgoing
+      // handle to the new tail in the same revision, respecting both locks.
+      delete right.cutPair;
+      const outgoing=clips.find(c=>activePair(clip,c));
       const cues=clip.track==='narration'?clips.filter(c=>c.track==='caption'&&c.speechGroup===clip.id):[];
       const rightCues=cues.filter(c=>c.start>=at),leftIdentities=new Set(cues.filter(c=>end(c)<=at).map(c=>c.stackOrigin?.id??c.id));
       const separatesCues=cues.length&&cues.every(c=>c.start>=clip.start&&end(c)<=end(clip)&&(end(c)<=at||c.start>=at))&&
@@ -181,6 +185,7 @@ export function* timelineCommands(commands,project) {
       if(cues.length)right.speechGroup=separatesCues?right.id:clip.id;
       yield {op:'update',id:clip.id,changes:left};
       yield {op:'add',clip:right};
+      if(outgoing)yield {op:'update',id:outgoing.id,changes:{cutPair:{...outgoing.cutPair,left:right.id}}};
       if(separatesCues)for(const c of rightCues)
         yield {op:'update',id:c.id,changes:{speechGroup:right.id}};
     }else{

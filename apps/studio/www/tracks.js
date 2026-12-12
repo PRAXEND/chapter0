@@ -76,10 +76,35 @@ function resolveLanes(p){
     return next;
   });
 }
+// Bind the edit to the geometry, not to a stored copy of the sources. Edits on
+// other tracks, moves of the entire pair and changes to gain or color survive.
+export function activePair(a,b,kind=b?.cutPair?.kind){
+  const link=b?.cutPair;
+  if(!link||!a||a===b||!['transition','crossfade'].includes(kind)||link.kind!==kind||
+    a.id!==link.left||a.track!==b.track||laneOf(a)!==laneOf(b))return false;
+  const {pre,post}=link,n=pre+post;
+  if(!Number.isSafeInteger(pre)||!Number.isSafeInteger(post)||pre<0||post<0||n<1||
+    a.start+a.duration!==b.start+n||a.duration<=n||b.duration<=n)return false;
+  if(kind==='transition')return b.track==='video'&&b.transition?.duration===n&&!b.transition.offsetFrames;
+  return ['music','narration'].includes(b.track)&&['tri','qsin'].includes(link.shape);
+}
+function withCutFades(clips){
+  if(!clips.some(c=>c.cutPair))return clips;
+  const index=new Map(clips.map(c=>[c.id,c])),fades=new Map();
+  for(const b of clips){
+    const link=b.cutPair;
+    if(!link||!['tri','qsin'].includes(link.shape))continue;
+    const a=index.get(link.left);
+    if(!activePair(a,b))continue;
+    const fade={frames:link.pre+link.post,shape:link.shape};
+    fades.set(a.id,{...fades.get(a.id),out:fade});fades.set(b.id,{...fades.get(b.id),in:fade});
+  }
+  return clips.map(c=>fades.has(c.id)?{...c,pairFades:fades.get(c.id)}:c);
+}
 const resolved=Symbol('output timeline');
 export function activeClips(p){
   if(p[resolved])return p.timeline.clips;
-  const clips=resolveLanes(p);
+  const clips=withCutFades(resolveLanes(p));
   if(!clips.some(c=>c.adjustment))return clips;
   const video=clips.filter(c=>c.track==='video'&&!c.hidden&&c.enabled!==false);
   const end=video.reduce((n,c)=>Math.max(n,c.start+c.duration),0);

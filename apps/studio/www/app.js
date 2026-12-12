@@ -400,6 +400,7 @@ document.addEventListener('click',e=>{
     }
     return;
   }
+  if(e.target.closest('.clip-paired'))timeline?.command('transition');
   if(e.target.closest('.clip-rhythm'))timeline?.command('rhythm');
   if(e.target.closest('.open-graphics'))timeline?.command('graphics');
   if(e.target.closest('.clip-graphics'))timeline?.command('editGraphic');
@@ -709,7 +710,7 @@ function inspector(c){
   ${c.shape==='polygon'?`<details><summary>轮廓顶点数据</summary>${field('图层内 x、y，范围 0–1',area('clip-points',JSON.stringify(c.geometry.points),3))}</details>`:''}
   ${text?`<details><summary>图层位置与关键帧</summary><div class="three">${field('水平位置 0–1',input('clip-x',c.geometry?.x??.5,'number','step=".01"'))}${field('垂直位置 0–1',input('clip-y',c.geometry?.y??(c.track==='caption'?.86:.28),'number','step=".01"'))}${field('字号（像素）',input('clip-font',c.style?.fontSize||48,'number','min="1"'))}</div>${field('关键帧（帧、位置、缩放、透明度及顺时针角度 rotation）',area('clip-keys',JSON.stringify(c.keyframes||[]),2))}</details>`:''}`:'')}
   ${section('motion',`<div id="clip-automation"></div>
-  ${c.track==='video'?`<div class="form-grid">${field('替换画面素材',select('replace-asset',s.p.assets.filter(a=>['image','video'].includes(a.kind)).map(a=>[a.id,a.name]),c.assetId))}${field('入场方式',select('clip-transition',[['fade','叠化'],['wipe-right','向右擦除'],['wipe-left','向左擦除'],['wipe-up','向上擦除'],['wipe-down','向下擦除'],['iris','圆形展开'],['curtain','中间开幕'],['whip-pan','热点 · 甩镜'],['organic-dissolve','热点 · 纹理溶解']],['wipe-right','wipe-left','wipe-up','wipe-down','iris','curtain','whip-pan','organic-dissolve'].includes(c.transition?.type)?c.transition.type:'fade'))}${field('转场时长（帧）',input('clip-fade',c.transition?.duration||0,'number','min="0"'))}</div>${shakeInspector(c)}`:''}`)}
+  ${c.track==='video'?`<div class="form-grid">${field('替换画面素材',select('replace-asset',s.p.assets.filter(a=>['image','video'].includes(a.kind)).map(a=>[a.id,a.name]),c.assetId))}${c.cutPair?shortcut('paired','修改双镜头转场','调整长度、试播或还原硬切','fx'):`${field('入场方式',select('clip-transition',[['fade','叠化'],['wipe-right','向右擦除'],['wipe-left','向左擦除'],['wipe-up','向上擦除'],['wipe-down','向下擦除'],['iris','圆形展开'],['curtain','中间开幕'],['whip-pan','热点 · 甩镜'],['organic-dissolve','热点 · 纹理溶解']],['wipe-right','wipe-left','wipe-up','wipe-down','iris','curtain','whip-pan','organic-dissolve'].includes(c.transition?.type)?c.transition.type:'fade'))}${field('转场时长（帧）',input('clip-fade',c.transition?.duration||0,'number','min="0"'))}`}</div>${shakeInspector(c)}`:''}`)}
   <div class="clip-apply">${presetType(c)?`<button type="button" class="open-presets" title="新建或应用本工程预设">预设</button>`:''}${btn('save-clip','保存片段','primary',c.id)}</div></section>`;
 }
 const timelineRequests=new Set();
@@ -1218,7 +1219,7 @@ async function runAction(act,id){
         const replacement=p.assets.find(a=>a.id===changes.assetId);
         if(replacement?.kind!=='image'&&!changed('clip-in'))changes.sourceIn=0;
       }
-      if(changed('clip-fade')||changed('clip-transition')){
+      if(!c.cutPair&&(changed('clip-fade')||changed('clip-transition'))){
         const fade=Number(val('clip-fade'));changes.transition=fade?{type:val('clip-transition'),duration:fade}:null;
       }
     }

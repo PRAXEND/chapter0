@@ -77,8 +77,7 @@ export function matteChain(chains,clip,i,maskIndex,animatedMask){
 }
 
 export function audioFilters(clip,fps,first){
-  const a=clip.audioAdjust,filters=[];
-  if(!a)return filters;
+  const a=clip.audioAdjust||{},filters=[];
   if(a.channel&&a.channel!=='stereo'){
     const sides={mono:'c0=0.5*c0+0.5*c1|c1=0.5*c0+0.5*c1',left:'c0=c0|c1=c0',right:'c0=c1|c1=c1',swap:'c0=c1|c1=c0'};
     filters.push('aformat=channel_layouts=stereo','pan=stereo|'+sides[a.channel]);
@@ -96,6 +95,20 @@ export function audioFilters(clip,fps,first){
   if(a.treble)filters.push('treble=g='+a.treble);
   if(a.balance){
     filters.push('aformat=channel_layouts=stereo',`pan=stereo|c0=${1-Math.max(0,a.balance)/100}*c0|c1=${1+Math.min(0,a.balance)/100}*c1`);
+  }
+  // A paired cut may coexist with an authored fade whose origin survived a
+  // split or an outside trim. Multiply the two gains on separate sample grids.
+  if(clip.pairFades){
+    const samples=f=>Math.round(f*48000/fps);
+    for(const type of ['in','out']){
+      const fade=clip.pairFades[type];if(!fade)continue;
+      const n=fade.frames;
+      if(!Number.isSafeInteger(n)||n<1||n>clip.duration)throw Error('交叉淡化时长无效。');
+      const begin=type==='in'?clip.start:clip.start+clip.duration-n;
+      const start=samples(begin)-samples(clip.start),count=samples(begin+n)-samples(begin);
+      filters.push('asetpts=PTS-STARTPTS+'+(samples(first)-samples(clip.start))+'/SR/TB',
+        `afade=t=${type}:ss=${start}:ns=${count}`+(fade.shape==='qsin'?':curve=qsin':''),'asetpts=PTS-STARTPTS');
+    }
   }
   if(a.fadeIn||a.fadeOut){
     const samples=f=>Math.round(f*48000/fps);

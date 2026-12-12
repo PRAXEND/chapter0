@@ -92,6 +92,7 @@ export function validateClip(clip,p) {
   }
   if(clip.keyframes && (!Array.isArray(clip.keyframes)||clip.keyframes.some(k=>!Number.isInteger(k?.frame)||k.frame<0||k.frame>clip.duration)))throw fault('关键帧须位于图层范围内。');
   if (clip.keyframes?.some(k => 'rotation' in k && !Number.isFinite(k.rotation))) throw fault('旋转角度必须为有限度数。');
+  if(clip.pairFades!=null)throw fault('交叉淡化由双片剪点生成。');
   if(clip.syncTake!=null)checkId(clip.syncTake);
   if(clip.stackOrigin){
     checkId(clip.stackOrigin.id);

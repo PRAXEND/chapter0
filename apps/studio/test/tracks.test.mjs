@@ -18,6 +18,7 @@ const lane=(id,role='video',index=0)=>({op:'lane-add',lane:{id,role,name:id},ind
 const update=(id,changes)=>({op:'lane-update',id,changes});
 const add=(assetId,id,props={})=>({op:'add',clip:{id,assetId,track:'video',start:0,duration:24,...props}});
 const clip=(p,id)=>p.timeline.clips.find(k=>k.id===id);
+const fades=(p,id)=>activeClips(p).find(k=>k.id===id).pairFades;
 async function fixture(t,real=false){
   const dir=await mkdtemp(path.join(os.tmpdir(),'studio-buses-'));
   const options={probeMedia:real?probeMedia:async()=>({kind:'video',duration:4,width:160,height:90,hasAudio:true})};
@@ -247,7 +248,7 @@ test('audio crossfades borrow real handles, linear weights preserve a coherent t
   const plan=precisionPlan(original,'in','crossfade');
   const next=f.apply(plan.build(6,'tri').ops);
   assert.equal(clip(next,'in').duration,15);assert.equal(clip(next,'out').sourceIn,9);
-  assert.equal(clip(next,'out').audioAdjust.fadeIn,.25);
+  assert.equal(fades(next,'out').in.frames/24,.25);
   const ff=await requiredTool('ffmpeg'),output=path.join(f.dir,'tone.wav');
   async function peak(project){
     await renderSoundFile(project,{directory:f.dir,output,laneId:'music'});
@@ -328,8 +329,8 @@ test('split and successive video transitions can be reopened, resized, auditione
   const first=build('a');
   assert.equal(first.sound,'tri');
   let p=f.apply(first.build(12,'wipe-right').ops);
-  assert.equal(clip(p,'b').audioAdjust.fadeIn,.5);
-  assert.equal(clip(p,'a').audioAdjust.fadeOutShape,'tri');
+  assert.equal(fades(p,'b').in.frames/24,.5);
+  assert.equal(fades(p,'a').out.shape,'tri');
   assert.equal(clip(p,'b').stackOrigin,null);
   const reopened=build('b','start');
   assert.ok(reopened.existing);assert.equal(reopened.initial,12);assert.equal(reopened.initialType,'wipe-right');
@@ -340,19 +341,19 @@ test('split and successive video transitions can be reopened, resized, auditione
   assert.equal(clip(p,'b').audioAdjust?.fadeIn,undefined);
   assert.equal(clip(p,'b').transition.type,'iris');
   p=f.apply(build('b').build(6,'curtain').ops);
-  assert.equal(clip(p,'c').start,45);assert.equal(clip(p,'b').audioAdjust.fadeOut,.25);
+  assert.equal(clip(p,'c').start,45);assert.equal(fades(p,'b').out.frames/24,.25);
   p=f.apply(build('b','start').build(8,'fade',true).ops);
-  assert.equal(clip(p,'b').audioAdjust.fadeIn,8/24);
-  assert.equal(clip(p,'b').audioAdjust.fadeOut,.25);
+  assert.equal(fades(p,'b').in.frames/24,8/24);
+  assert.equal(fades(p,'b').out.frames/24,.25);
   f.apply([{op:'update',id:'b',changes:{gain:.48}}]);
   p=f.apply(build('a').build(0).ops);
   assert.equal(clip(p,'a').duration,24);assert.equal(clip(p,'b').start,24);
   assert.equal(clip(p,'b').gain,.48);
-  assert.equal(clip(p,'b').audioAdjust.fadeIn,undefined);
-  assert.equal(clip(p,'b').audioAdjust.fadeOut,.25);
+  assert.equal(fades(p,'b')?.in,undefined);
+  assert.equal(fades(p,'b').out.frames/24,.25);
   p=f.apply(build('c','start').build(0).ops);
   assert.equal(clip(p,'c').sourceIn,48);assert.equal(clip(p,'b').duration,24);
-  assert.equal(clip(p,'b').audioAdjust.fadeOut,undefined);
+  assert.equal(fades(p,'b')?.out,undefined);
   assert.equal(clip(p,'c').transition,null);
 });
 
@@ -367,13 +368,13 @@ test('paired audio removes only its own fades and never undoes a later user mix'
   const restored=f.apply(plan().build(0).ops);
   assert.equal(clip(restored,'l').audioAdjust.balance,22);
   assert.equal(clip(restored,'l').audioAdjust.fadeOut,.1);
-  assert.equal(clip(restored,'r').audioAdjust.fadeIn,undefined);
+  assert.equal(fades(restored,'r')?.in,undefined);
 });
 
 
 test('matched split transition does not double the original signal at the cut',async t=>{
   const f=await fixture(t,true),tool=await requiredTool('ffmpeg');
-  const p=f.apply([add(f.asset.id,'a'),{op:'split',id:'a',atFrame:12,newId:'b'}]);
+  const p=f.apply([add(f.asset.id,'a',{audioAdjust:{fadeIn:.07}}),{op:'split',id:'a',atFrame:12,newId:'b'}]);
   const take=async(audio,tag)=>{
     const out=path.join(f.dir,tag+'.mp4');
     const next=f.apply(precisionPlan(p,'a','transition').build(8,'fade',audio).ops);
@@ -402,6 +403,11 @@ test('a separated take survives inspector trims, compound conversion and a Codex
   assert.throws(()=>f.apply([{op:'update',id:'v',changes:{assetId:'replace'}}]),/解除/);
   p=f.apply([{op:'update',id:'v',changes:{sourceIn:14,pictureAdjust:{contrast:24}}}]);
   assert.equal(clip(p,selected).sourceIn,14);assert.ok(!clip(p,selected).pictureAdjust);
+  for(const op of [{op:'move',id:'v',start:12},{op:'update',id:'v',changes:{start:16}}]){
+    const trimmed=f.apply([{op:'trim',id:'v',edge:'start',atFrame:18},op]);
+    for(const key of ['sourceIn','start','duration'])assert.equal(clip(trimmed,'v')[key],clip(trimmed,selected)[key]);
+    p=f.undo();
+  }
   const g=groupOf(p,'v');
   p=f.apply([{op:'group-update',id:g.id,changes:{muted:true,gainDb:-12,hidden:true}}]);
   assert.throws(()=>groupSelection(p,['head','v'],'compound'),/静音/);
@@ -421,4 +427,44 @@ test('a separated take survives inspector trims, compound conversion and a Codex
   const before=p.revision;
   assert.throws(()=>f.apply([{op:'update',id:right,changes:{sourceIn:13}},{op:'update',id:'right',changes:{sourceIn:22}}]),/关联/);
   assert.equal(f.get().revision,before);
+});
+
+test('restoring a paired cut after trimming the outside preserves unrelated fade clocks',async t=>{
+  for(const track of ['narration','video'])for(const outer of [true,false]){
+    const f=await fixture(t),id=f.asset.id,kind=track==='video'?'transition':'crossfade';
+    f.apply([add(id,'l',{track,sourceIn:8,...outer&&{audioAdjust:{fadeIn:.25}}}),
+      add(id,'r',{track,start:24,sourceIn:32,...outer&&{audioAdjust:{fadeOut:.25}}})]);
+    const plan=()=>precisionPlan(f.get(),'l',kind);
+    f.apply(plan().build(12).ops);
+    f.apply([{op:'trim',id:'l',edge:'start',atFrame:2},{op:'trim',id:'r',edge:'end',atFrame:46}]);
+    const next=f.apply(plan().build(0).ops);
+    const l=clip(next,'l').audioAdjust,r=clip(next,'r').audioAdjust;
+    assert.equal(l?.fadeOut,undefined);assert.equal(r?.fadeIn,undefined);
+    if(outer){
+      assert.equal(l.fadeIn,.25);assert.equal(l.offsetFrames,2);
+      assert.equal(r.fadeOut,.25);assert.equal(r.totalFrames-r.offsetFrames,24);
+    }
+  }
+});
+
+
+test('a live transition cannot lose its cut handle through a one-sided property write or a split',async t=>{
+  const f=await fixture(t),id=f.asset.id;
+  f.apply([add(id,'a',{duration:24}),add(id,'b',{start:24,sourceIn:24})]);
+  const joined=f.apply(precisionPlan(f.get(),'a','transition').build(12).ops);
+  const split=(atFrame)=>({op:'split',id:'a',atFrame,newId:'inside'});
+  assert.throws(()=>f.apply([split(21)]),/剪点|硬切/);
+  assert.throws(()=>f.apply([{op:'update',id:'b',changes:{transition:null}}]),/剪点|硬切/);
+  assert.throws(()=>f.apply([{op:'remove',id:'b'}]),/硬切/);
+  assert.throws(()=>f.apply([{op:'update',id:'b',changes:{cutPair:null,transition:null}}]),/硬切/);
+  let p=f.apply([split(6)]);
+  assert.equal(clip(p,'b').cutPair.left,'inside');
+  assert.ok(precisionPlan(p,'b','transition','start').existing);
+  assert.deepEqual(f.undo().timeline,joined.timeline);
+  p=f.redo();assert.equal(clip(p,'b').cutPair.left,'inside');
+  p=f.apply([{op:'split',id:'b',atFrame:37,newId:'next'}]);
+  assert.ok(!clip(p,'next').cutPair);
+  f.apply([{op:'lock',id:'b',locked:true}]);
+  assert.throws(()=>f.apply([{op:'split',id:'inside',atFrame:12,newId:'fail'}]),/锁/);
+  assert.throws(()=>precisionPlan(f.get(),'inside','transition'),/锁/);
 });

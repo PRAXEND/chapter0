@@ -18,7 +18,7 @@ function identity(p,pictureOnly){
         const {volume,...visual}=clip.envelope;
         if(Object.keys(visual).some(k=>k!=='offset'))clip.envelope=visual;else delete clip.envelope;
       }
-      for(const key of ['muted','gain','busPan','busCompression','audioAdjust','ducking'])delete clip[key];
+      for(const key of ['muted','gain','busPan','busCompression','audioAdjust','ducking','pairFades','cutPair','syncTake'])delete clip[key];
     }
     return clip;
   });

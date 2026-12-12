@@ -1,6 +1,6 @@
 import {sourceAt,localAtSource} from './clip-automation.js';
-import {activePair,pairedAt,soundShape,fadeCommands,reopenPair} from './paired-cut.js';
-import {laneOf,groupOf,isLocked} from './tracks.js';
+import {pairedAt,soundShape,reopenPair} from './paired-cut.js';
+import {activePair,laneOf,groupOf,isLocked} from './tracks.js';
 import {escapeText,sheet} from './track-panel.js';
 
 const end=c=>c.start+c.duration;
@@ -75,8 +75,6 @@ export function precisionPlan(p,id,kind,edge='end'){
     for(const c of [a,b]){
       check(['music','narration'].includes(c.track)&&media(c)?.hasAudio,'请先分离音频，选择同一音轨的两段声音。');
       check(!c.muted&&!c.speechGroup,'请先恢复声音或解除语句绑定。');
-      check(!c.audioAdjust?.offsetFrames&&(!c.audioAdjust?.totalFrames||c.audioAdjust.totalFrames===c.duration),
-        '声音保留了原淡化时钟，请先重设淡入淡出。');
     }
     const pre=Math.max(0,Math.min(head,leftRoom)),post=Math.max(0,Math.min(tail,rightRoom)),max=Math.min(fps*5,pre+post);
     check(max>0,'两侧原片均无余量，请先修剪原片。');
@@ -86,7 +84,7 @@ export function precisionPlan(p,id,kind,edge='end'){
       const ops=[];
       if(after)ops.push(trim(a,'end',at+after));
       if(before)ops.push(trim(b,'start',at-before));
-      ops.push(...fadeCommands(a,b,n,fps,type),update(b,{cutPair:{kind,left:a.id,pre:before,post:after,shape:type}}));
+      ops.push(update(b,{cutPair:{kind,left:a.id,pre:before,post:after,shape:type}}));
       return {ops,cut:at,overlap:[before,after],samples:[sample(a,at+after-1,'前段尾音'),sample(b,at-before,'后段起音')]};
     }};
   }
@@ -108,7 +106,6 @@ export function precisionPlan(p,id,kind,edge='end'){
       // A split normally preserves a shared stacking key. An explicit transition
       // needs a new foreground origin at the incoming shot, including after trims.
       const shape=withAudio?sound:null;
-      if(shape)ops.push(...fadeCommands(a,b,n,fps,shape));
       ops.push(update(b,{transition:{type,duration:n},stackOrigin:null,
         cutPair:{kind,left:a.id,pre:before,post:after,...shape&&{shape}}}));
       return {samples:[sample(a,at+after-1,'左镜末帧'),sample(b,at-before,'右镜首帧')],ops,cut:at,overlap:[before,after]};
@@ -180,7 +177,7 @@ export function precisionEditor({p,commit,signal},id,kind,format,initial={}){
           if(!delta.value)throw Error('请输入帧数。');
           const {samples,ops,cut,overlap}=plan.build(Number(delta.value),type?.value,pairedAudio?.checked);
           watch.disabled=save.disabled=!ops.length;scrub.value=delta.value;
-          note.textContent=measure=plan.existing&&Number(delta.value)===0?'确认后还原硬切 · '+format(cut):(cut!=null?'剪点 '+format(cut)+'　':'')+(overlap?'向前 '+overlap[0]+' 帧 · 向后 '+overlap[1]+' 帧':'范围 '+plan.min+' 至 '+plan.max+' 帧');
+          note.textContent=measure=plan.existing&&Number(delta.value)===0?'确认后还原硬切 · '+format(cut)+(plan.reason?'　'+plan.reason:''):(cut!=null?'剪点 '+format(cut)+'　':'')+(overlap?'向前 '+overlap[0]+' 帧 · 向后 '+overlap[1]+' 帧':'范围 '+plan.min+' 至 '+plan.max+' 帧');
           timer=setTimeout(()=>{
             if(!f.isConnected)return;
             figures.innerHTML=samples.map(([k,n,label])=>{

@@ -10,13 +10,13 @@ import {layerPlan,layerRange} from './effect-plans.js';
 import {colorRoom} from './color-room.js';
 import {maskEditor} from './mask-editor.js';
 import {envelopeEditor} from './envelope-editor.js';
-import {activePair,pairedAt} from './paired-cut.js';
+import {pairedAt} from './paired-cut.js';
 import {precisionEditor,transitions} from './precision.js';
 import {displayOptions} from './workspace.js';
 import {speedRoom} from './speed-room.js';
 import {canvasRoom} from './canvas-room.js';
 import {graphicRoom} from './graphic-room.js';
-import {lanesOf,laneOf,groupsOf,activeClips,isLocked,targetLane,linkedIds,groupSelection,timelineRows,dropLane} from './tracks.js';
+import {activePair,lanesOf,laneOf,groupsOf,activeClips,isLocked,targetLane,linkedIds,groupSelection,timelineRows,dropLane} from './tracks.js';
 import {laneHead,laneEditor,markerEditor,groupEditor} from './track-panel.js';
 import {icon,assetMime,editRange,wavePainter} from './desk.js';
 import {sourceAt,localAtSource} from './clip-automation.js';
@@ -625,6 +625,10 @@ export function timelineView({record,root,p,view,title,seek,select,commit,action
       for(const k of copied){
         k.id=mapping.get(k.id);if(Number.isFinite(k.actionFrame))k.actionFrame+=view.frame-origin;
         k.start+=view.frame-origin;k.locked=false;delete k.stackOrigin;delete k.soundBinding;
+        if(k.cutPair){
+          if(mapping.has(k.cutPair.left))k.cutPair.left=mapping.get(k.cutPair.left);
+          else delete k.cutPair;
+        }
         if(k.speechGroup)k.speechGroup=mapping.get(k.speechGroup)||k.id;
       }
       const groups=(view.clipboardGroups||[]).map(g=>({...g,id:crypto.randomUUID(),members:g.members.map(k=>mapping.get(k))}));

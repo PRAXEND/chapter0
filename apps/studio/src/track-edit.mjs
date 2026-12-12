@@ -2,7 +2,7 @@ import {copyAttributes} from '../www/library-tools.js';
 import {validateAdjustments} from '../www/adjustments.js';
 import {randomUUID} from 'node:crypto';
 import {isDeepStrictEqual as same} from 'node:util';
-import {syncPairs,lanesOf,roles,laneOf,laneFor,groupsOf,audioRole,stockLanes,activeClips} from '../www/tracks.js';
+import {activePair,isLocked,syncPairs,lanesOf,roles,laneOf,laneFor,groupsOf,audioRole,stockLanes,activeClips} from '../www/tracks.js';
 
 const fail=(s,status=422)=>{throw Object.assign(Error(s),{status});};
 const check=(ok,s)=>{if(!ok)fail(s);};
@@ -73,6 +73,14 @@ export function checkLayout(p){
     check(index.get(laneOf(c))?.role===c.track,'片段的目标轨道与用途不匹配。');
     check(!['busPan','busCompression','laneOrder'].some(k=>Object.hasOwn(c,k)),'轨道参数只允许在混音台或轨道上调整。');
     clips.set(c.id,c);
+  }
+  const prior=new Set();
+  for(const c of t.clips)if(c.cutPair!=null){
+    const link=c.cutPair;
+    check(exact(link,['kind','left','pre','post','shape'])&&activePair(clips.get(link.left),c)&&
+      !prior.has(link.left)&&link.pre+link.post<=5*p.profile.fps&&(!Object.hasOwn(link,'shape')||['tri','qsin'].includes(link.shape)),
+      '此操作会拆开双片剪点。请先用剪点手柄还原硬切。');
+    prior.add(link.left);
   }
   const members=new Set();
   for(const g of entries(t.groups??[],10000)){
@@ -187,14 +195,15 @@ export function changeLayout(p,cmd,actor){
 // Extract only timing fields. Other inspector changes are private to the side
 // that was edited, e.g. a gain must never be pasted onto the muted picture.
 const clocks=['sourceIn','duration','timeMap','sampleWindow','speed'];
-function pairOperation(cmd,live){
+function pairOperation(cmd,live,actor){
   if(['time-map','speed','trim','split'].includes(cmd.op))return cmd;
   const clip=live.get(cmd.id);
-  if(!clip&&cmd.op==='move'&&!cmd.individual)return cmd;
+  const independent=cmd.individual===true&&actor==='user';
+  if(cmd.op==='move'&&!independent)return {op:'move',id:cmd.id,start:cmd.start};
   if(cmd.op!=='update'||!cmd.changes)return;
   if(cmd.changes.assetId!==undefined&&clip?.assetId!==cmd.changes.assetId)
     return {op:'replace-source',id:cmd.id};
-  const keys=clip?clocks:[...clocks,'start'],changes={};
+  const keys=independent?clocks:[...clocks,'start'],changes={};
   for(const key of keys)if(Object.hasOwn(cmd.changes,key))changes[key]=cmd.changes[key];
   if(Object.keys(changes).length)return {op:'update',id:cmd.id,changes};
 }
@@ -230,7 +239,7 @@ export function linkedMoves(p,commands,actor){
   for(const [order,cmd] of commands.entries()){
     if(!cmd)continue;
     if(cmd.op==='ungroup')removed.add(cmd.id);
-    const op=pairOperation(cmd,live);
+    const op=pairOperation(cmd,live,actor);
     if(op){
       if(!retime.has(cmd.id))retime.set(cmd.id,[]);
       retime.get(cmd.id).push({cmd:op,order});
@@ -242,12 +251,14 @@ export function linkedMoves(p,commands,actor){
   }
   for(const group of groupsOf(p)){
     if(removed.has(group.id))continue;
-    if(retime.size)mirrorTiming(syncPairs(p,group,live),retime,extras);
+    const pairs=retime.size?syncPairs(p,group,live):[];
+    mirrorTiming(pairs,retime,extras);
+    const mirrored=new Set(pairs.filter(([a,b])=>edits.has(a)||edits.has(b)).flat());
     const deltas=group.members.filter(k=>edits.has(k)).map(k=>edits.get(k));
     if(!deltas.length)continue;
     if(!deltas.every(n=>n===deltas[0]))fail('关联片段应按相同距离移动，若要单独调整请先解除关联。');
     if(!deltas[0])continue;
-    for(const id of group.members)if(!edits.has(id)&&!manual.has(id)&&live.has(id))
+    for(const id of group.members)if(!edits.has(id)&&!manual.has(id)&&!mirrored.has(id)&&live.has(id))
       result.push({op:'move',id,start:live.get(id).start+deltas[0]});
   }
   // Mirror time edits in the same order, including references to the newly
@@ -290,6 +301,22 @@ export function protectTracks(before,p,actor='user'){
   }
   // Also run after implicit sound regeneration and on history replay.
   const old=new Map(before.clips.map(c=>[c.id,c])),now=new Map(p.timeline.clips.map(c=>[c.id,c]));
+  for(const b of now.values()){
+    const left=b.cutPair?.left;
+    if(left&&old.has(left)&&!same(old.get(b.id)?.cutPair,b.cutPair)&&isLocked({timeline:before},old.get(left)))
+      fail('请先解锁相邻镜头或声音。',409);
+  }
+  for(const b of before.clips){
+    const link=b.cutPair;if(!link)continue;
+    const oldA=old.get(link.left),a=now.get(link.left),next=now.get(b.id);
+    if(!next&&!a)continue;
+    if(!next||!a&&!activePair(now.get(next.cutPair?.left),next))fail('请先还原硬切，再单独移除转场一侧。',409);
+    const pairChanged=!same(link,next.cutPair)||link.kind==='transition'&&!same(b.transition,next.transition);
+    if(!pairChanged)continue;
+    if(isLocked({timeline:before},oldA)||isLocked({timeline:before},b))fail('请先解锁剪点两侧的片段和轨道。',409);
+    if(!next.cutPair&&(a.start+a.duration!==next.start||link.kind==='transition'&&next.transition))
+      fail('请从双片剪点还原硬切。',409);
+  }
   const locked=new Set(lanesOf({timeline:before}).filter(l=>l.locked).map(l=>l.id));
   const remaining=new Set(lanesOf(p).filter(l=>l.locked).map(l=>l.id));
   for(const id of locked){
