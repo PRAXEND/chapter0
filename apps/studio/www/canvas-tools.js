@@ -59,8 +59,38 @@ export function canvasChanges(p,frame,windows){
     const {x,y,width,height}=viewport;
     viewportRect(viewport,stage);
     const fullScreen=x===0&&y===0&&width===1&&height===1;
-    return {op:'update',id,changes:{viewport:fullScreen?null:{x,y,width,height},fit}};
+    return {op:'update',id,changes:{viewport:fullScreen?null:{x,y,width,height},...(!c.framing&&{fit})}};
   });
+}
+export function overlapBounds(layers){
+  const start=Math.max(...layers.map(c=>c.start)),end=Math.min(...layers.map(c=>c.start+c.duration));
+  return {start,end,partial:layers.some(c=>c.start!==start||c.start+c.duration!==end)};
+}
+
+// Restrict layout to the common visible interval. Split from the tail so
+// earlier cuts keep the original ID. Standard clip edits preserve source,
+// transition, group membership and the underlying gain/time envelopes.
+export function applyCanvas(p,frame,windows,overlapOnly=true){
+  const edits=canvasChanges(p,frame,windows);
+  if(!overlapOnly)return edits;
+  const layers=canvasLayers(p,frame),{start,end,partial}=overlapBounds(layers);
+  if(!partial)return edits;
+  const plan=[];
+  for(const edit of edits){
+    const c=layers.find(c=>c.id===edit.id);
+    if(c.start<start||c.start+c.duration>end){
+      if(p.timeline.clips.some(k=>k.soundBinding?.ownerId===c.id))
+        throw Error('镜头带有绑定音效。请改用整段构图，或先将音效分离。');
+      if(c.start+c.duration>end)plan.push({op:'split',id:c.id,newId:crypto.randomUUID(),atFrame:end});
+      if(c.start<start){
+        const mid=crypto.randomUUID();
+        plan.push({op:'split',id:c.id,newId:mid,atFrame:start});
+        edit.id=mid;
+      }
+    }
+    plan.push(edit);
+  }
+  return plan;
 }
 const half=(x,y,width,height)=>({x,y,width,height});
 export const positions={

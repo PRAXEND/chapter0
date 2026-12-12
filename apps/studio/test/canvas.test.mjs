@@ -7,7 +7,7 @@ import {execFileSync} from 'node:child_process';
 import {startStudio} from '../src/server.mjs';
 import {renderProjectFrame} from '../src/media.mjs';
 import {requiredTool,ffBase} from '../src/media-runtime.mjs';
-import {positions,tiling,viewportRect,canvasLayers,canvasChanges,resizeWindow} from '../www/canvas-tools.js';
+import {positions,tiling,viewportRect,canvasLayers,canvasChanges,resizeWindow,applyCanvas,overlapBounds} from '../www/canvas-tools.js';
 
 test('free resize, ratio handles, edge constraints, snap and all 2–9 pane walls cover the chroma grid',()=>{
   const r=positions.topLeft[1],h=resizeWindow(r,'se',.15,.01,{ratio:true});
@@ -68,7 +68,33 @@ test('layout editor moves unlocked shots only, preview and saved split frame mee
   }
   assert.equal((await api(body)).status,409);
   const back=store.undo(p.id,final.revision);assert.deepEqual(back.timeline,edit.timeline);
-  const locked=store.apply(p.id,back.revision,[{op:'lane-update',id:'video',changes:{locked:true}}]);
+  const partial=store.apply(p.id,back.revision,[
+    {op:'update',id:'blue',changes:{duration:60*24,fit:'contain',framing:{from:{x:.5,y:.5,zoom:1.06}}}},
+    {op:'update',id:'red',changes:{start:20*24,duration:4*24}},
+  ]);
+  const active=21*24;
+  assert.deepEqual(overlapBounds(canvasLayers(partial,active)),{start:480,end:576,partial:true});
+  const whole=applyCanvas(partial,active,windows,false);
+  assert.equal(whole.length,2);
+  assert.equal(whole.find(x=>x.id==='blue').changes.fit,undefined,'an animated shot cannot silently change its fit');
+  const plan=applyCanvas(partial,active,windows);
+  assert.equal(plan.length,4);
+  const limited=store.apply(p.id,partial.revision,plan);
+  assert.equal(limited.timeline.clips.length,4);
+  assert.deepEqual(limited.timeline.clips.filter(k=>k.assetId===ops[1].clip.assetId).map(c=>[c.start,c.duration,!!c.viewport]),
+    [[0,480,false],[480,96,true],[576,864,false]]);
+  for(const frame of [479,480,575,576]){
+    const target=path.join(root,'test-'+frame+'.jpg');
+    await renderProjectFrame(limited,{directory:root,output:target,frame});
+    const rgb=run('-i',target,'-pix_fmt','rgb24','-f','rawvideo','-');
+    const pixel=x=>(90*322+x)*3;
+    assert.ok(rgb[pixel(30)+(frame>=480&&frame<576?0:2)]>180,'unexpected left color at '+frame);
+    assert.ok(rgb[pixel(258)+2]>180,'unexpected right color at '+frame);
+  }
+  const restore=store.undo(p.id,limited.revision);
+  assert.deepEqual(restore.timeline,partial.timeline);
+  const unlocked=store.undo(p.id,restore.revision);
+  const locked=store.apply(p.id,unlocked.revision,[{op:'lane-update',id:'video',changes:{locked:true}}]);
   assert.throws(()=>canvasChanges(locked,9,windows),/解锁/);
   assert.equal((await api({...body,baseRevision:locked.revision})).status,422);
 });

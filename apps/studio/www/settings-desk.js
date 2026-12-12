@@ -1,3 +1,4 @@
+import {remainingMusic} from './control-state.js';
 import {icon} from './desk.js';
 import {escapeText as esc} from './track-panel.js';
 
@@ -84,7 +85,9 @@ export function settingsDesk(p,voices,{btn,select,check,field,input,area,pageHea
             note('使用第三方服务可能产生费用。保存授权和预算后，点击生成才会提交配乐任务。')+
             check('cloud','为本工程启用第三方原创配乐',t.cloudEnabled)+
             field('云端配乐总时长预算（秒）',input('budget',t.cloudBudget,'number','min="0" step="1"'))+
-            segment('生成原创配乐')+field('曲风与用途',area('music-prompt','',2))+
+            segment('生成原创配乐')+
+            note(t.cloudEnabled?'已保存 '+Number(t.cloudBudget)+' 秒预算 · 当前可用 '+remainingMusic(p)+' 秒，待核实的请求已预留时长。':'本工程尚未授权云配乐。')+
+            field('曲风与用途',area('music-prompt','',2))+
             grid(field('时长（秒）',input('music-length',15,'number','min="3" max="600"')),btn('compose-music','从云端生成并导入'))+
             (p.musicReceipts||[]).map(receipt).join(''))}
         </div>

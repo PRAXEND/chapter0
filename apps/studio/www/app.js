@@ -9,7 +9,7 @@ import {switchAngle} from './angles.js';
 import {presetType} from './library-tools.js';
 import {parseCaptions} from './captions.js';
 import {icon,adjustmentPanel,readAdjustments,refreshAdjustments,bindWorkspace,showPane,mediaShelf,addMedia,placeMedia,separateAudio} from './desk.js';
-import {actionGate,activeJob,formDrafts,syncControls} from './control-state.js';
+import {actionGate,activeJob,formDrafts,syncControls,musicOrderReason} from './control-state.js';
 import {motionCues,defaultMotionGeometry,motionGeometry,hasMotionText,contentStage} from './motion-clock.js';
 import {mountClipInspector} from './advanced-inspector.js';
 import {sourceAt,storyboardSourceRange} from './clip-automation.js';
@@ -1303,8 +1303,8 @@ async function runAction(act,id){
  case 'mark-action':{
     const v=el('source-preview');if(!v)throw Error('请打开视频素材。');await proj('/anchor',{baseRevision:p.revision,assetId:id,sourceFrame:Math.round(Math.max(0,v.currentTime-Number(v.dataset.origin||0))*frameRate()),label:val('event-label')});if(stillHere()&&dialogEpoch===nonce){dismiss();notice('已在原片登记动作帧');}return again();}
  case 'audition':{await runAction('settings-save');if(!stillHere())return;notice('正在本地生成试听');const a=await proj('/audition',{});if(!stillHere())return;display('音色试听',`<audio controls autoplay src="${aid(a.id)}"></audio>`);return;}
- case 'compose-music':{const prompt=val('music-prompt'),seconds=Number(val('music-length'));if(!p.settings.cloudEnabled)throw Error('请先保存项目云配乐授权和时长预算。');const key=JSON.stringify([p.id,prompt,seconds]),requestId=paidRequests.get(key)||crypto.randomUUID();paidRequests.set(key,requestId);
-   try{await proj('/cloud-music',{requestId,prompt,seconds});paidRequests.delete(key);}catch(e){if(e.status===400)paidRequests.delete(key);throw e;}notice('配乐已加入项目素材');return go(p.id,'assets');}
+ case 'compose-music':{const prompt=val('music-prompt'),seconds=Number(val('music-length'));const reason=musicOrderReason(p,document,s.system,drafts);if(reason)throw Error(reason);const key=JSON.stringify([p.id,prompt,seconds]),requestId=paidRequests.get(key)||crypto.randomUUID();paidRequests.set(key,requestId);
+   try{await proj('/cloud-music',{requestId,prompt,seconds,expectedBudget:p.settings.cloudBudget});paidRequests.delete(key);}catch(e){if(e.status===400)paidRequests.delete(key);throw e;}notice('配乐已加入项目素材');return go(p.id,'assets');}
  case 'reconcile':{
     const receipt=await proj('/music-receipt/'+urlPart(id));
     if(receipt.status==='done'){notice('已按文件指纹找回这次生成的配乐。');return again();}

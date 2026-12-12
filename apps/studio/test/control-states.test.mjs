@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {actionGate,dependencies,durationProblem,jobReason} from '../www/control-state.js';
+import {actionGate,dependencies,durationProblem,jobReason,musicOrderReason,remainingMusic} from '../www/control-state.js';
 import {storyboardSourceRange} from '../www/clip-automation.js';
 
 test('viewing a fact source uses the stored source seconds at the project frame rate',()=>{
@@ -41,4 +41,18 @@ test('timeline, render, steering, stopped progress and a stale manual plan expos
 test('valid time bounds and scripts with attachments remain usable without unnecessary required values',()=>{
   for(const values of [[0,8,2],['',-1,''],[12,6,''],[2,6,8],[2,6,1],[2,86501,4]])assert.ok(durationProblem(...values));
   for(const values of [['','',''],[2,'',5],['',5,3],[2,5,''],[2,5,2]])assert.equal(durationProblem(...values),'');
+});
+
+test('unsaved lower limits suppress cloud orders before the action and at dispatch',()=>{
+  const p={settings:{cloudEnabled:true,cloudBudget:300},musicReceipts:[{status:'done',seconds:240},{status:'rejected',seconds:30}]};
+  const fields={cloud:{checked:true},budget:{value:'10'},'music-prompt':{value:'instrumental'},'music-length':{value:'60'}};
+  const doc={getElementById:id=>fields[id]};
+  assert.equal(remainingMusic(p),60);
+  assert.match(musicOrderReason(p,doc),/先保存/);
+  fields.budget.value='300';assert.equal(musicOrderReason(p,doc),'');
+  assert.match(musicOrderReason(p,doc,null,{changed:n=>n===fields.cloud}),/先保存/);
+  fields['music-length'].value='61';
+  assert.match(musicOrderReason(p,doc),/不足/);
+  p.musicReceipts.push({status:'unknown',seconds:28});
+  assert.equal(remainingMusic(p),32);assert.match(musicOrderReason(p,doc),/回执/);
 });

@@ -3,7 +3,7 @@ import {sheet,escapeText as esc} from './track-panel.js';
 import {graphicStage} from './graphic-layer.js';
 import {laneFor} from './tracks.js';
 import {icon} from './desk.js';
-import {canvasChanges,canvasLayers,clamp,resizeWindow,positions,tiling,full,viewportRect} from './canvas-tools.js';
+import {applyCanvas,overlapBounds,canvasLayers,clamp,resizeWindow,positions,tiling,full,viewportRect} from './canvas-tools.js';
 
 const fields={x:'左边距',y:'上边距',width:'宽度',height:'高度'};
 const pct=v=>Math.round(v*10000)/100;
@@ -46,9 +46,12 @@ export function canvasRoom({p,view,commit,signal},selected,format){
   let current=layers.find(c=>c.id===selected?.id&&!c.locked)||layers.find(c=>!c.locked);
   let surface,observer,drag,snap=true,grid=true,hidden=false,ratio=true;
   const item=()=>items.get(current.id);
-  const d=sheet({title:'构图与分屏 · '+format(frame),signal,content:board(layers.length),confirm:'应用构图',
-    submit:async()=>{
-      const changes=canvasChanges(p,frame,windows());
+  const {start,end,partial}=overlapBounds(layers);
+  const extra=partial?`<label class="desk-toggle layout-scope"><input name="overlap" type="checkbox" checked>
+    <span>仅改重叠段 <output data-bounds></output></span></label>`:'';
+  const d=sheet({title:'构图与分屏 · '+format(frame),signal,content:board(layers.length),confirm:'应用构图',extra,
+    submit:async f=>{
+      const changes=applyCanvas(p,frame,windows(),!!f.elements.overlap?.checked);
       if(changes.length)await commit(changes,p.revision);
     },
     init:f=>{
@@ -63,7 +66,15 @@ export function canvasRoom({p,view,commit,signal},selected,format){
       }).join('');
       const unlocked=layers.filter(c=>!c.locked);
       for(const n of f.querySelectorAll('[data-tile]'))n.disabled=unlocked.length<2||unlocked.length>(n.dataset.tile==='inset'?5:9)||unlocked.length!==layers.length;
+      function scope(){
+        const changed=windows();
+        q('button.primary').disabled=!changed.length;
+        if(!partial)return;
+        q('[data-bounds]').textContent=f.elements.overlap.checked?format(start)+' – '+format(end-1)+' · 自动分割':'所有改动覆盖各自完整镜头';
+      }
+      if(partial)f.elements.overlap.onchange=scope;
       function preview(){
+        scope();
         surface.show({windows:windows()},110);
       }
       function outline(){
@@ -83,9 +94,12 @@ export function canvasRoom({p,view,commit,signal},selected,format){
         key('hide').textContent=hidden?'显示手柄':'隐藏手柄';
         key('ratio').textContent=ratio?'等比缩放':'自由缩放';
         f.elements.fit.value=item().fit;
+        f.elements.fit.disabled=!!current.framing;
+        f.elements.fit.title=current.framing?'当前的取景轨迹控制裁切方式。':'';
+        scope();
         for(const k of Object.keys(fields))f.elements[k].value=pct(item().viewport[k]);
         const hasTop=layers.slice(0,layers.indexOf(current)).some(c=>{const r=items.get(c.id).viewport;return r.width===1&&r.height===1;});
-        hint.textContent=layers.length===1?'叠放多个镜头后可一键分屏。按 Shift 临时切换等比，按 Option 暂停吸附。':
+        hint.textContent=current.framing?'当前镜头已有取景轨迹。保留原取景，仍可移动和缩放窗口。':layers.length===1?'叠放多个镜头后可一键分屏。按 Shift 临时切换等比，按 Option 暂停吸附。':
           unlocked.length!==layers.length?'部分画面已锁定，批量布局暂不可用。':hasTop?'前景可能挡住当前镜头。先缩小上方画面，或选择一组排布方式。':
           '拖动窗口和边缘。按 Shift 临时切换等比，按 Option 暂停吸附。';
         if(refresh)preview();
@@ -114,9 +128,9 @@ export function canvasRoom({p,view,commit,signal},selected,format){
         const b=e.target.closest('button');if(!b||b.disabled)return;
         const {grid:opt,paneIndex,rect,tile}=b.dataset;
         if(paneIndex!=null){current=layers[Number(paneIndex)];hidden=false;paint(false);return;}
-        if(rect){item().fit='cover';hidden=false;update({...positions[rect][1]});return;}
+        if(rect){if(!current.framing)item().fit='cover';hidden=false;update({...positions[rect][1]});return;}
         if(tile){
-          tiling(tile,unlocked.length).forEach((r,i)=>Object.assign(items.get(unlocked[i].id),{viewport:r,fit:'cover'}));
+          tiling(tile,unlocked.length).forEach((r,i)=>Object.assign(items.get(unlocked[i].id),{viewport:r,...(!unlocked[i].framing&&{fit:'cover'})}));
           hidden=false;paint();return;
         }
         if(!opt)return;
@@ -144,8 +158,8 @@ export function canvasRoom({p,view,commit,signal},selected,format){
         const handle=e.target.closest('[data-size]')?.dataset.size;
         if(!handle){
           const b=overlay.getBoundingClientRect(),x=(e.clientX-b.x)/b.width,y=(e.clientY-b.y)/b.height;
-          const next=unlocked.find(c=>{const r=items.get(c.id).viewport;return r.x<=x&&r.x+r.width>=x&&r.y<=y&&r.y+r.height>=y;});
-          if(!next)return;
+          const next=layers.find(c=>{const r=items.get(c.id).viewport;return r.x<=x&&r.x+r.width>=x&&r.y<=y&&r.y+r.height>=y;});
+          if(!next||next.locked)return;
           current=next;paint(false);
         }
         const other=layers.filter(c=>c!==current).map(c=>items.get(c.id).viewport);

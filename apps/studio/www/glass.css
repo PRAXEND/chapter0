@@ -1621,3 +1621,8 @@ dialog.editor-sheet.export-room {width:890px;max-width:95vw;max-height:94dvh}
  .ramp-desk {gap:7px}
  .editor-sheet:has(.speed-desk) form {gap:8px}
 }
+
+.editor-sheet .layout-scope {display:flex;align-items:center;gap:7px;cursor:pointer;margin:0;padding:0;flex:0 1 auto}
+.editor-sheet .layout-scope output {display:inline-block;color:var(--muted);font:11px ui-monospace,monospace;margin-inline-start:7px}
+.editor-sheet .layout-scope:has(input:not(:checked)) output {color:var(--attention)}
+@media(max-width:850px){.editor-sheet .layout-scope output{display:block;margin:2px 0 0}}

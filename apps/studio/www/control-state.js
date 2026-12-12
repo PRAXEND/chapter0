@@ -140,6 +140,24 @@ export function jobReason(action,{jobs=[],hasClips=false,message='',approvalRevi
   return '';
 }
 
+export function remainingMusic(p){
+  const used=(p?.musicReceipts||[]).filter(r=>r.status!=='rejected').reduce((n,r)=>n+r.seconds,0);
+  return Math.max(0,Number(p?.settings?.cloudBudget||0)-used);
+}
+
+export function musicOrderReason(p,doc,system,drafts){
+  const by=id=>doc.getElementById(id);
+  const cloud=by('cloud'),budget=by('budget'),seconds=Number(by('music-length')?.value);
+  if(!cloud?.checked||!p?.settings?.cloudEnabled)return '先开启并保存本项目云配乐授权。';
+  if(!budget?.value?.trim()||Number(budget.value)!==p.settings.cloudBudget||drafts?.changed(cloud)||drafts?.changed(budget))
+    return '云配乐授权或预算已修改，请先保存工程设置。';
+  if(p.musicReceipts?.some(r=>['sent','unknown'].includes(r.status)))return '先核对已有云配乐回执。';
+  if(system?.cloudMusic===false)return '先在本机与账号中连接云配乐账号。';
+  if(!by('music-prompt')?.value?.trim())return '填写本次曲风与用途。';
+  if(!Number.isInteger(seconds)||seconds<3||seconds>600)return '曲长须为 3 至 600 整秒。';
+  return seconds>remainingMusic(p)?'剩余已保存预算不足。':'';
+}
+
 export function syncControls({doc,project:p,jobs=[],selected,gate,scope,files=[],mode,style,system,frame=0,drafts,clicked}){
   const by=id=>doc.getElementById(id),v=id=>by(id)?.value?.trim()||'',on=id=>Boolean(by(id)?.checked);
   const native=(node,reason)=>{
@@ -183,14 +201,13 @@ export function syncControls({doc,project:p,jobs=[],selected,gate,scope,files=[]
   const active=activeJob(jobs);
   const changedVoice=v('voice-mode'),cloneReady=v('voice-reference')&&v('reference-text')&&on('consent');
   const needClone='选择已授权的参考录音，填写准确原文并确认授权。';
-  const requestState=p?.musicReceipts||[];
   const reasons={
     'create':!v('new-title')&&!v('brief')&&!v('script')&&!files.length?'填写选题、脚本或选择本地素材。':'',
     'settings-save':durationProblem(v('set-min'),v('set-max'),v('target-length')),
     'use-voice':!v('saved-voice')?'先选择已登记的音色。':'',
     'enroll-voice':!cloneReady||!v('voice-label')?needClone+' 填写音色名称。':'',
     'audition':changedVoice==='clone'&&!cloneReady?needClone:changedVoice==='import'&&!v('narration')?'选择导入的录音。':changedVoice==='original'&&!p?.assets.some(a=>a.hasAudio||a.kind==='audio')?'工程需要可试听的原录音。':'',
-    'compose-music':!on('cloud')||!p?.settings?.cloudEnabled?'先开启并保存本项目云配乐授权。':requestState.some(r=>['sent','unknown'].includes(r.status))?'先核对已有云配乐回执。':system&&system.cloudMusic===false?'先在本机与账号中连接云配乐账号。':!v('music-prompt')?'填写本次曲风与用途。':!Number.isInteger(Number(v('music-length')))||Number(v('music-length'))<3||Number(v('music-length'))>600?'曲长须为 3 至 600 整秒。':Number(v('music-length'))>Number(p?.settings?.cloudBudget||0)-requestState.filter(r=>['done','charged'].includes(r.status)).reduce((n,r)=>n+r.seconds,0)?'剩余已保存预算不足。':'',
+    'compose-music':musicOrderReason(p,doc,system,drafts),
     'add-url':!/^https?:\/\/[^\s/]+/i.test(v('asset-url'))?'填写公开的 HTTP 或 HTTPS 文件直链。':'',
     'search-assets':!v('asset-query')?'输入要查找的录像。':'',
     'pick-assets':!by('source-choices')?.querySelector('input[id^="pick-"]:checked')?'先勾选要导入的素材。':'',

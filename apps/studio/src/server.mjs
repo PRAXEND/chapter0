@@ -1,5 +1,6 @@
 import {maxCube} from './color-grade.mjs';
 import {validateMask} from '../www/clip-automation.js';
+import {gradeDiagnostic} from './grade-diagnostic.mjs';
 import {compositionOrder,visiblePanes} from './viewport.mjs';
 import {activeClips,isLocked} from '../www/tracks.js';
 import {sourceAt,curveEdit} from '../www/clip-automation.js';
@@ -361,7 +362,12 @@ export async function startStudio({root=defaultRoot(),port=0,legacyRoot,dependen
               if(Object.hasOwn(b,'mask'))c.mask=b.mask;
               try{validateMask(c.mask);validateAdjustments(c,p.assets.find(a=>a.id===c.assetId));}catch(e){throw fault(e.message);}
             }
-            const still=await drafts.still(p,b.frame,signal);
+            let preview=p;
+            if(action==='adjust-frame'&&b.inspectGrade!=null){
+              try{preview=gradeDiagnostic(p,b.clipId,b.frame,b.inspectGrade);}
+              catch(e){throw fault(e.message,422);}
+            }
+            const still=await drafts.still(preview,b.frame,signal);
             const bytes=await readFile(path.join(store.paths(id).cache,'drafts',still.name));
             if(store.get(id).revision!==p.revision)throw fault('工程已更改，请重试。',409);
             res.writeHead(200,{'Content-Type':'image/jpeg','Cache-Control':'no-store'});return res.end(bytes);

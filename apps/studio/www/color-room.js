@@ -133,10 +133,9 @@ export function colorRoom({p,view,commit,signal},clip){
       const show=()=>{
         toggle.textContent=compare?'查看调整后':'查看调整前';toggle.setAttribute('aria-pressed',String(compare));
         const preview=resolve();
-        if(picking)delete preview.look;
-        else if(matte&&preview.look?.qualifier)preview.look={qualifier:preview.look.qualifier,previewMatte:true};
+        const inspectGrade=picking?'sample':matte&&preview.look?.qualifier?'mask':undefined;
         ready=false;
-        surface.show(compare?{}:{pictureAdjust:preview});
+        surface.show(compare?{}:{pictureAdjust:preview,inspectGrade});
       };
       function graph(){
         const list=curves(),points=list.map((v,i)=>[9+55.5*i,135-126*v]);
@@ -159,8 +158,8 @@ export function colorRoom({p,view,commit,signal},clip){
         }
         image.classList.toggle('key-target',picking);
         f.querySelector('.key-strip').style.setProperty('--center',key.center/3.6+'%');
-        f.querySelector('[data-key-note]').textContent=picking?'点选合成画面取样。选区按基础校正后、套用 LUT 前的颜色计算。':
-          matte?'白色区域受调色影响。黑白选区仅用于预览。':
+        f.querySelector('[data-key-note]').textContent=picking?'从本层基础校正后的画面取色。上方图层、文字和本层 LUT 已暂时隐藏。':
+          matte?'白色为选中色域。此处暂不叠加空间蒙版和透明度。':
           look.qualifier?'选区已生效，预设、曲线、色轮和 LUT 会一起受限。':'在画面取色或拖动滑块建立二级选区。';
         fields.lut.value=look.lut||'';value('strength',look.strength??100);
         hsl.forEach((k,i)=>value(k,look.bands?.[band]?.[i]??0));

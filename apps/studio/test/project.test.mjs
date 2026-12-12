@@ -63,7 +63,8 @@ test('unknown or repeated paid requests cannot silently submit a second order',a
   const {store,p,file}=await fixture(t);store.configure(p.id,1,{settings:{cloudEnabled:true,cloudBudget:10}});
   let count=0;const music=createMusic(store,async()=>{count++;throw Error('response lost');});music.connect('test-only');
   const input={requestId:'test-receipt',prompt:'light strings',seconds:6};
-  await assert.rejects(music.compose(p.id,input),/response lost/);await assert.rejects(music.compose(p.id,input),/记录/);
+  await assert.rejects(music.compose(p.id,{...input,expectedBudget:8}),/预算已改变/);assert.equal(count,0);
+  await assert.rejects(music.compose(p.id,{...input,expectedBudget:10}),/response lost/);await assert.rejects(music.compose(p.id,input),/记录/);
   await assert.rejects(music.compose(p.id,{...input,requestId:'new-receipt'}),/待核实/);assert.equal(count,1);
   music.reconcile(p.id,{requestId:input.requestId,charged:true});await assert.rejects(music.compose(p.id,{...input,requestId:'new-receipt'}),/预算/);
  const asset=await store.addAsset(p.id,file,{requestId:input.requestId,provider:'ElevenLabs Music'});
