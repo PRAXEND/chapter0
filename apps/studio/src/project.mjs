@@ -1,3 +1,4 @@
+import {checkedPin,profileDefault,pinProfile,defaultCaption,stampOk} from './kit-style.mjs';
 import {validateFollow} from '../www/motion-anchor.js';
 import {route as checkRoute} from '../www/mix-routing.js';
 import {validateType} from '../www/type-design.js';
@@ -54,6 +55,7 @@ function profileOf(p = {}) {
   try{return {width,height,fps:clockRate(fps).fps};}catch{throw fault('画幅或帧率无效。');}
 }
 export function validateClip(clip,p) {
+  if(clip?.kitStamp!=null&&(!stampOk(clip.kitStamp)||!['effect','template'].includes(clip.kitStamp.kind)))throw fault('图层的模板或效果版本无效。');
   if(clip?.parentId!=null)checkId(clip.parentId);
   if(clip?.parentMotion!=null)throw fault('父图层的输出由时间线计算。');
   if(clip?.cameraAngles!=null){
@@ -197,6 +199,8 @@ export function createStore(root=defaultRoot(),{probeMedia,onRevision}={}) {
       const id=randomUUID(),dirs=paths(id);
       for(const dir of Object.values(dirs))mkdirSync(dir,{recursive:true,mode:0o700});
       const p={schema:1,id,...input,revision:1,assets:[],timeline:{clips:[]},createdAt:now(),updatedAt:now()};
+      const pin=profileDefault(db,style);
+      if(pin)pinProfile(p,pin);
       if(requestId)db.prepare('INSERT INTO project_requests VALUES(?,?,?)').run(requestId,id,fingerprint);
       return persist(p,true);
     });
@@ -319,7 +323,7 @@ export function createStore(root=defaultRoot(),{probeMedia,onRevision}={}) {
   }
   // Media copies are independent of source edits. No timeline, voice consent,
   // paid-task metadata or project-wide preferences follow a clip to a new cut.
-  async function reuseAssets(id,{from,baseRevision,sourceRevision,items},signal){
+  async function reuseAssets(id,{from,baseRevision,sourceRevision,items},signal,bank){
     const src=get(from),dest=get(id);
     if(id===from||!Array.isArray(items)||!items.length||items.length>1000||
        new Set(items.map(m=>m?.id)).size!==items.length)throw fault('请从另一工程选择不重复的原片。',422);
@@ -365,8 +369,13 @@ export function createStore(root=defaultRoot(),{probeMedia,onRevision}={}) {
       signal?.throwIfAborted();
       return mutate(id,baseRevision,p=>{
         if(get(from).revision!==sourceRevision)throw conflicts();
+        bank?.guard();
         if(!added.length)return false;
         p.assets.push(...added);
+        if(bank){
+          const items=added.map(a=>({id:a.id,...bank.catalogs.get(a.sha256)})).filter(k=>k.folder||k.tags?.length);
+          if(items.length){changeLayout(p,{op:'catalog',items},'user');checkLayout(p);}
+        }
       });
     }catch(error){
       const kept=new Set(get(id).assets.map(a=>a.path));
@@ -478,6 +487,7 @@ export function createStore(root=defaultRoot(),{probeMedia,onRevision}={}) {
         if(cmd.op==='update'&&(!cmd.changes||typeof cmd.changes!=='object'||Array.isArray(cmd.changes)))throw fault('请提供要修改的片段属性。');
         if(cmd.op==='update'&&(cmd.changes?.id!==undefined||cmd.changes?.locked!==undefined))throw fault('编号和锁定状态须单独修改。');
         const candidate=cmd.op==='add'?{...copy(cmd.clip),locked:false}:{...before,...copy(cmd.changes)};
+        if(cmd.op==='add')defaultCaption(p,candidate);
         if(before?.mask&&!candidate.mask&&candidate.envelope&&!Object.hasOwn(cmd.changes||{},'envelope')){
           const {maskX,maskY,...env}=candidate.envelope;
           if(Object.keys(env).some(k=>k!=='offset'))candidate.envelope=env;
@@ -577,7 +587,7 @@ export function createStore(root=defaultRoot(),{probeMedia,onRevision}={}) {
     if(!metadata||Object.keys(metadata).some(k=>!['storyboard','facts','directorNotes','styleAudio','pendingSequence','sequenceApproval'].includes(k)))throw fault('分镜事务元数据无效。');
     return apply(id,baseRevision,commands,actor,metadata);
   }
-  const immutable=new Set(['id','schema','profile','title','mode','settings','timeline','assets','style','script','brief','revision','createdAt','updatedAt','__proto__','constructor','prototype']);
+  const immutable=new Set(['id','schema','profile','title','mode','settings','timeline','assets','style','creativeProfile','script','brief','revision','createdAt','updatedAt','__proto__','constructor','prototype']);
   function setMeta(id,patch){
     if(!patch||Object.keys(patch).some(k=>immutable.has(k)))throw fault('工程内容必须使用版本编辑接口。');
     return mutate(id,undefined,p=>Object.assign(p,patch),false);
@@ -586,7 +596,11 @@ export function createStore(root=defaultRoot(),{probeMedia,onRevision}={}) {
     if(!Number.isInteger(base))throw conflicts();
     return mutate(id,base,p=>{
       for(const k of ['title','brief','script'])if(k in changes)p[k]=text(changes[k],k==='script'?160000:10000);
-      if('style' in changes)p.style=selectedStyle(changes.style);
+      if('style' in changes){
+        p.style=selectedStyle(changes.style);
+        if(p.creativeProfile?.spec.base.id!==p.style.id)delete p.creativeProfile;
+      }
+      if('creativeProfile' in changes)pinProfile(p,changes.creativeProfile);
       if(changes.publication){
         const {title,body,tags}=changes.publication;
         if(typeof title!=='string'||typeof body!=='string'||!Array.isArray(tags)||tags.some(t=>typeof t!=='string'))throw fault('请输入有效的发布标题、正文与话题。');
@@ -711,6 +725,7 @@ export function createStore(root=defaultRoot(),{probeMedia,onRevision}={}) {
         data.luts=list;
       }
       const p={...data,id,assets,revision:1,profile:profileOf(data.profile),settings:newSettings(data.mode,data.settings),createdAt:now(),updatedAt:now()};
+      if(p.creativeProfile)checkedPin(p.creativeProfile,p.style);
       checkLayout(p);
       for(const clip of p.timeline.clips)validateClip(clip,p);
       delete p.threadId;delete p.directorThreadStore;delete p.previousDirectorThreads;delete p.directorState;

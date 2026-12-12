@@ -1,3 +1,4 @@
+import {libraryPlan,librarySearch,libraryDraft,libraryReuse} from './creative-bank.mjs';
 import {alignAction,followLayer} from '../www/motion-anchor.js';
 import {listObservations} from './shot-evidence.mjs';
 import {reviewStrips,reviewChange,imageDelta,compareWindow} from './take-review.mjs';
@@ -150,8 +151,9 @@ async function fitPlan(ctx){
   const {c,samples}=await rhythm(ctx);
   return musicFit(ctx.p,c,samples,ctx.a);
 }
-const clipPlans={'motion.align':anchorPlan,'motion.follow':anchorPlan,'audio.fit':fitPlan,'picture.track':track,'motion.scene':scenePlan,'audio.rhythmEdit':rhythmPlan};
+const clipPlans={'library.apply':({store,p,a})=>libraryPlan(store,p,a),'motion.align':anchorPlan,'motion.follow':anchorPlan,'audio.fit':fitPlan,'picture.track':track,'motion.scene':scenePlan,'audio.rhythmEdit':rhythmPlan};
 const queries={
+  'library.search':({store,p,a})=>({data:librarySearch(store,p,a)}),
   'review.strip':reviewStrips,
   'review.compare':reviewChange,
   'audio.audit':async ctx=>({data:await auditMix(ctx.p,cache(ctx),ctx.a,ctx.signal,ctx.store)}),
@@ -213,6 +215,12 @@ function exportSummary(job){
   return {id,status,progress,current:typeof current==='number'?current:undefined,completed,count,revision,reviewed};
 }
 const executions={
+  'library.propose':({store,p,a})=>({data:{ref:libraryDraft(store,p,a),draft:true}}),
+  'library.reuse':async({store,p,a,signal})=>{
+    const saved=await libraryReuse(store,p,a,signal);
+    const known=new Set(p.assets.map(x=>x.sha256));
+    return {saved,data:{added:saved.assets.filter(k=>!known.has(k.sha256)).map(({id,sha256,kind})=>({id,sha256,kind}))}};
+  },
   'footage.note':sourceNote,
   'timeline.step':async({p,a,history})=>{
     check(history,'没有本次创作的撤销记录。');

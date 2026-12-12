@@ -85,7 +85,7 @@ export function forkData(p,title){
     if(Array.isArray(p[key]))evidence[key]=p[key].filter(row=>row&&(!row.assetId||ids.has(row.assetId)));
   }
   const music=attributedMusic({...p,assets});
-  return {schema,profile,mode,script,brief,style,timeline:kept,...music&&{styleAudio:{music}},...evidence,...luts&&{luts},title,settings,
+  return {schema,profile,mode,script,brief,style,...p.creativeProfile&&{creativeProfile:structuredClone(p.creativeProfile)},timeline:kept,...music&&{styleAudio:{music}},...evidence,...luts&&{luts},title,settings,
     forkedFrom:{id:p.id,revision:p.revision},...p.publication&&{publication:p.publication},
     assets:assets.map(a=>{
       // Rights and timeline provenance remain local. Never duplicate a voice

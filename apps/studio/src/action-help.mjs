@@ -34,7 +34,16 @@ const operations={
 const edit=(title,params,example,hint='',values)=>({type:'edit',title,params,example,hint,values});
 const read=(...args)=>({...edit(...args),type:'read'});
 const run=(...args)=>({...edit(...args),type:'run'});
+const ref={id:'kit-id',version:1,sha256:'from-library.search'};
 export const actionHelp={
+  'library.search':read('检索素材集、效果、模板、已选偏好和本片草稿','query kind ref offset count history id',
+    {kind:'template',query:'步骤'},'kind 为 template、effect、media 或 style。用返回的 id、version、sha256 组成 ref 再查询可编辑字段或原片指纹。history:true 查旧版本。关闭文字分享时不返回条目。'),
+  'library.propose':run('从选中图层提出本片专用模板或效果草稿','kind ids name cue channel previous',
+    {kind:'template',name:'分步揭示',ids,cue:3},'template 取 1–24 个图文层，cue 为相对动作帧。effect 用一个片段，可选 channel 为 video、text 或 sound。previous 只能是本片草稿 ref。后续项目是否沿用由用户决定。'),
+  'library.apply':edit('按指定版本展开为独立图层或应用效果','ref clipId start actionFrame duration values',
+    {ref,actionFrame:96,values:{'0.text':'抓取成功'}},'效果给 clipId。模板从 start 开始，或把 cue 对齐 actionFrame。duration 单位为工程帧。values 按 library.search 返回的 slots 名称填写。'),
+  'library.reuse':run('导入已关联的素材集原片并保留出处与标签','ref hashes',
+    {ref,hashes:['from-library.search']},'仅从已存入个人库的媒体按 SHA-256 取用。省略 hashes 复制整组。sourceScope=project 时只用本片原件。'),
   'review.strip':read('逐帧回看剪点、动作和动效落点','centers count source',{centers:[34,82],count:9},
     '中心帧 1–4 个，默认优先动作和剪点。每个窗口 2–16 个真实连续帧，附原片、动效、音效和旁白时钟。source 可用 timeline 或本轮已绑定的 candidate。'),
   'review.compare':read('局部改前改后同位置对比','revision frame count mode fromFrame toFrame',{frame:40,count:8,mode:'both'},

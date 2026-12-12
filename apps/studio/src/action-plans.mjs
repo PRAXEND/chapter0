@@ -53,7 +53,7 @@ export const projectClip = (c, shareText = true) =>
     [...clipFields, 'cutPair','syncTake','sampleWindow','soundBinding','speechGroup', 'speechCaptions', 'speechCue', 'alignmentMethod', 'cueTiming','templateRole','template','visualStage','role']
       .filter((k) => Object.hasOwn(c, k) && (shareText || k !== 'text'))
       .map((k) => [k, k==='soundBinding'?{ownerId:c.soundBinding?.ownerId}:k==='motion' && !shareText ? {...c.motion,props:Object.fromEntries(Object.entries(c.motion.props||{}).filter(([,value])=>typeof value!=='string'))} : c[k]])
-  ),...(c.style?{style:Object.fromEntries(Object.entries(c.style).filter(([key])=>['fontSize','color','fontFamily','backgroundColor','borderColor','strokeWidth','outlineColor','outlineWidth','bold','italic','letterSpacing',...typeKeys].includes(key)))}:{})});
+  ),...(shareText&&c.kitStamp?{kitStamp:c.kitStamp}:{}),...(c.style?{style:Object.fromEntries(Object.entries(c.style).filter(([key])=>['fontSize','color','fontFamily','backgroundColor','borderColor','strokeWidth','outlineColor','outlineWidth','bold','italic','letterSpacing',...typeKeys].includes(key)))}:{})});
 export function allowedCommands(commands, p) {
   if (!Array.isArray(commands) || !commands.length || commands.length > 600)
     throw new Error('局部编辑命令数量无效。');

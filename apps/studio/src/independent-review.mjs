@@ -190,6 +190,7 @@ function reviewPrompt(p, style, qa, plan, shareText) {
     },
     ...(shareText && {
       brief: plain(p.brief),
+      ...(p.creativeProfile&&{userStylePreferences:p.creativeProfile.spec.rules}),
       captionExcerpts: (outputView(p).timeline.clips || [])
         .filter(
           (c) =>

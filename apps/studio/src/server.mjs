@@ -59,6 +59,8 @@ import {streamFile,saveUpload,downloadPublic,contained} from '../../../plugins/v
 const here=path.dirname(fileURLToPath(import.meta.url));
 import {guideTopics} from '../www/guide-data.js';
 import {sequenceView} from './sequence-source.mjs';
+import {profileDefault} from './kit-style.mjs';
+import {creativeOperation} from './creative-service.mjs';
 import {trackArtwork} from './track-art.mjs';
 
 const web=path.resolve(here,'../www');
@@ -152,7 +154,7 @@ export async function startStudio({root=defaultRoot(),port=0,legacyRoot,dependen
       }
       if(parts[0]!=='api'){
         const name=url.pathname==='/'?'index.html':url.pathname.slice(1);
-        const pageFiles=['index.html','app.js','motion-clock.js','timeline-player.js','media-stream.js','frame-clock.js','trim-monitor.js','mask-path.js','plane-track.js','layer-links.js','lens-effects.js','lens-editor.js','type-design.js','type-panel.js','mix-routing.js','mix-console.js','music-fit.js','music-panel.js','motion-anchor.js','follow-panel.js','timeline.js','studio.css','timeline.css','workbench.css','workbench-links.js','guide.js','guide-data.js','guide-controls.js','control-state.js','retime.js','speed-room.js','clip-automation.js','advanced-inspector.js','advanced-inspector.css','adjustments.js','desk.js','splice.js','workspace.js','tracks.js','track-panel.js','precision.js','paired-cut.js','monitor-tools.js','monitor-guides.js','plane-editor.js','voice-room.js','voice-input.js','punch-processor.js','envelopes.js','envelope-editor.js','mask-editor.js','effect-plans.js','effect-gallery.js','frame-tools.js','color-grade.js','color-room.js','caption-room.js','captions.js','library-tools.js','library-room.js','export-model.js','export-room.js','audio-meter.js','clip-rhythm.js','rhythm-room.js','style-desk.js','settings-desk.js','media-page.js','version-browser.js','quick-find.js','angles.js','graphic-layer.js','graphic-room.js','canvas-tools.js','canvas-room.js','camera-room.js','glass.css'];
+        const pageFiles=['index.html','app.js','motion-clock.js','timeline-player.js','media-stream.js','frame-clock.js','trim-monitor.js','mask-path.js','plane-track.js','layer-links.js','lens-effects.js','lens-editor.js','type-design.js','type-panel.js','mix-routing.js','mix-console.js','music-fit.js','music-panel.js','motion-anchor.js','follow-panel.js','kit-lab.js','kit-canvas.js','kit-library.css','timeline.js','studio.css','timeline.css','workbench.css','workbench-links.js','guide.js','guide-data.js','guide-controls.js','control-state.js','retime.js','speed-room.js','clip-automation.js','advanced-inspector.js','advanced-inspector.css','adjustments.js','desk.js','splice.js','workspace.js','tracks.js','track-panel.js','precision.js','paired-cut.js','monitor-tools.js','monitor-guides.js','plane-editor.js','voice-room.js','voice-input.js','punch-processor.js','envelopes.js','envelope-editor.js','mask-editor.js','effect-plans.js','effect-gallery.js','frame-tools.js','color-grade.js','color-room.js','caption-room.js','captions.js','library-tools.js','library-room.js','export-model.js','export-room.js','audio-meter.js','clip-rhythm.js','rhythm-room.js','style-desk.js','settings-desk.js','media-page.js','version-browser.js','quick-find.js','angles.js','graphic-layer.js','graphic-room.js','canvas-tools.js','canvas-room.js','camera-room.js','glass.css'];
         const helpImage=guideTopics.some(topic=>name==='guide/'+topic.figure+'.jpg');
         if((!pageFiles.includes(name)&&!helpImage)||method!=='GET')throw fault('页面不存在。',404);
         res.setHeader('Content-Type',helpImage?'image/jpeg':name.endsWith('.css')?'text/css; charset=utf-8':name.endsWith('.js')?'text/javascript; charset=utf-8':'text/html; charset=utf-8');
@@ -186,7 +188,10 @@ export async function startStudio({root=defaultRoot(),port=0,legacyRoot,dependen
       }
       if(kind==='music'&&id==='connection'&&method==='POST')return json(res,music.connect((await readJson(req)).key));
       if(kind==='styles'){
-        if(method==='GET'&&!id)return json(res,await styles.list());
+        if(method==='GET'&&!id)return json(res,(await styles.list()).map(style=>{
+          const pin=store.db&&profileDefault(store.db,style);
+          return pin?{...style,personal:{name:pin.name,version:pin.version}}:style;
+        }));
         if(method==='POST'&&['learn','preferences'].includes(id))throw fault('制作风格目录只读。',410);
         if(method==='GET'&&id&&action&&part==='references'){
           const ref=await styles.getReference(id,action,leaf);if(!ref?.path||ref.verified===false)throw fault('参考文件尚未核验。',404);
@@ -239,7 +244,7 @@ export async function startStudio({root=defaultRoot(),port=0,legacyRoot,dependen
           const before=url.searchParams.has('before')?Number(url.searchParams.get('before')):undefined;
           return json(res,store.versions(id,before));
         }
-        if(['version-frame','fork','sequence'].includes(action)&&method==='POST'&&!part){
+        if(['version-frame','fork','sequence','creative'].includes(action)&&method==='POST'&&!part){
           const b=await readJson(req),controller=new AbortController();
           const abort=()=>{if(!res.writableEnded)controller.abort();};
           res.once('close',abort);
@@ -248,6 +253,19 @@ export async function startStudio({root=defaultRoot(),port=0,legacyRoot,dependen
           versionsInFlight.set(controller,new Promise(r=>{settle=r;}));
           try{
             controller.signal.throwIfAborted();
+            if(action==='creative'){
+              const {jpeg,project,data,info}=await creativeOperation(store,p,b,controller.signal);
+              if(b.part==='export'&&b.toFinder===true){
+                const {name,version}=data.item;
+                const title=name.replace(/[^\p{L}\p{N}_ -]/gu,'-').slice(0,32);
+                const file=path.join(store.paths(id).outputs,title+'-v'+version+'-'+randomUUID().slice(0,8)+'.vstkit.json');
+                await writeFile(file,JSON.stringify(data,null,2),{mode:0o600,flag:'wx'});
+                (dependencies.openExport||openWithMac)(file,true);
+                return json(res,{filename:path.basename(file)});
+              }
+              if(jpeg){res.writeHead(200,{'Content-Type':'image/jpeg','Cache-Control':'no-store'});return res.end(jpeg);}
+              return json(res,project?{project:disclose(project),info}:data);
+            }
             if(action==='sequence'){
               const {project,clipId,reused}=await store.placeSequence(id,b,controller.signal);
               return json(res,{project:disclose(project),clipId,reused},201);
@@ -274,6 +292,7 @@ export async function startStudio({root=defaultRoot(),port=0,legacyRoot,dependen
         if(!action&&method==='GET')return json(res,disclose(p));
         if(action==='configure'&&method==='POST'){
           const b=await readJson(req);
+          if('creativeProfile' in b.changes)throw fault('请在资源库中确认风格偏好。');
           if('style' in b.changes)b.changes.style=await pinnedStyle(styles,b.changes.style);
           const wasOnline=store.get(id).settings.sourceScope!=='project';
           const saved=store.configure(id,b.baseRevision,b.changes);
