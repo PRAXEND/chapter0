@@ -392,3 +392,33 @@ test('matched split transition does not double the original signal at the cut',a
   t.diagnostic('Center / shoulder level at the cut, linked '+linked.toFixed(2)+' dB; bare '+bare.toFixed(2)+' dB');
   assert.ok(Math.abs(linked)<.45&&bare>5.5);
 });
+
+test('a separated take survives inspector trims, compound conversion and a Codex split+edit transaction',async t=>{
+  const f=await fixture(t),id=f.asset.id;
+  let p=f.apply([add(id,'head',{duration:12}),add(id,'v',{start:12,duration:36})]);
+  const {plan,selected}=detachPlan(p,clip(p,'v'));
+  p=f.apply(plan);
+  assert.throws(()=>f.apply([{op:'ripple-remove',id:'head'}]),/波纹/);
+  assert.throws(()=>f.apply([{op:'update',id:'v',changes:{assetId:'replace'}}]),/解除/);
+  p=f.apply([{op:'update',id:'v',changes:{sourceIn:14,pictureAdjust:{contrast:24}}}]);
+  assert.equal(clip(p,selected).sourceIn,14);assert.ok(!clip(p,selected).pictureAdjust);
+  const g=groupOf(p,'v');
+  p=f.apply([{op:'group-update',id:g.id,changes:{muted:true,gainDb:-12,hidden:true}}]);
+  assert.throws(()=>groupSelection(p,['head','v'],'compound'),/静音/);
+  p=f.apply(groupSelection(p,['v'],'compound'));
+  const comp=groupOf(p,'v');
+  assert.ok(comp.muted&&comp.hidden&&comp.gainDb===-12);
+  p=f.apply([{op:'group-update',id:comp.id,changes:{hidden:false,muted:false}}]);
+  f.reopen();
+  p=f.apply([{op:'split',id:'v',atFrame:24,newId:'right'},
+    {op:'speed',id:'right',speed:2},{op:'update',id:'right',changes:{sourceIn:38}}],
+  'codex');
+  const right=groupOf(p,'right').members.find(id=>id!=='right');
+  for(const key of ['syncTake','duration','speed','sourceIn','start'])assert.equal(clip(p,right)[key],clip(p,'right')[key]);
+  assert.equal(clip(p,'right').duration,12);assert.equal(clip(p,right).sourceIn,38);
+  p=f.apply([{op:'update',id:right,changes:{duration:10}}]);
+  assert.equal(clip(p,'right').duration,10);
+  const before=p.revision;
+  assert.throws(()=>f.apply([{op:'update',id:right,changes:{sourceIn:13}},{op:'update',id:'right',changes:{sourceIn:22}}]),/关联/);
+  assert.equal(f.get().revision,before);
+});

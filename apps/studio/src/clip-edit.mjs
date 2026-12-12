@@ -1,4 +1,4 @@
-import {laneOf} from '../www/tracks.js';
+import {groupsOf,laneOf} from '../www/tracks.js';
 import {sectionAudio} from '../www/adjustments.js';
 import {canRemap,timeSection,setTimeMap,curveEdit,sourceAt,remapFocus,focusKeys,framingFor} from '../www/clip-automation.js';
 import {splitGraphicKeys} from './graphic-keys.mjs';
@@ -143,6 +143,9 @@ export function* timelineCommands(commands,project) {
       const others=clips.filter(c=>c!==clip&&laneOf(c)===laneOf(clip)&&!c.soundBinding);
       if(others.some(c=>c.start<end(clip)&&clip.start<end(c)))fail('同轨片段重叠，不能波纹删除。可先分割重叠区间，或只删除所选片段。',409);
       const later=others.filter(c=>c.start>=end(clip));
+      const shifted=new Set(later.map(c=>c.id));
+      if(groupsOf(project).some(g=>g.members.includes(clip.id)||g.members.some(k=>shifted.has(k))&&!g.members.every(k=>shifted.has(k))))
+        fail('同轨波纹删除会拆开关联片段。请使用全轨区间提取，或先解除关联。',409);
       if(later.some(c=>c.locked))fail('同轨后方有已锁定片段，无法移动。',409);
       yield {op:'remove',id:clip.id};
       for(const c of later)yield move(c,c.start-clip.duration);

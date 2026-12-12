@@ -184,19 +184,56 @@ export function changeLayout(p,cmd,actor){
   }
 }
 
+// Extract only timing fields. Other inspector changes are private to the side
+// that was edited, e.g. a gain must never be pasted onto the muted picture.
+const clocks=['sourceIn','duration','timeMap','sampleWindow','speed'];
+function pairOperation(cmd,live){
+  if(['time-map','speed','trim','split'].includes(cmd.op))return cmd;
+  const clip=live.get(cmd.id);
+  if(!clip&&cmd.op==='move'&&!cmd.individual)return cmd;
+  if(cmd.op!=='update'||!cmd.changes)return;
+  if(cmd.changes.assetId!==undefined&&clip?.assetId!==cmd.changes.assetId)
+    return {op:'replace-source',id:cmd.id};
+  const keys=clip?clocks:[...clocks,'start'],changes={};
+  for(const key of keys)if(Object.hasOwn(cmd.changes,key))changes[key]=cmd.changes[key];
+  if(Object.keys(changes).length)return {op:'update',id:cmd.id,changes};
+}
+function mirrorTiming(pairs,timing,extras){
+  const pending=[...pairs],done=new Set();
+  const comparable=({id,newId,...cmd})=>cmd;
+  for(const [v,a] of pending){
+    if(done.has(v)||done.has(a)||v===a)fail('同期声和画面的分割编号重复。');
+    done.add(v);done.add(a);
+    const picture=timing.get(v),sound=timing.get(a);
+    if(picture&&sound&&!same(picture.map(e=>comparable(e.cmd)),sound.map(e=>comparable(e.cmd))))
+      fail('关联的同期声和画面须使用相同的剪点、原片入点和速度，需要单独调整请先解除关联。');
+    for(const [i,{cmd,order}] of (picture||sound||[]).entries()){
+      if(cmd.op==='replace-source')fail('请先解除画面与同期声的关联，再单独替换原片。');
+      const copy={...cmd,id:picture?a:v};
+      if(cmd.op==='split'){
+        if(!cmd.newId)fail('分割需要新片段编号。');
+        copy.newId=randomUUID();
+        pending.push([picture?.[i].cmd.newId??copy.newId,sound?.[i].cmd.newId??copy.newId]);
+      }
+      if(!picture||!sound)extras.push({order,cmd:copy});
+    }
+  }
+}
+
 // A normal move follows sync partners even if combined with a color edit or
 // expressed as update.start. Range edits already address every survivor.
 export function linkedMoves(p,commands,actor){
   if(!groupsOf(p).length)return commands;
   const live=new Map(p.timeline.clips.map(c=>[c.id,c])),edits=new Map(),manual=new Set(),removed=new Set();
   const result=[...commands];
-  const retime=new Map();
-  for(const cmd of commands){
+  const retime=new Map(),extras=[];
+  for(const [order,cmd] of commands.entries()){
     if(!cmd)continue;
     if(cmd.op==='ungroup')removed.add(cmd.id);
-    if(['time-map','speed','trim','split'].includes(cmd.op)){
+    const op=pairOperation(cmd,live);
+    if(op){
       if(!retime.has(cmd.id))retime.set(cmd.id,[]);
-      retime.get(cmd.id).push(cmd);
+      retime.get(cmd.id).push({cmd:op,order});
     }
     const start=cmd.op==='move'?cmd.start:cmd.op==='update'?cmd.changes?.start:undefined;
     if(start===undefined||!live.has(cmd.id))continue;
@@ -205,15 +242,7 @@ export function linkedMoves(p,commands,actor){
   }
   for(const group of groupsOf(p)){
     if(removed.has(group.id))continue;
-    if(retime.size)for(const [v,a] of syncPairs(p,group,live)){
-      const picture=retime.get(v),sound=retime.get(a);
-      if(picture&&sound){
-        const timing=list=>list.map(({id,newId,...cmd})=>cmd);
-        if(!same(timing(picture),timing(sound)))fail('关联的同期声和画面须使用相同的剪点和速度，需要单独变速请先解除关联。');
-      }else for(const cmd of picture||sound||[]){
-        result.push({...cmd,id:picture?a:v,...cmd.op==='split'&&{newId:randomUUID()}});
-      }
-    }
+    if(retime.size)mirrorTiming(syncPairs(p,group,live),retime,extras);
     const deltas=group.members.filter(k=>edits.has(k)).map(k=>edits.get(k));
     if(!deltas.length)continue;
     if(!deltas.every(n=>n===deltas[0]))fail('关联片段应按相同距离移动，若要单独调整请先解除关联。');
@@ -221,7 +250,9 @@ export function linkedMoves(p,commands,actor){
     for(const id of group.members)if(!edits.has(id)&&!manual.has(id)&&live.has(id))
       result.push({op:'move',id,start:live.get(id).start+deltas[0]});
   }
-  return result;
+  // Mirror time edits in the same order, including references to the newly
+  // allocated right sides of earlier splits in the same batch.
+  return [...result,...extras.sort((a,b)=>a.order-b.order).map(e=>e.cmd)];
 }
 export function reconcileGroups(p,commands){
   if(!p.timeline.groups?.length)return;

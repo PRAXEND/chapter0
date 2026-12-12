@@ -185,11 +185,12 @@ export function separateAudio(c,asset){
   // One link and one source clock. Rendering independent short tempo
   // segments here would introduce gaps at every hand-drawn speed change.
   const {assetId,start,duration,sourceIn,speed,sampleWindow,timeMap}=c;
-  const clip={id:crypto.randomUUID(),track:'narration',assetId,start,duration,sourceIn,speed,
+  const syncTake=crypto.randomUUID();
+  const clip={id:crypto.randomUUID(),track:'narration',assetId,start,duration,sourceIn,speed,syncTake,
     ...(sampleWindow&&{sampleWindow:structuredClone(sampleWindow)}),...(timeMap&&{timeMap:structuredClone(timeMap)}),
     ...c.envelope?.volume&&{envelope:structuredClone({volume:c.envelope.volume,...c.envelope.offset&&{offset:c.envelope.offset}})},
     gain:c.gain??1,hidden:c.hidden,enabled:c.enabled,...c.audioAdjust&&{audioAdjust:structuredClone(c.audioAdjust)}};
-  return [{op:'update',id:c.id,changes:{muted:true}},{op:'add',clip}];
+  return [{op:'update',id:c.id,changes:{muted:true,syncTake}},{op:'add',clip}];
 }
 
 export function detachPlan(p,c,target='narration'){

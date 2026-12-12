@@ -17,12 +17,12 @@ export const decibels=value=>Math.pow(10,value/20);
 // Only automatically bind a unique, coextensive, already synchronous
 // recording. An ordinary link between different media isn't a time pair.
 export function syncPairs(p,group,live=new Map(p.timeline.clips.map(c=>[c.id,c]))){
-  if(!group||group.kind!=='link')return [];
+  if(!group||!['link','compound'].includes(group.kind))return [];
   const buckets=new Map();
   for(const id of group.members){
     const c=live.get(id);
-    if(!c||!audioRole(c.track)||c.track==='video'&&!c.muted||!c.assetId||c.soundBinding)continue;
-    const index=JSON.stringify([c.assetId,c.start,c.duration,c.sourceIn??0,c.speed??1,
+    if(!c||!audioRole(c.track)||c.track==='video'&&!c.muted&&!c.syncTake||!c.assetId||c.soundBinding)continue;
+    const index=JSON.stringify([c.syncTake||null,c.assetId,c.start,c.duration,c.sourceIn??0,c.speed??1,
       c.timeMap?.points?.map(k=>[k.frame,k.sourceFrame]),c.timeMap?.offsetFrames||0,
       c.sampleWindow?.offsetFrames||0,c.sampleWindow?.durationFrames||c.duration]);
     if(!buckets.has(index))buckets.set(index,[[],[]]);
@@ -104,8 +104,13 @@ export function groupSelection(p,ids,kind='link',name=''){
   const clips=p.timeline.clips.filter(c=>selected.has(c.id)&&!c.soundBinding);
   if(clips.length<2)throw Error('请按住 Shift 选择至少两个片段。');
   if(clips.some(c=>isLocked(p,c)))throw Error('选区中有锁定片段。');
-  return [...groupsOf(p).filter(g=>g.members.some(id=>selected.has(id))).map(g=>({op:'ungroup',id:g.id})),
-    {op:'group',group:{id:crypto.randomUUID(),kind,name:name.trim()||(kind==='compound'?'复合片段':'关联片段'),members:clips.map(c=>c.id)}}];
+  const previous=groupsOf(p).filter(g=>g.members.some(id=>selected.has(id)));
+  const mixes=new Set(previous.map(g=>JSON.stringify([!!g.muted,!!g.hidden,g.gainDb||0])));
+  if(previous.reduce((n,g)=>n+g.members.length,0)<clips.length)mixes.add('[false,false,0]');
+  if(mixes.size>1)throw Error('所选编组的静音、可见性或音量不同，请先统一组属性再合并。');
+  const keep=previous[0]||{},single=previous.length===1&&keep.members.length===clips.length;
+  return [...previous.map(g=>({op:'ungroup',id:g.id})),
+    {op:'group',group:{...keep,id:crypto.randomUUID(),kind,name:name.trim()||(single&&keep.name)||(kind==='compound'?'复合片段':'关联片段'),members:clips.map(c=>c.id)}}];
 }
 export function groupBounds(p,g){
   const ids=new Set(g.members),items=p.timeline.clips.filter(c=>ids.has(c.id));
