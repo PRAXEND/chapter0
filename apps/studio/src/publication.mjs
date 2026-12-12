@@ -12,7 +12,7 @@ export function coverComposition(project,key) {
   const portrait=key==='cover34';
   const [width,height]=portrait?[1440,1920]:[1920,1440];
   const shots=project.timeline.clips.filter(c=>c.track==='video'&&c.enabled!==false&&!c.hidden).sort((a,b)=>a.start-b.start);
-  const total=project.timeline.clips.filter(c=>c.enabled!==false&&!c.hidden).reduce((t,c)=>Math.max(t,c.start+c.duration),1);
+  const total=project.timeline.clips.filter(c=>!c.adjustment&&c.enabled!==false&&!c.hidden).reduce((t,c)=>Math.max(t,c.start+c.duration),1);
   const selected=project.publication?.[key];
   if(selected && selected.frame>=total)throw Error('发布封面所选帧已超出本版工程。');
   const anchor=portrait?shots.find(c=>Number.isInteger(c.actionFrame)):shots.findLast(c=>Number.isInteger(c.actionFrame));

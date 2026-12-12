@@ -1,4 +1,4 @@
-import {lanesOf,laneOf,groupOf,targetLane,isLocked} from './tracks.js';
+import {activeClips,lanesOf,laneOf,groupOf,targetLane,isLocked} from './tracks.js';
 import {monitorTools,bindMonitorTools} from './monitor-tools.js';
 import {meterFrame} from './audio-meter.js';
 import {mountMixer,sheet} from './track-panel.js';
@@ -770,7 +770,9 @@ function previewOriginal(asset,{fromFrame=0,toFrame}={}){
   </fieldset>`;
   modal(asset.name,markup+bounds+picks+mark);
   const player=el('source-preview');
-  const first=Math.max(0,fromFrame/fps);
+  const origin=asset.videoStart||0;
+  player.dataset.origin=origin;
+  const first=origin+Math.max(0,fromFrame/fps);
   // Set the pending start as soon as the element exists. On WebKit the
   // readyState can cross HAVE_METADATA ahead of the corresponding event.
   if(first&&player.readyState===0)player.currentTime=first;
@@ -782,7 +784,7 @@ function previewOriginal(asset,{fromFrame=0,toFrame}={}){
   if(player.readyState>=1)start();else player.addEventListener('loadedmetadata',start,{once:true});
   player.addEventListener('timeupdate',()=>{
     const end=Number(val('source-out'));
-    if(el('source-preview')===player&&end>0&&player.currentTime>=end/fps)player.pause();
+    if(el('source-preview')===player&&end>0&&player.currentTime>=origin+end/fps)player.pause();
   });
 }
 function showSources(rows){
@@ -1144,7 +1146,7 @@ async function runAction(act,id){
  }
  case 'src-in':case 'src-out':{
    const player=el('source-preview');player.pause();
-   const frame=Math.floor(player.currentTime*frameRate()+1e-6);
+   const frame=Math.floor(Math.max(0,player.currentTime-Number(player.dataset.origin||0))*frameRate()+1e-6);
    const node=el(act==='src-in'?'source-in':'source-out');
    node.value=Math.min(Number(node.max),frame+(act==='src-out'?1:0));return;
  }
@@ -1154,7 +1156,7 @@ async function runAction(act,id){
    if(!val('source-in')||!val('source-out')||!Number.isSafeInteger(sourceIn)||!Number.isSafeInteger(out)||sourceIn<0||out<=sourceIn||out>Number(el('source-out').max)){
      el('source-out').setCustomValidity('请设置原片内的有效区间，出点需大于入点。');el('source-out').reportValidity();el('source-out').setCustomValidity('');return;
    }
-   if(act==='src-play'){player.currentTime=sourceIn/frameRate();return player.play();}
+   if(act==='src-play'){player.currentTime=Number(player.dataset.origin||0)+sourceIn/frameRate();return player.play();}
    const track=p.assets.find(a=>a.id===id)?.kind==='audio'?'music':'video';
    const start=tab==='edit'?playhead():Math.max(0,...p.timeline.clips.filter(c=>c.track===track).map(c=>c.start+c.duration));
    dismiss();return insertAt(p,id,start,track,{sourceIn,duration:out-sourceIn});
@@ -1166,7 +1168,7 @@ async function runAction(act,id){
     return previewOriginal(asset,{fromFrame:sourceAt(c,0),toFrame:sourceAt(c,c.duration)});
  }
  case 'insert-adjustment':{
-   const shots=p.timeline.clips.filter(c=>c.track==='video');
+   const shots=activeClips(p).filter(c=>c.track==='video'&&!c.hidden&&c.enabled!==false);
    if(!shots.length)throw Error('请先把画面放入时间线。');
    const start=editorView.inFrame??Math.min(...shots.map(c=>c.start));
    const stop=editorView.outFrame!=null?editorView.outFrame+1:Math.max(...shots.map(c=>c.start+c.duration));
@@ -1223,7 +1225,7 @@ async function runAction(act,id){
     s.voices=await api('/api/voices');const applied=await proj('/voices/use',{id:r.id,baseRevision:p.revision});if(!storeResult(applied)||!stillHere())return;notice('音色已登记，正在生成专名和数字试听');const audition=await proj('/audition',{});if(!stillHere())return;return display('新音色试听',`<audio controls autoplay src="${aid(audition.id)}"></audio>`);}
  case 'use-voice':{const applied=await proj('/voices/use',{id:val('saved-voice'),baseRevision:p.revision});if(storeResult(applied))notice('已使用个人音色');return;}
  case 'mark-action':{
-    const v=el('source-preview');if(!v)throw Error('请打开视频素材。');await proj('/anchor',{baseRevision:p.revision,assetId:id,sourceFrame:Math.round(v.currentTime*frameRate()),label:val('event-label')});if(stillHere()&&dialogEpoch===nonce){dismiss();notice('已在原片登记动作帧');}return again();}
+    const v=el('source-preview');if(!v)throw Error('请打开视频素材。');await proj('/anchor',{baseRevision:p.revision,assetId:id,sourceFrame:Math.round(Math.max(0,v.currentTime-Number(v.dataset.origin||0))*frameRate()),label:val('event-label')});if(stillHere()&&dialogEpoch===nonce){dismiss();notice('已在原片登记动作帧');}return again();}
  case 'audition':{await runAction('settings-save');if(!stillHere())return;notice('正在本地生成试听');const a=await proj('/audition',{});if(!stillHere())return;display('音色试听',`<audio controls autoplay src="${aid(a.id)}"></audio>`);return;}
  case 'compose-music':{const prompt=val('music-prompt'),seconds=Number(val('music-length'));if(!p.settings.cloudEnabled)throw Error('请先保存项目云配乐授权和时长预算。');const key=JSON.stringify([p.id,prompt,seconds]),requestId=paidRequests.get(key)||crypto.randomUUID();paidRequests.set(key,requestId);
    try{await proj('/cloud-music',{requestId,prompt,seconds});paidRequests.delete(key);}catch(e){if(e.status===400)paidRequests.delete(key);throw e;}notice('配乐已加入项目素材');return go(p.id,'assets');}

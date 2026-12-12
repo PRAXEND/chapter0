@@ -271,3 +271,15 @@ test('channel routing, phase and FFT noise reduction retain impulse sample indic
     assert.ok(data.readFloatLE(8*i+4)<-.7);
   }
 });
+
+test('an adjustment cannot extend picture duration into a hidden shot or leave black after trimming',async()=>{
+  const {timelineFrames}=await import('../src/playback-identity.mjs');
+  const {endFrame}=await import('../www/export-model.js');
+  const p={timeline:{clips:[{id:'visible',track:'video',start:0,duration:72},{id:'hidden',track:'video',hidden:true,start:0,duration:1440},
+    {id:'grade',adjustment:true,track:'graphic',start:0,duration:1440}]}};
+  assert.equal(endFrame(p),72);
+  p.timeline.clips[0].duration=24;
+  assert.equal(timelineFrames(p),24);assert.equal(p.timeline.clips[2].duration,1440);
+  p.timeline.clips[0].hidden=true;
+  assert.equal(timelineFrames(p),0);
+});

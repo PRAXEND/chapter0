@@ -65,3 +65,25 @@ test('a camera with late or short audio cannot leave the selected master silent'
   assert.throws(()=>cameraPlan(p,{...plan,stop:76}),/主录音/);
   assert.throws(()=>cameraPlan(p,{...plan,start:24,cuts:[{id:'a',frame:24}]}),/主录音/);
 });
+
+test('early and late microphone streams stay on the video clock in exported audio',async t=>{
+  const {renderSoundFile}=await import('../src/media.mjs');
+  const ff=await requiredTool('ffmpeg'),run=(...args)=>execFileSync(ff,[...ffBase,...args],{stdio:['ignore','pipe','pipe']});
+  const dir=await mkdtemp(path.join(os.tmpdir(),'cam-offset-')),store=createStore(dir,{probeMedia});
+  t.after(async()=>{store.close();await rm(dir,{recursive:true,force:true});});
+  for(const early of [true,false]){
+    const {id}=store.create({mode:'script',profile:{width:160,height:90,fps:24}});
+    const file=path.join(dir,'input-'+early+'.mov');
+    run('-f','lavfi','-i','testsrc2=s=160x90:r=24:d=2','-f','lavfi','-i','sine=frequency=400:sample_rate=48000:duration=3',
+      '-vf',early?'setpts=PTS+1/TB':'null','-fps_mode','passthrough','-af',early?"volume='if(lt(t,0.94),0,1)':eval=frame":'asetpts=PTS+1/TB',
+      '-c:a','pcm_s16le','-c:v','libx264',file);
+    const asset=await store.addAsset(id,file),output=path.join(dir,early+'.wav');
+    assert.equal(asset.audioStart,early?-1:1);assert.equal(asset.videoStart||0,early?1:0);
+    const p=store.apply(id,store.get(id).revision,[{op:'add',clip:{id:'a',track:'video',assetId:asset.id,start:0,duration:48}}]);
+    await renderSoundFile(p,{directory:dir,output});
+    const buf=run('-i',output,'-ac','1','-f','s16le','-');
+    const level=offset=>Array.from({length:4096},(_,i)=>Math.abs(buf.readInt16LE((i+offset)*2))).reduce((a,b)=>a+b)/4096;
+    assert.ok(early?level(5000)>800:level(5000)<1,JSON.stringify({early,level:level(5000)}));
+    assert.ok(level(58000)>800);
+  }
+});

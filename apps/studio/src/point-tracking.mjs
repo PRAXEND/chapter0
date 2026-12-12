@@ -9,7 +9,8 @@ const position=(row,w,h)=>({frame:row.frame,x:row.x/w,y:row.y/h});
 function template(pixels,w,x,y,r){
   const values=[],offsets=[];
   let total=0;
-  for(let j=-r;j<=r;j+=2)for(let i=-r;i<=r;i+=2){
+  const step=Math.max(1,Math.ceil(r/11));
+  for(let j=-r;j<=r;j+=step)for(let i=-r;i<=r;i+=step){
     const v=pixels[(y+j)*w+x+i];values.push(v);offsets.push(j*w+i);total+=v;
   }
   const n=values.length,mean=total/n;
@@ -28,7 +29,7 @@ function template(pixels,w,x,y,r){
 }
 
 function locate(pixels,w,h,point,velocity,original,previous,r){
-  const candidates=[],radius=Math.max(14,Math.round(1.5*r));
+  const candidates=[],radius=Math.min(44,Math.max(14,Math.round(1.5*r)));
   const cx=point.x+velocity.x,cy=point.y+velocity.y;
   let best;
   function search(x,y,size,step){
@@ -76,7 +77,7 @@ export async function trackedPath(frames,{width:w,height:h,frame,x,y,size},signa
   const anchor=frames.findIndex(f=>f.frame===frame),short=Math.min(w,h);
   if(anchor<0||![x,y].every(n=>Number.isFinite(n)&&n>=0&&n<=1)||!Number.isFinite(size)||size<.06||size>.4||short<32)
     throw fault('请在画面中框选一个有明显纹理的目标。',422);
-  const r=clamp(Math.round(size*short/2),5,26);
+  const r=Math.max(1,Math.round(size*short/2));
   const first={frame,x:Math.round(x*w),y:Math.round(y*h),score:1};
   if(first.x<r||first.y<r||first.x>=w-r||first.y>=h-r)
     throw fault('跟踪区域超出画面，请向内移动或缩小区域。',422);

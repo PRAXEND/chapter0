@@ -38,14 +38,14 @@ async function bake(clip,asset,profile,kind,frame,dir,signal,smoothing){
       const {args,chain}=buildVisualInput(original,original,asset,size,0);
       let graph=chain;
       if(asset.hasAudio){
-        const audio=audioDecode(original,fps,original.start,original.start+original.duration);
+        const audio=audioDecode(original,fps,original.start,original.start+original.duration,asset);
         args.push('-ss',String(audio.source),...inputArgs(asset.path));
         graph+=';[1:a:0]'+audio.filter+'[sound]';
       }
       await run(ffmpeg,[...ffBase,...args,'-filter_complex',graph,'-map','[v0]','-c:v','libx264','-pix_fmt','yuv420p',
         '-preset','ultrafast','-crf','0','-threads','2','-g',String(Math.min(12,chunk)),'-video_track_timescale',String(fps*1000),
         ...(asset.hasAudio?['-map','[sound]','-ac','2','-c:a','pcm_s16le']:['-an']),stage],{signal});
-      input={...asset,width,height,pixelAspect:1,frameRate:fps,path:stage};
+      input={...asset,width,height,pixelAspect:1,frameRate:fps,path:stage,videoStart:0,audioStart:0};
       segment={...original,sourceIn:0,speed:1,sampleWindow:null};
     }
     for(let end=segment.start+segment.duration;end>segment.start;){
@@ -54,7 +54,7 @@ async function bake(clip,asset,profile,kind,frame,dir,signal,smoothing){
       let graph=chain+`;[v0]reverse,setpts=N/(${fps}*TB)[back]`;
       const name='part-'+parts.length+'.mov';
       if(asset.hasAudio){
-        const audio=audioDecode(segment,fps,start,end);
+        const audio=audioDecode(segment,fps,start,end,input);
         args.push('-ss',String(audio.source),...inputArgs(input.path));
         graph+=';[1:a:0]'+audio.filter+',areverse,asetpts=PTS-STARTPTS[sound]';
       }

@@ -40,7 +40,7 @@ export async function bakeMotion(clean,asset,profile,kind,smoothing,ffmpeg,dir,s
     const {args,chain}=buildVisualInput(run,run,asset,profile,0,stabilize?null:kind);
     const audio={inputs:[],graph:'',output:['-an']};
     if(asset.hasAudio){
-      const {source,filter}=audioDecode(run,fps,run.start,run.start+run.duration);
+      const {source,filter}=audioDecode(run,fps,run.start,run.start+run.duration,asset);
       audio.inputs=['-ss',String(source),...inputArgs(asset.path)];
       audio.graph=';[1:a:0]'+filter+'[sound]';
       audio.output=['-map','[sound]',...pcm];

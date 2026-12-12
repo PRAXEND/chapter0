@@ -20,7 +20,7 @@ export function linkedIds(p,ids,isolated=null){
   }
   return expanded;
 }
-export function activeClips(p){
+function resolveLanes(p){
   const lanes=lanesOf(p),groups=groupsOf(p);
   if(!p.timeline?.lanes&&!groups.length)return p.timeline?.clips||[];
   const laneMap=new Map(lanes.map(l=>[l.id,l])),members=new Map(),orders=new Map();
@@ -59,9 +59,23 @@ export function activeClips(p){
   });
 }
 const resolved=Symbol('output timeline');
+export function activeClips(p){
+  if(p[resolved])return p.timeline.clips;
+  const clips=resolveLanes(p);
+  if(!clips.some(c=>c.adjustment))return clips;
+  const video=clips.filter(c=>c.track==='video'&&!c.hidden&&c.enabled!==false);
+  const end=video.reduce((n,c)=>Math.max(n,c.start+c.duration),0);
+  const start=video.reduce((n,c)=>Math.min(n,c.start),Infinity);
+  // Adjustment layers depend on existing pictures. Trimming or hiding the
+  // underlying footage must never extend delivery with a silent black tail.
+  return clips.map(c=>!c.adjustment?c:c.start>=end||c.start+c.duration<=start?
+    {...c,hidden:true}:{...c,duration:Math.min(c.duration,end-c.start)});
+}
 export function outputView(p){
-  if(p[resolved]||!p.timeline?.lanes&&!p.timeline?.groups?.length)return p;
-  return {...p,[resolved]:true,timeline:{...p.timeline,clips:activeClips(p)}};
+  if(p[resolved])return p;
+  const clips=activeClips(p);
+  if(!p.timeline||clips===p.timeline.clips)return p;
+  return {...p,[resolved]:true,timeline:{...p.timeline,clips}};
 }
 export function targetLane(p,role,selected){
   const choice=lanesOf(p).find(l=>l.id===selected&&l.role===role);

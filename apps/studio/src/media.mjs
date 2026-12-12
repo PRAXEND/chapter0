@@ -47,7 +47,8 @@ export async function probeMedia(file, { signal } = {}) {
   const frameRate = video?.r_frame_rate === video?.avg_frame_rate && denominator > 0 ? numerator / denominator : undefined;
   const audioStart=Number(audio?.start_time??0)-Number(video?.start_time??format.start_time??0);
   const audioDuration=Number(audio?.duration);
-  return { ...(video&&audio&&Number.isFinite(audioStart)&&{audioStart}),
+  const videoStart=Number(video?.start_time)-Number(format.start_time??0);
+  return { ...(video&&videoStart>0&&{videoStart}), ...(video&&audio&&Number.isFinite(audioStart)&&{audioStart}),
     ...(video&&audio&&audioDuration>0&&{audioDuration}), kind: image ? 'image' : video ? 'video' : 'audio', duration, width, height, ...(pixelAspect !== 1 && {pixelAspect}), hasAudio: Boolean(audio), videoCodec: video?.codec_name, audioCodec: audio?.codec_name, frames: Number(video?.nb_frames) || undefined, sampleRate: Number(audio?.sample_rate) || undefined, frameRate };
 }
 
@@ -157,7 +158,7 @@ export function buildVisualInput(clip, span, asset, profile, index, interpolatio
   const anchor = asset.kind === 'image' || (rate === 1 && asset.frameRate === fps) ? span.start : clock.start;
   const skip = span.start - anchor;
   const source = (clock.sourceIn + (anchor - clock.start) * rate) / fps;
-  const args = asset.kind === 'image' ? ['-loop', '1', '-framerate', String(fps), ...inputArgs(asset.path)] : ['-ss', rounded(source), ...inputArgs(asset.path)];
+  const args = asset.kind === 'image' ? ['-loop', '1', '-framerate', String(fps), ...inputArgs(asset.path)] : ['-ss', rounded(source+(asset.videoStart||0)), ...inputArgs(asset.path)];
   const transformed=transformSource(asset,clip.pictureAdjust);
   asset=transformed.asset;
   const cover = clip.fit === 'cover';
@@ -333,7 +334,7 @@ function tempo(rate) {
 }
 
 const compression=amount=>'acompressor=threshold=0.15:ratio='+rounded(1+7*amount/100)+':attack=12:release=150';
-export function audioDecode(clip,fps,first,end) {
+export function audioDecode(clip,fps,first,end,asset={}) {
   const sampleAt=frame=>Math.round(frame*48000/fps);
   const rate=clip.speed??1,clock=sampleClock(clip);
   const skip=sampleAt(first)-sampleAt(clock.start),count=sampleAt(end)-sampleAt(first);
@@ -341,7 +342,8 @@ export function audioDecode(clip,fps,first,end) {
   const seek=rate===1?skip:0;
   const source=clock.sourceIn/fps+seek/48000;
   const duration=rate*clock.duration/fps-seek/48000;
-  const filter=[`atrim=duration=${rounded(duration)}`,'asetpts=PTS-STARTPTS','aresample=48000',...tempo(rate),
+  const lead=Math.round(Math.max(0,(asset.audioStart||0)-source)*48000);
+  const filter=[...(lead?['aresample=48000','adelay='+lead+'S:all=1']:[]),`atrim=duration=${rounded(duration)}`,'asetpts=PTS-STARTPTS','aresample=48000',...tempo(rate),
     `volume=${rounded(clip.gain??1)}`,'apad',`atrim=start_sample=${skip-seek}:end_sample=${skip-seek+count}`,'asetpts=PTS-STARTPTS',...audioFilters(clip,fps,first)];
   if(clip.envelope?.volume)filter.push(volumeFilter(clip,fps,first));
   if(clip.busPan){
@@ -349,7 +351,7 @@ export function audioDecode(clip,fps,first,end) {
     filter.push('aformat=channel_layouts=stereo','pan=stereo|c0='+rounded(1-Math.max(0,pan))+'*c0|c1='+rounded(1+Math.min(0,pan))+'*c1');
   }
   if(clip.busCompression)filter.push(compression(clip.busCompression));
-  return {source,filter:filter.join(',')};
+  return {source:source+(asset.videoStart||0),filter:filter.join(',')};
 }
 
 async function renderMix(clips, media, work, fps, mixStart, mixEnd, ffmpeg, signal, ending, master={},preMaster=false) {
@@ -363,7 +365,7 @@ async function renderMix(clips, media, work, fps, mixStart, mixEnd, ffmpeg, sign
     const first = Math.max(c.start, mixStart), end = Math.min(c.start + c.duration, mixEnd);
     if (end <= first) continue;
     const asset = media.get(c.assetId);
-    const {source,filter}=audioDecode(c,fps,first,end);
+    const {source,filter}=audioDecode(c,fps,first,end,asset);
     const out = path.join(work, `sound-${index}.f32`);
     // Fade only background music, on the project clock and before the final black hold.
     const bed=c.track==='music'&&c.role!=='sfx';
@@ -449,7 +451,7 @@ async function pictureLayers(project,{work,directory,profile,layout,fromFrame,to
 // pass a validated map; renderMix always uses the original media map.
 function pictureSources(media,proxies){
   if(!proxies?.size)return media;
-  return new Map([...media].map(([id,a])=>[id,proxies.has(id)?{...a,...proxies.get(id)}:a]));
+  return new Map([...media].map(([id,a])=>[id,proxies.has(id)?{...a,...proxies.get(id),videoStart:0}:a]));
 }
 export async function renderProjectFrame(project,{directory,output,frame,signal,maxWidth=960,proxies}){
   project=outputView(project);

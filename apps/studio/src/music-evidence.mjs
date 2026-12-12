@@ -83,7 +83,7 @@ function sampleRanges(beds,clips,end,fps) {
 }
 export async function measureMusicMix(project,beds,{readPcm,verifiedHash,videoPath,hasMix,signal,ignoredControls}) {
   const assets=new Map(project.assets.map(a=>[a.id,a])),fps=project.profile.fps;
-  const end=Math.max(0,...project.timeline.clips.filter(c=>c.enabled!==false&&!c.hidden).map(c=>c.start+c.duration));
+  const end=Math.max(0,...project.timeline.clips.filter(c=>!c.adjustment&&c.enabled!==false&&!c.hidden).map(c=>c.start+c.duration));
   const foreground=project.timeline.clips.filter(c=>active(c)&&!beds.includes(c)&&!ignoredControls?.has(c.id)&&
     (c.track==='narration'||c.track==='music'||c.track==='video'&&assets.get(c.assetId)?.hasAudio));
   const evidence={method:'source-and-final-mix-partial-correlation',sampleRate,interval:'half-open-frames',windows:[],...musicCoverage(beds,end)};
