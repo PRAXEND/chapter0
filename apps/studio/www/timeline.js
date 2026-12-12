@@ -67,7 +67,7 @@ export function timelineView({record,root,p,view,title,seek,select,commit,action
   // Keep hidden clips selectable even when the playable picture ends earlier.
   const extent=clips.reduce((n,c)=>Math.max(n,c.start+c.duration),Math.max(end,Math.round(fps*4)));
   const total=Math.min(Math.floor(86400*fps),extent+Math.max(Math.round(fps),Math.ceil(extent*.04)));
-  let canvasEnd=total,scale=1,gesture=null,raf=0,selected=view.selected,dead=false,playing=false;
+  let canvasEnd=total,scale=1,viewportWidth=0,gesture=null,raf=0,selected=view.selected,dead=false,playing=false;
   const playable=clips.filter(c=>!outputs.get(c.id).hidden&&c.enabled!==false);
   const cuts=[...new Set(playable.flatMap(c=>[c.start,c.start+c.duration]).filter(n=>n<end))].sort((a,b)=>a-b);
   const markers=new Map((p.timeline.markers||[]).map(m=>[m.frame,m]));
@@ -178,7 +178,12 @@ export function timelineView({record,root,p,view,title,seek,select,commit,action
   function frame(n,follow=false) {
     view.frame=clamp(Math.round(n)||0,0,Math.max(0,end-1));
     const x=view.frame*scale,stamp=timecode(view.frame,fps);
-    const scrollTo=follow&&playing&&!gesture&&(x<scroll.scrollLeft||x>scroll.scrollLeft+scroll.clientWidth-rail-12);
+    // The monitor already changed several controls in this frame. Reading
+    // layout here used to flush the entire editor on each video callback.
+    // ResizeObserver and the scroll handler own these measurements.
+    const left=view.scroll||0;
+    const scrollTo=follow&&playing&&!gesture&&view.zoom>1&&viewportWidth>0&&
+      (x<left||x>left+viewportWidth-12);
     cursor.style.transform='translateX('+x+'px)';if(document.activeElement!==time)time.value=stamp;
     ruler.setAttribute('aria-valuenow',view.frame);ruler.setAttribute('aria-valuetext',stamp);
     if(scrollTo)scroll.scrollLeft=Math.max(0,x-40);
@@ -254,7 +259,8 @@ export function timelineView({record,root,p,view,title,seek,select,commit,action
   }
   function layout(){
     if(dead||!scroll.clientWidth)return;
-    scale=Math.max(1,scroll.clientWidth-rail-2)/total*view.zoom;
+    viewportWidth=scroll.clientWidth-rail;
+    scale=Math.max(1,viewportWidth-2)/total*view.zoom;
     canvasEnd=total;sheet.style.width=(rail+total*scale)+'px';ticks();
     for(const n of nodes){const c=display.get(n.dataset.clip);geometry(n,c.start,c.duration);artwork(n,c,c.duration*scale);}
     frame(view.frame);

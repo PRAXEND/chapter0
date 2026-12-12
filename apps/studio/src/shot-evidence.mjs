@@ -1,6 +1,7 @@
+import {sourceTimestamp} from '../www/frame-clock.js';
 import {randomUUID} from 'node:crypto';
 import {mediaSlot} from './media-runtime.mjs';
-import {fileHash,frameAt} from './media.mjs';
+import {verifyOriginal,frameAt} from './media.mjs';
 import {privateVoiceReference} from './style-audio.mjs';
 import {publicText} from './source-privacy.mjs';
 import {filmstrip} from './filmstrip.mjs';
@@ -49,10 +50,9 @@ export async function sourceCompare(ctx){
   const {p,a,signal,store}=ctx,{windows}=a,cache=store.paths(p.id).cache;
   assert(Array.isArray(windows)&&windows.length>=1&&windows.length<=4,'请选择 1–4 个原片窗口。');
   const images=[],candidates=[];
-  const verified=new Set();
   for(const [j,w] of windows.entries()){
     const asset=inProject(p,w?.assetId);
-    assert(asset?.sha256,'请指定本工程中有指纹的原画面。');
+    assert(asset&&/^[0-9a-f]{64}$/.test(asset.sha256),'请指定本工程中有指纹的原画面。');
     const still=asset.kind==='image',fps=asset.frameRate||p.profile.fps;
     const step=still?1:w.step??1,first=w.fromFrame??0;
     const available=still?1:asset.frames||Math.floor(asset.duration*fps+1e-5);
@@ -61,7 +61,8 @@ export async function sourceCompare(ctx){
       Number.isInteger(count)&&count>0&&count<=16&&first+(count-1)*step<available,'请检查原片起始帧、步长和取样数量。');
     const frames=Array.from({length:count},(_,i)=>first+i*step);
     const seconds=frames.map(f=>f/fps);
-    const {bytes,...meta}=await mediaSlot(()=>filmstrip(asset.path,{cache,signal,seconds:seconds[0],fps,frames,step,
+    const generation=await verifyOriginal(asset,signal);
+    const {bytes,...meta}=await mediaSlot(()=>filmstrip(asset.path,{cache,signal,seconds:sourceTimestamp(asset,seconds[0]),fps,frames,step,
       width:asset.width,height:asset.height,still}),signal);
     const row={assetId:asset.id,sourceFps:fps,frames,step,seconds,continuous:step===1&&!still,...meta};
     if(a.detect&&process.platform==='darwin'){
@@ -72,9 +73,7 @@ export async function sourceCompare(ctx){
           hint:'末帧本机候选，人物框以左上为原点。须结合画面核实，不据此认定身份或动作。'};
       }catch{signal?.throwIfAborted();row.vision={available:false};}
     }
-    if(!verified.has(asset.id)){
-      assert(await fileHash(asset.path,{signal})===asset.sha256,'原片已变化，请重新导入。');verified.add(asset.id);
-    }
+    assert(generation===await verifyOriginal(asset,signal),'检查中原片已变化，请重新对照。');
     row.token=remember(ctx,asset,row);
     candidates.push(row);
     images.push({role:'候选 '+(j+1)+' · '+asset.id+' · 左上起依次为源帧 '+frames.join('、'),frame:first,bytes,
@@ -83,7 +82,7 @@ export async function sourceCompare(ctx){
   }
   return {data:{candidates,notice:'源帧号按原片帧率，变帧率以解码画面核实。步长大于 1 的图只证明所示时刻。用 footage.note 标出可用区间与实际动作。'},images};
 }
-export function sourceNote(ctx){
+export async function sourceNote(ctx){
   check(ctx);
   const {store,p,a}=ctx,db=tables(store);
   const row=db.prepare('SELECT * FROM shot_evidence WHERE project=? AND token=?').get(p.id,a.token||'');
@@ -96,6 +95,8 @@ export function sourceNote(ctx){
   const item={fromFrame,toFrame,actionFrame,sourceFps,seconds:actionFrame/sourceFps,sheetSha256:sha256,
     subject:clean(a.subject,90),action:clean(a.action,180),angle:clean(a.angle,60),note:clean(a.note,240),sampleStep:step,
     origin:'codex',confidence:['high','medium','low'].includes(a.confidence)?a.confidence:'medium'};
+  await verifyOriginal(inProject(p,row.asset),ctx.signal);
+  check(ctx);
   db.prepare('UPDATE shot_evidence SET observation=?,created=? WHERE project=? AND token=?').run(JSON.stringify(item),Date.now(),p.id,row.token);
   return {data:{recorded:true,assetId:row.asset,actionFrame,token:row.token}};
 }
@@ -107,7 +108,10 @@ export async function browseObservations(ctx){
   if(a.scan){
     const asset=inProject(p,a.assetId);
     assert(asset?.kind==='video','请指定一条视频进行运动扫描。');
+    const generation=await verifyOriginal(asset,signal);
     const s=await scanMotionWindows(asset,{signal,cache:store.paths(p.id).cache});
+    assert(generation===await verifyOriginal(asset,signal),'扫描中原片已变化，请重试。');
+    check(ctx);
     const fps=asset.frameRate||p.profile.fps;
     data.candidates=s.candidates.slice(0,24).map(({fromSeconds,toSeconds,activeFraction,sourceStart,sourceEnd})=>({
       fromSeconds,toSeconds,sourceStart,sourceEnd,activeFraction,

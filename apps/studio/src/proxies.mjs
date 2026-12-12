@@ -31,7 +31,12 @@ export function previewProject(p,quality='source'){
   // reduced canvas, without rescaling the source clock or built-in V8 typography.
   const clips=p.timeline.clips.map(c=>{
     const style=c.style&&{...c.style};
-    if(style)for(const k of ['fontSize','outlineWidth','strokeWidth'])if(Number.isFinite(style[k]))style[k]=Math.max(1,style[k]*factor);
+    // ASS typography is expressed in canvas pixels. Keeping a full-size
+    // shadow or letter spacing on a quarter canvas changes line width and
+    // emphasis. Zero outline and negative tracking are meaningful values.
+    if(style)for(const k of ['fontSize','outlineWidth','strokeWidth','letterSpacing','shadow']){
+      if(Number.isFinite(style[k]))style[k]=k==='fontSize'?Math.max(1,style[k]*factor):style[k]*factor;
+    }
     const graded=c.pictureAdjust&&(c.pictureAdjust.mosaic||c.pictureAdjust.blur);
     if(!style&&!graded)return c;
     const clip={...c};

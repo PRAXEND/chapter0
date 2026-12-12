@@ -1,3 +1,4 @@
+import {sourceTimestamp} from '../www/frame-clock.js';
 import {outputView} from '../www/tracks.js';
 import {hasAlpha} from '../www/adjustments.js';
 import {localAtSource} from '../www/clip-automation.js';
@@ -237,6 +238,7 @@ export async function readVisualFrame(deps, project, requested, signal) {
     file = asset.path;
     description = '本期原素材 ' + asset.id + ' 源秒 ' + at;
     properties = { source: 'asset', assetId: asset.id, assetHash: asset.sha256, seconds: at, kind: asset.kind };
+    at=sourceTimestamp(asset,at);
   } else if (requested.source === 'style') {
     const s = await deps.styleLibrary.get(project.style.id, project.style.version);
     const ref =

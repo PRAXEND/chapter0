@@ -1,4 +1,5 @@
 import {sheet,escapeText as esc} from './track-panel.js';
+import {sourceTimestamp} from './frame-clock.js';
 import {commonRange,cameraPlan} from './angles.js';
 import {endFrame} from './export-model.js';
 
@@ -63,7 +64,7 @@ export function cameraRoom({p,view,commit,signal},format){
       if(!cuts.length)return;
       cursor=Math.max(lo,Math.min(hi-1,Number(frame)));
       for(const [i,v] of videos().entries()){
-        const time=(clips[i].videoStart||0)+(cursor+offsets[i]+(playing?0:.15))/fps;
+        const time=sourceTimestamp(clips[i],(cursor+offsets[i]+(playing?0:.15))/fps);
         if(force||!playing||Math.abs(v.currentTime-time)>2/fps)v.currentTime=Math.max(0,time);
       }
       paint();
@@ -94,7 +95,7 @@ export function cameraRoom({p,view,commit,signal},format){
         await Promise.all(group.map((v,i)=>{v.muted=clips[i].id!==audio.value;return v.play();}));
         const tick=()=>{
           if(!playing||token!==run)return;
-          const now=Math.floor((lead.currentTime-(clips[group.indexOf(lead)].videoStart||0))*fps+.0001)-base;
+          const now=Math.floor((lead.currentTime-sourceTimestamp(clips[group.indexOf(lead)],0))*fps+.0001)-base;
           if(lead.ended||now>=hi){pause();show(hi-1);return;}
           if(now>=lo&&now!==cursor)show(now);
           raf=requestAnimationFrame(tick);
@@ -127,7 +128,7 @@ export function cameraRoom({p,view,commit,signal},format){
       for(const [i,v] of videos().entries()){
         v.muted=true;
         const target=url+'/assets/'+encodeURIComponent(clips[i].id);
-        v.onloadedmetadata=()=>{if(!playing&&cuts.length)v.currentTime=Math.max(0,(clips[i].videoStart||0)+(cursor+offsets[i]+.15)/fps);};
+        v.onloadedmetadata=()=>{if(!playing&&cuts.length)v.currentTime=Math.max(0,sourceTimestamp(clips[i],(cursor+offsets[i]+.15)/fps));};
         v.onerror=()=>{if(v.isConnected)note.textContent='机位 '+(i+1)+' 预览加载失败。请检查文件或使用浏览器可解码的副本。';};
         if(v.getAttribute('src')!==target)v.src=target;
       }

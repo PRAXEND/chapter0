@@ -1,3 +1,4 @@
+import {sourceTimestamp} from '../www/frame-clock.js';
 import path from 'node:path';
 import {mkdir, rename, rm, stat} from 'node:fs/promises';
 import {randomUUID} from 'node:crypto';
@@ -17,8 +18,9 @@ export function trackArtwork() {
     if (wave ? !asset.hasAudio : !['video','image'].includes(asset.kind)) throw fault('素材没有此轨道的预览。',404);
     if (!Number.isSafeInteger(milliseconds) || milliseconds < 0) throw fault('无效的原片时间。');
     const at = wave || asset.kind === 'image' ? 0 : Math.min(Math.round(milliseconds/100)*100, Math.max(0,Math.floor((asset.duration-.12)*1000)));
+    const seek=sourceTimestamp(asset,at/1000);
     const directory=path.join(cache,'track-art-v1');
-    const file=path.join(directory,asset.sha256+'-'+(wave?'peak-v2':type)+'-'+at+(wave?'.png':'.jpg'));
+    const file=path.join(directory,asset.sha256+'-'+(wave?'peak-v2':type)+'-'+(wave?0:Math.round(seek*1000))+(wave?'.png':'.jpg'));
     if ((await stat(file).catch(()=>null))?.size) return file;
     signal.throwIfAborted();
     if (pending.has(file)) return pending.get(file);
@@ -38,7 +40,7 @@ export function trackArtwork() {
           'apad=whole_len='+samples,'atrim=end_sample='+samples,
           'showwavespic=s=1600x64:colors=white:draw=full:scale=sqrt:filter=peak'];
         const args=wave ? [...inputArgs(asset.path),'-filter_complex','[0:a:0]'+envelope.join(',')+'[v]','-map','[v]'] :
-          [...(at?['-ss',String(at/1000)]:[]),...inputArgs(asset.path),'-map','0:v:0','-vf',poster?'scale=480:306:force_original_aspect_ratio=decrease':'scale=112:56:force_original_aspect_ratio=increase,crop=112:56','-q:v',poster?'3':'5'];
+          [...(seek?['-ss',String(seek)]:[]),...inputArgs(asset.path),'-map','0:v:0','-vf',poster?'scale=480:306:force_original_aspect_ratio=decrease':'scale=112:56:force_original_aspect_ratio=increase,crop=112:56','-q:v',poster?'3':'5'];
         await run(ffmpeg,[...ffBase,...args,'-frames:v','1','-threads','1',temp],{signal});
         signal.throwIfAborted();
         await rename(temp,file);return file;

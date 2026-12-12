@@ -20,6 +20,11 @@ export const baseText=fps=>{
   return d+'/'+n;
 };
 export const rateLabel=fps=>String(Number(fps.toFixed(3)));
+// Asset time zero is the first picture. A recording may start with audio
+// before its video stream. Add that lead once, only at a file decoder.
+export function sourceTimestamp(asset,seconds){
+  return asset?.kind==='image'?0:(asset?.videoStart||0)+seconds;
+}
 export function frameSample(frame,fps,sampleRate=48000){
   const {numerator,denominator}=clockRate(fps);
   return Math.round(frame*denominator*sampleRate/numerator);

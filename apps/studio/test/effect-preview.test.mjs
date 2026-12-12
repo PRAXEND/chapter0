@@ -74,6 +74,17 @@ test('a cut can be auditioned with handles and a new tracked mask can be preview
   assert.equal(result.find(k=>k.id==='blue').transition.duration,12);
 });
 
+test('reduced previews preserve signed letter spacing, shadow, zero outline and animation time',()=>{
+  const style={letterSpacing:-4,shadow:12,outlineWidth:0,fontSize:60,strokeWidth:6,typeFrames:15,typeCues:[0,9,22]};
+  const project={profile:{width:1080,height:1920},timeline:{clips:[{style},{style:{...style,outlineWidth:2,letterSpacing:16}}]}};
+  const quarter=previewProject(project,'quarter');
+  assert.deepEqual(quarter.timeline.clips[0].style,{...style,letterSpacing:-1,shadow:3,fontSize:15,strokeWidth:1.5});
+  assert.equal(quarter.timeline.clips[1].style.outlineWidth,.5);
+  assert.equal(quarter.timeline.clips[1].style.letterSpacing,4);
+  assert.equal(style.letterSpacing,-4);
+  assert.equal(style.shadow,12);
+});
+
 test('reduced previews scale mosaic and blur without mutating saved values',()=>{
   const pictureAdjust={blur:10,mosaic:20};
   const project={profile:{width:1920,height:1080},timeline:{clips:[{pictureAdjust},{adjustment:true,pictureAdjust}]}};

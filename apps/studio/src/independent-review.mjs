@@ -1,3 +1,4 @@
+import {sourceTimestamp} from '../www/frame-clock.js';
 import {focalFrames} from './take-review.mjs';
 import {listenFeedback} from './audio-audit.mjs';
 import {publicText,publicField} from './source-privacy.mjs';
@@ -430,7 +431,7 @@ export function createFinalReviewer({
           if (asset && checked.get(asset.id) !== sample.assetHash) throw Error('source-changed');
           const file = sample.kind === 'candidate' ? candidate.file : asset?.path || style.baseline.path;
           const output = path.join(tmp, sample.id + '.jpg');
-          await media.frameAt(file, sample.seconds, output, { maxWidth: limits.maxWidth, signal: combined });
+          await media.frameAt(file, sourceTimestamp(asset,sample.seconds), output, { maxWidth: limits.maxWidth, signal: combined });
           let bytes = await readFile(output);
           if(motionTargets.has(sample.id)){
             try{

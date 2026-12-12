@@ -489,3 +489,40 @@ test('a local patch compares only the shared channels and never relabels old aud
   assert.notEqual(compare.sound.before.sha256,compare.sound.after.sha256);
   assert.equal(compare.sound.after.subjective,'unverified');
 });
+
+test('leading audio never shifts the actual action between single frames, Codex strips and a delivered title',async t=>{
+  const {readVisualFrame}=await import('../src/director-visual.mjs');
+  const {root,id,store,deps,current,call,apply}=await setup(t,{real:true});
+  const ff=await requiredTool('ffmpeg'),input=path.join(root,'delayed-picture.mov');
+  execFileSync(ff,[...ffBase,'-itsoffset','0.5','-f','lavfi','-i',
+    "color=black:s=320x180:r=24:d=3,drawbox=c=white:t=fill:enable='gte(n,12)'",
+    '-f','lavfi','-i','sine=f=482:r=48000:d=3.5','-map','0:v:0','-map','1:a:0',
+    '-c:v','libx264','-pix_fmt','yuv420p','-c:a','pcm_s16le',input]);
+  const a=await store.addAsset(id,input);
+  assert.equal(a.videoStart,.5);
+  assert.equal(a.audioStart,-.5);
+  apply([shot('shot',a.id,0,30,4),add({id:'title',track:'graphic',start:0,duration:6,text:'亮起'})]);
+  const pixel=(bytes,x,y)=>execFileSync(ff,[...ffBase,'-i','pipe:0','-vf','crop=4:4:'+x+':'+y+',format=gray',
+    '-frames:v','1','-f','rawvideo','pipe:1'],{input:bytes})[0];
+  const single=await readVisualFrame(deps,current(),{source:'asset',id:a.id,seconds:.5});
+  assert.equal(single.frame.seconds,.5);
+  assert.ok(pixel(Buffer.from(single.url.split(',')[1],'base64'),60,60)>205);
+  const seen=await call('footage.compare',{windows:[{assetId:a.id,fromFrame:11,count:3}]},'read');
+  assert.ok(pixel(seen.images[0].bytes,100,90)<40);
+  assert.ok(pixel(seen.images[0].bytes,438,90)>205);
+  const {token}=seen.response.result.candidates[0];
+  const note={subject:'灯',action:'亮起',angle:'正面',actionFrame:12,token};
+  await call('footage.note',note);
+  const move={clipId:'shot',token,targets:[{id:'title'}]};
+  await call('motion.align',move);
+  assert.equal(current().timeline.clips.find(c=>c.id==='title').start,8);
+  const output=path.join(root,'actual.mp4');
+  await renderProject(current(),{directory:root,output});
+  const sync=execFileSync(ff,[...ffBase,'-i',output,'-vf','crop=4:4:24:24,format=gray','-an','-f','rawvideo','-']);
+  assert.ok(sync[7*16]<40&&sync[8*16]>205);
+  // A registered receipt alone cannot excuse changed source bytes.
+  await writeFile(a.path,'replaced');
+  await assert.rejects(call('footage.note',note),/指纹/);
+  await assert.rejects(call('motion.align',move),/指纹/);
+  await assert.rejects(call('footage.index',{scan:true,assetId:a.id},'read'),/指纹/);
+});

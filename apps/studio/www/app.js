@@ -22,7 +22,7 @@ import {endFrame} from './export-model.js';
 import {exportRoom,watchExports} from './export-room.js';
 import {assetPage,bindAssetPage,reuseMedia} from './media-page.js';
 import {styleDesk,mountStyles,readScene,sceneProblem} from './style-desk.js';
-import {frameRates,rateLabel} from './frame-clock.js';
+import {frameRates,rateLabel,sourceTimestamp} from './frame-clock.js';
 import {timecode,timelineView} from './timeline.js';
 import {createTimelinePlayer} from './timeline-player.js';
 let timeline,transport,advanced,editorView,editorProject,openingProject=0,viewEpoch=0,styleEpoch=0,dialogEpoch=0;
@@ -961,7 +961,7 @@ function previewOriginal(asset,{fromFrame=0,toFrame}={}){
   </fieldset>`;
   modal(asset.name,markup+bounds+picks+mark);
   const player=el('source-preview');
-  const origin=asset.videoStart||0;
+  const origin=sourceTimestamp(asset,0);
   player.dataset.origin=origin;
   const first=origin+Math.max(0,fromFrame/fps);
   // Set the pending start as soon as the element exists. On WebKit the
@@ -1464,7 +1464,13 @@ async function runAction(act,id){
    await proj('/source-options/pick',{items});resultChoices.delete(p.id);return go(p.id,'assets');}
  case 'add-url':await proj('/url',{url:val('asset-url'),rights:val('asset-rights')});return again();
  case 'transcribe':notice('正在本地转录');await proj('/transcript',{assetId:id});return again();
- case 'play-line':{const u=s.utterances[Number(id)];modal('原句试听',`<audio id="line-audio" controls src="${aid(u.assetId)}"></audio><p>${esc(u.text)}</p>`);const a=el('line-audio');a.addEventListener('loadedmetadata',()=>{a.currentTime=u.start;a.play().catch(()=>{});},{once:true});a.ontimeupdate=()=>{if(a.currentTime>=u.end)a.pause();};return;}
+ case 'play-line':{
+   const u=s.utterances[Number(id)],asset=p.assets.find(a=>a.id===u.assetId);
+   modal('原句试听',`<audio id="line-audio" controls src="${aid(u.assetId)}"></audio><p>${esc(u.text)}</p>`);
+   const a=el('line-audio'),end=sourceTimestamp(asset,u.end);
+   a.addEventListener('loadedmetadata',()=>{a.currentTime=sourceTimestamp(asset,u.start);a.play().catch(()=>{});},{once:true});
+   a.ontimeupdate=()=>{if(a.currentTime>=end)a.pause();};return;
+ }
  case 'restore-line':{const u=s.utterances[Number(id)];await proj('/restore-sentence',{assetId:u.assetId,utteranceId:u.id,baseRevision:p.revision});notice('已将原句恢复到时间线');return again();}
  case 'personal-style':{
    const selected=p.timeline.clips.filter(c=>c.id===s.clip);

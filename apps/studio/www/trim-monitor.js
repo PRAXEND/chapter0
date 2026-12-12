@@ -1,4 +1,4 @@
-import {timecodeAt,parseTimecode} from './frame-clock.js';
+import {timecodeAt,parseTimecode,sourceTimestamp} from './frame-clock.js';
 
 const clamp=(value,min,max)=>Math.max(min,Math.min(value,max));
 
@@ -49,7 +49,7 @@ export function trimMonitor(host,p,format){
       if(video)video.setAttribute('aria-label',caption.textContent);
       at=asset?.kind==='image'?0:clamp(n/fps,0,Math.max(0,(asset?.duration||0)-.001));
       if(video&&!fallback){
-        target=(asset.videoStart||0)+Math.min(asset.duration-.0001,at+.1/(sourceRate||fps));seek();
+        target=sourceTimestamp(asset,Math.min(asset.duration-.0001,at+.1/(sourceRate||fps)));seek();
       }else if(fallback||asset?.kind==='image')still();
     }};
   }

@@ -1,3 +1,4 @@
+import {sourceTimestamp} from '../www/frame-clock.js';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { setImmediate as nextTurn } from 'node:timers/promises';
@@ -8,7 +9,7 @@ import { requiredTool, mediaSlot, inputArgs } from './media-runtime.mjs';
 
 const execute = promisify(execFile);
 const width = 96, height = 60, rate = 2, maxSeconds = 160;
-const version = 1;
+const version = 2;
 const shapeCache = new Map();
 
 // Use the reviewer's sampling grid and luminance transfer. Precompute indices once per image size.
@@ -254,7 +255,7 @@ export async function scanMotionWindows(asset, { signal, cache, ffmpeg } = {}) {
     for (const section of plan) {
       active.throwIfAborted();
       const limit = Math.max(1, Math.ceil(section.duration * rate));
-      const { stdout } = await execute(executable, ['-nostdin', '-v', 'error', '-ss', String(section.start),
+      const { stdout } = await execute(executable, ['-nostdin', '-v', 'error', '-ss', String(sourceTimestamp(asset,section.start)),
         ...inputArgs(asset.path), '-t', String(section.duration), '-map', '0:v:0', '-an', '-sn', '-dn',
         '-vf', 'fps=' + rate + ':round=up,scale=' + width + ':' + height + ':flags=area,format=gray',
         '-filter_threads', '1', '-threads', '1', '-frames:v', String(limit), '-f', 'rawvideo', 'pipe:1'],

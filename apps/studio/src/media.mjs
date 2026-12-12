@@ -4,7 +4,7 @@ export async function inspectionPlate(...args){
 import {finishBuses} from './audio-channel.mjs';
 import {rawBus,route,busKeys} from '../www/mix-routing.js';
 import {extraFrames,lensChain,particleFiles} from './lens-effects.mjs';
-import {clockRate,baseText,rateText,frameSample} from '../www/frame-clock.js';
+import {clockRate,baseText,rateText,frameSample,sourceTimestamp} from '../www/frame-clock.js';
 import {metalPreview} from './metal-preview.mjs';
 import {soundRange} from './playback-identity.mjs';
 import {changingTempo,retimeAudio} from './retime-audio.mjs';
@@ -186,7 +186,7 @@ export function buildVisualInput(clip, span, asset, profile, index, interpolatio
   const anchor = asset.kind === 'image' || (rate === 1 && asset.frameRate === fps) ? first : clock.start;
   const skip = first - anchor;
   const source = (clock.sourceIn + (anchor - clock.start) * rate) / fps;
-  const args = asset.kind === 'image' ? ['-loop', '1', '-framerate', rateText(fps), ...inputArgs(asset.path)] : ['-ss', rounded(source+(asset.videoStart||0)), ...inputArgs(asset.path)];
+  const args = asset.kind === 'image' ? ['-loop', '1', '-framerate', rateText(fps), ...inputArgs(asset.path)] : ['-ss', rounded(sourceTimestamp(asset,source)), ...inputArgs(asset.path)];
   const transformed=transformSource(asset,clip.pictureAdjust);
   asset=transformed.asset;
   const cover = clip.fit === 'cover';
@@ -406,7 +406,7 @@ export function audioDecode(clip,fps,first,end,asset={}) {
   const filter=[...(lead?['aresample=48000','adelay='+lead+'S:all=1']:[]),`atrim=duration=${rounded(duration)}`,'asetpts=PTS-STARTPTS','aresample=48000',...tempo(rate),
     `volume=${rounded(clip.gain??1)}`,'apad',`atrim=start_sample=${skip-seek}:end_sample=${skip-seek+count}`,'asetpts=PTS-STARTPTS',...audioFilters(clip,fps,first)];
   finishAudio(filter,clip,fps,first);
-  return {source:source+(asset.videoStart||0),filter:filter.join(',')};
+  return {source:sourceTimestamp(asset,source),filter:filter.join(',')};
 }
 
 async function renderMix(clips, media, work, fps, mixStart, mixEnd, ffmpeg, signal, ending, master={},preMaster=false,busId=null,tap=null) {

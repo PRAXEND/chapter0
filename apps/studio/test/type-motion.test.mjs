@@ -8,6 +8,7 @@ import {section} from '../src/clip-edit.mjs';
 import {ffBase,requiredTool} from '../src/media-runtime.mjs';
 import {cueSchedule,typePlan} from '../www/type-design.js';
 import {createAss,createSrt} from '../src/text-tracks.mjs';
+import {previewProject} from '../src/proxies.mjs';
 import {captionTable} from '../www/captions.js';
 
 const profile={width:360,height:160,fps:30};
@@ -47,4 +48,24 @@ test('libass reveals without changing anchor position and cutting preserves char
   assert.equal(width(0)[0],width(19)[0]);
   const cut=await draw([[0,9],[9,20]].map(([a,b])=>({...clip,...section(clip,a,b,{profile})})));
   assert.ok(raw.equals(cut));
+});
+
+test('native caption ink covers the same width on source, half and quarter canvases',async t=>{
+  const dir=await mkdtemp(path.join(os.tmpdir(),'studio-subtitle-scale-'));
+  t.after(()=>rm(dir,{recursive:true,force:true}));
+  const ff=await requiredTool('ffmpeg');
+  const caption={...clip,text:'图文间距 1234',style:{fontSize:88,fontFamily:'PingFang SC',letterSpacing:16,outlineWidth:0,shadow:12}};
+  const p={profile:{width:1440,height:640,fps:30},timeline:{clips:[caption]}};
+  const widths=[];
+  for(const quality of ['source','half','quarter']){
+    const view=previewProject(p,quality),{width,height}=view.profile;
+    await writeFile(path.join(dir,'size.ass'),createAss(view.timeline.clips,view.profile));
+    const pixels=execFileSync(ff,[...ffBase,'-f','lavfi','-i','color=black:s='+width+'x'+height+':r=30',
+      '-vf','ass=size.ass','-frames:v','1','-pix_fmt','gray','-f','rawvideo','-'],{cwd:dir,maxBuffer:2<<20});
+    let left=width,right=0;
+    for(let i=0;i<pixels.length;i++)if(pixels[i]>150){left=Math.min(left,i%width);right=Math.max(right,i%width);}
+    assert.ok(right-left>width*.2);
+    widths.push((right-left+1)/width);
+  }
+  assert.ok(Math.max(...widths)-Math.min(...widths)<.012,JSON.stringify(widths));
 });

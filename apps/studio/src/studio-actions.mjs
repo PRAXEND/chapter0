@@ -1,9 +1,8 @@
 import {libraryPlan,librarySearch,libraryDraft,libraryReuse} from './creative-bank.mjs';
 import {alignAction,followLayer} from '../www/motion-anchor.js';
-import {listObservations} from './shot-evidence.mjs';
 import {reviewPatch,reviewStrips,reviewChange,imageDelta,compareWindow} from './take-review.mjs';
 import {auditMix} from './audio-audit.mjs';
-import {sourceCompare,sourceNote,browseObservations} from './shot-evidence.mjs';
+import {sourceCompare,sourceNote,browseObservations,listObservations} from './shot-evidence.mjs';
 import {musicFit,tempo} from '../www/music-fit.js';
 import {randomUUID,createHash} from 'node:crypto';
 import {copyFile,readFile} from 'node:fs/promises';
@@ -138,6 +137,7 @@ async function anchorPlan(ctx){
   if(ctx.action==='motion.align'){
     const found=a.token&&listObservations(store,p,'',c.assetId).find(row=>row.token===a.token);
     if(a.token&&!found)throw Error('请先核对原片动作和当前镜头。');
+    if(found)await verifyOriginal(mediaAsset(p,c.assetId),signal);
     return alignAction(p,c,found?found.seconds:a.seconds,a.targets);
   }
   const layer=selectedClip(p,a.layerId);

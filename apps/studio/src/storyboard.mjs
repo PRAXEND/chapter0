@@ -1,3 +1,4 @@
+import {sourceTimestamp} from '../www/frame-clock.js';
 import {isLocked,laneOf} from '../www/tracks.js';
 import {sourceKey} from './source-privacy.mjs';
 import {contentStage} from '../www/motion-clock.js';
@@ -75,10 +76,13 @@ export async function transcriptFor(deps, project, asset, signal) {
   const { cache } = await deps.store.paths(project.id);
   const rows = await deps.audio.transcribe(asset.path, { directory: cache, signal });
   signal?.throwIfAborted();
+  // whisper.cpp starts at the first sample of the decoded WAV. Store
+  // utterances on the same picture-relative clock as sourceIn and captions.
+  const offset=asset.kind==='video'?asset.audioStart||0:0;
   const transcript = rows.flatMap((row, i) => {
     const text = String(row.text || '').trim();
-    const start = Math.max(0, Number(row.start));
-    const end = Math.min(asset.duration, Number(row.end));
+    const start = Math.max(0, Number(row.start)+offset);
+    const end = Math.min(asset.duration, Number(row.end)+offset);
     return text && Number.isFinite(start) && Number.isFinite(end) && end > start
       ? [{ id: asset.id + '-s' + i, text, start, end }]
       : [];
@@ -221,7 +225,7 @@ export async function localScenes(deps, project, signal) {
 }
 
 async function holdFrame(deps, project, asset, seconds, signal) {
-  const key = digest([asset.sha256, seconds]);
+  const key = digest([asset.sha256, seconds,...(asset.videoStart?[asset.videoStart]:[])]);
   const existing = (await deps.store.get(project.id)).assets.find((a) => a.source?.holdKey === key);
   if (existing) return existing;
   const cache = (await deps.store.paths(project.id)).cache;
@@ -229,7 +233,7 @@ async function holdFrame(deps, project, asset, seconds, signal) {
   const scratch = await mkdtemp(path.join(cache, 'hold-'));
   try {
     const file = path.join(scratch, 'hold.jpg');
-    await deps.media.frameAt(asset.path, seconds, file, { signal });
+    await deps.media.frameAt(asset.path, sourceTimestamp(asset,seconds), file, { signal });
     signal?.throwIfAborted();
     return await deps.store.addAsset(project.id, file, {
       role: 'hold',

@@ -1,3 +1,4 @@
+import {sourceTimestamp} from '../www/frame-clock.js';
 import {outputView} from '../www/tracks.js';
 import {sourceAt,localAtSource,curveRuns} from '../www/clip-automation.js';
 import {execFile} from 'node:child_process';
@@ -201,12 +202,12 @@ export async function measureMotion(project,windows,ffmpeg,signal,videoPath,{sta
         const result=pair.every(p=>p.change<1.6)?'no-detectable-change':pair.every(p=>p.afterGlobalMotion<3.2)?'consistent-with-camera-movement':'changing-footage';
         return {pair,result};
       };
-      const source=await compare(asset.path,times),candidate=await compare(videoPath,fractions.map(u=>(from+d*u)/fps),crop);
+      const source=await compare(asset.path,times.map(t=>sourceTimestamp(asset,t))),candidate=await compare(videoPath,fractions.map(u=>(from+d*u)/fps),crop);
       const kind=source.result==='changing-footage'?candidate.result:source.result,count=to-from+1;
       let confirmedFrozen=false;
       if(kind==='no-detectable-change'){
         const sourceStill=source.result==='no-detectable-change';
-        confirmedFrozen=await checkFrozen(ffmpeg,sourceStill?asset.path:videoPath,sourceStill?at(0):from/fps,count*(sourceStill?speed:1)/fps,fps/(sourceStill?speed:1),count,signal,sourceStill?null:crop);
+        confirmedFrozen=await checkFrozen(ffmpeg,sourceStill?asset.path:videoPath,sourceStill?sourceTimestamp(asset,at(0)):from/fps,count*(sourceStill?speed:1)/fps,fps/(sourceStill?speed:1),count,signal,sourceStill?null:crop);
       }
       records.push({assetId:asset.id,clipId:clip.id,...((exposed||stage.viewport)&&{sampledRegion:stage.bounds(exposed||{x:0,y:0,width:1,height:1})}),fromFrame:from,toFrame:to,sourceTimes:times,comparisons:source.pair,candidateComparisons:candidate.pair,
         sourceResult:source.result,candidateResult:candidate.result,result:kind,confirmedFrozen});
@@ -385,7 +386,7 @@ async function closingFrameMatch(ffmpeg,videoPath,shot,profile,frame,signal,regi
   if(!full)return {frame,matched:null};
   const size=88,w=96,h=Math.max(20,Math.round(w*profile.height/profile.width));
   const sourceSeconds=asset.kind==='image'?0:sourceAt(clip,frame-clip.start)/profile.fps;
-  const src=await decodePixels(ffmpeg,asset.path,asset.kind==='image'?null:sourceSeconds,size,size,signal),out=await readOutput(frame,w,h);
+  const src=await decodePixels(ffmpeg,asset.path,asset.kind==='image'?null:sourceTimestamp(asset,sourceSeconds),size,size,signal),out=await readOutput(frame,w,h);
   const origin=boxRect(full),pairs=[];
   for(let y=2;y<h-2;y+=2)for(let x=2;x<w-2;x+=2){
     if(regions&&!regions.some(r=>(x+.5)/w>=r.x&&(x+.5)/w<r.x+r.width&&(y+.5)/h>=r.y&&(y+.5)/h<r.y+r.height))continue;

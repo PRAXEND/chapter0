@@ -1,3 +1,4 @@
+import {sourceTimestamp} from '../www/frame-clock.js';
 import {open,readFile,unlink} from 'node:fs/promises';
 import {setImmediate as yieldThread} from 'node:timers/promises';
 import {endianness} from 'node:os';
@@ -78,7 +79,7 @@ async function readPcm(ffmpeg,asset,from,to,file,signal){
   if(lead>=samples)return new Float32Array(samples*2);
   const filter=['aresample=48000',...(lead?['adelay='+lead+'S:all=1']:[]),
     'apad=whole_len='+samples,'atrim=end_sample='+samples,'asetpts=PTS-STARTPTS'];
-  await run(ffmpeg,[...ffBase,'-ss',(source+(asset.videoStart||0)).toFixed(9),...inputArgs(asset.path),
+  await run(ffmpeg,[...ffBase,'-ss',sourceTimestamp(asset,source).toFixed(9),...inputArgs(asset.path),
     '-map','0:a:0','-vn','-af',filter.join(','),...raw,file],{signal});
   const data=await readFile(file,{signal});
   await unlink(file);
