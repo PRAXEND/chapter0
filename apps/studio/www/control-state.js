@@ -140,6 +140,26 @@ export function jobReason(action,{jobs=[],hasClips=false,message='',approvalRevi
   return '';
 }
 
+// The key survives every uncertain response. A successful recovery must
+// navigate to the recovered media, without asking the creator to try again.
+export async function submitMusic(p,prompt,seconds,pending,send){
+  const key=JSON.stringify([p.id,prompt,seconds]),requestId=pending.get(key)||crypto.randomUUID();
+  pending.set(key,requestId);
+  try{
+    await send('/cloud-music',{requestId,prompt,seconds,expectedBudget:p.settings.cloudBudget});
+    pending.delete(key);return false;
+  }catch(error){
+    const receipt=await send('/music-receipt/'+encodeURIComponent(requestId)).catch(()=>null);
+    if(receipt?.id===requestId){
+      if(receipt.status==='done'){
+        if(receipt.missing||!receipt.assetId)throw Error('服务商已完成配乐，本地原件需要重连。请先核对素材，勿重复下单。');
+        pending.delete(key);return true;
+      }
+      if(receipt.status==='rejected')pending.delete(key);
+    }
+    throw error;
+  }
+}
 export function remainingMusic(p){
   const used=(p?.musicReceipts||[]).filter(r=>r.status!=='rejected').reduce((n,r)=>n+r.seconds,0);
   return Math.max(0,Number(p?.settings?.cloudBudget||0)-used);

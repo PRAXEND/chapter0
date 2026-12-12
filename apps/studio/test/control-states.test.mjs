@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {actionGate,dependencies,durationProblem,jobReason,musicOrderReason,remainingMusic} from '../www/control-state.js';
+import {actionGate,dependencies,durationProblem,jobReason,musicOrderReason,remainingMusic,submitMusic} from '../www/control-state.js';
 import {storyboardSourceRange} from '../www/clip-automation.js';
 
 test('viewing a fact source uses the stored source seconds at the project frame rate',()=>{
@@ -55,4 +55,20 @@ test('unsaved lower limits suppress cloud orders before the action and at dispat
   assert.match(musicOrderReason(p,doc),/不足/);
   p.musicReceipts.push({status:'unknown',seconds:28});
   assert.equal(remainingMusic(p),32);assert.match(musicOrderReason(p,doc),/回执/);
+});
+
+test('lost music response recovers instead of retrying, ambiguous bills keep the same key',async()=>{
+  const sent=[],pending=new Map(),p={id:'studio',settings:{cloudBudget:50}};
+  let status='unknown';
+  const order=()=>submitMusic(p,'cue',12,pending,async(route,req)=>{
+    if(route==='/cloud-music'){sent.push(req.requestId);throw Error('response lost');}
+    assert.equal(route,'/music-receipt/'+sent.at(-1));
+    return {id:sent.at(-1),status,...status==='done'&&{assetId:'original'}};
+  });
+  await assert.rejects(order(),/response lost/);
+  status='sent';await assert.rejects(order(),/response lost/);
+  status='rejected';await assert.rejects(order(),/response lost/);
+  assert.equal(new Set(sent).size,1);assert.equal(pending.size,0);
+  status='done';assert.equal(await order(),true);
+  assert.notEqual(sent.at(-2),sent.at(-1));assert.equal(pending.size,0);
 });

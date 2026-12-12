@@ -42,11 +42,18 @@ export function createMusic(store,fetcher=fetch){
       const p=store.get(id),list=p.musicReceipts||[],r=list.find(r=>r.id===requestId);
       if(!r)throw fault('找不到该云端请求。',404);
       const asset=p.assets.find(a=>a.source?.requestId===requestId&&a.source?.provider==='ElevenLabs Music');
-      if(asset&&await fileHash(asset.path).catch(()=>null)===asset.sha256){
-        const resolved={...r,status:'done',assetId:asset.id,resolvedAt:new Date().toISOString()};
-        store.setMeta(id,{musicReceipts:list.map(entry=>entry.id===r.id?resolved:entry)});return resolved;
+      const verified=asset&&await fileHash(asset.path).catch(()=>null)===asset.sha256;
+      // Another order or a reconciliation can land while the file is being
+      // hashed. Patch only the matching row of a fresh snapshot.
+      const current=store.get(id),receipts=current.musicReceipts||[];
+      const actual=receipts.find(entry=>entry.id===requestId);
+      if(!actual)throw fault('请求回执已改变，请重新核对。',409);
+      if(verified&&current.assets.some(a=>a.id===asset.id&&a.path===asset.path&&a.sha256===asset.sha256)){
+        if(actual.status==='done'&&actual.assetId===asset.id)return actual;
+        const resolved={...actual,status:'done',assetId:asset.id,resolvedAt:new Date().toISOString()};
+        store.setMeta(id,{musicReceipts:receipts.map(entry=>entry.id===requestId?resolved:entry)});return resolved;
       }
-      return r;
+      return actual.status==='done'?{...actual,missing:true}:actual;
     },
     reconcile(id,{requestId,charged}){
       if(typeof charged!=='boolean'||busy.has(id))throw fault('请先核实服务商回执。');

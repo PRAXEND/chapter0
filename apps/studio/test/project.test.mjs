@@ -68,7 +68,11 @@ test('unknown or repeated paid requests cannot silently submit a second order',a
   await assert.rejects(music.compose(p.id,{...input,requestId:'new-receipt'}),/待核实/);assert.equal(count,1);
   music.reconcile(p.id,{requestId:input.requestId,charged:true});await assert.rejects(music.compose(p.id,{...input,requestId:'new-receipt'}),/预算/);
  const asset=await store.addAsset(p.id,file,{requestId:input.requestId,provider:'ElevenLabs Music'});
- const recovered=await music.check(p.id,input.requestId);
+ const recovering=music.check(p.id,input.requestId);
+ const another={id:'second-request',status:'sent',seconds:3};
+ store.setMeta(p.id,{musicReceipts:[...store.get(p.id).musicReceipts,another]});
+ const recovered=await recovering;
+ assert.deepEqual(store.get(p.id).musicReceipts.at(-1),another);
  assert.equal(recovered.status,'done');assert.equal(recovered.assetId,asset.id);assert.equal(count,1);
 });
 test('authorized local voice can be reused in a second project with its actual reference hash',async t=>{
