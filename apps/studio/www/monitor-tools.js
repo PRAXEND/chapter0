@@ -16,7 +16,7 @@ export function bindMonitorTools(monitor,p,api,report,refresh){
   const apply=()=>{
     const value=zoom.value;
     const bounds=viewport.getBoundingClientRect(),width=screen.clientWidth,height=screen.clientHeight;
-    const scale=value==='fit'||!width?1:Math.max(1,p.profile.width/width/window.devicePixelRatio*Number(value)/100);
+    const scale=value==='fit'||!width?1:Math.max(1,p.profile.width/width/window.devicePixelRatio)*Number(value)/100;
     const x=Math.max(0,(width*scale-bounds.width)/2),y=Math.max(0,(height*scale-bounds.height)/2);
     dx=Math.min(x,Math.max(-x,dx));dy=Math.min(y,Math.max(-y,dy));
     screen.classList.toggle('zoomed',scale>1);

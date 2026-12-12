@@ -207,3 +207,32 @@ test('a legacy frozen cut with stretched lettering is replaced by a live frame u
   store.saveJob({...store.getJob('frozen-job'),textAspectVersion:1});
   assert.equal((await player.describe(legacy,options)).source,'cut');
 });
+
+test('J K L shuttle reuses decoded intervals in reverse, cancels cleanly and resets speed for normal playback',async()=>{
+  const {video,children}=testVideoHost(),states=[],reverse=[];
+  const p={id:'shuttle',revision:1,profile,timeline:{clips:[{start:0,duration:frames}]}};
+  const request=async raw=>{
+    const q=new URL(raw,'http://local').searchParams,mode=q.get('mode'),frame=Number(q.get('frame'));
+    if(mode==='reverse')reverse.push(frame);
+    const still=mode==='still',from=still?frame:mode==='reverse'?Math.max(0,frame-4):Math.floor(frame/150)*150;
+    return {ok:true,json:async()=>({source:still?'frame':'window',url:'/media/'+mode+'/'+from,fromFrame:from,
+      toFrame:Math.min(frames,from+(still?1:mode==='reverse'?5:150)),fps,frame,revision:1,length:frames})};
+  };
+  const player=createTimelinePlayer({project:p,video,request,onState:s=>states.push(s)});
+  try{
+    await player.seek(177);await player.shuttle('j');await player.shuttle('j');
+    for(let i=0;i<140&&player.frame>170;i++)await delay(4);
+    assert.ok(player.frame<=170&&reverse.length<=3);assert.equal(states.at(-1).rate,-2);
+    await player.shuttle('k');const stopped=player.frame;await delay(60);assert.equal(player.frame,stopped);
+    assert.equal(player.playing,false);
+    await player.shuttle('j');await player.shuttle('l');await player.shuttle('l');await player.shuttle('l');
+    assert.equal(states.at(-1).rate,4);assert.ok(children.some(v=>v.tag==='video'&&v.playbackRate===4&&!v.paused));
+    await player.pause();await player.play();assert.equal(states.at(-1).rate,1);
+  }finally{player.destroy();}
+});
+test('a reverse request includes the cursor frame and prepares what comes before it',async t=>{
+  const {p,api}=await fixture(t);
+  const response=await api(route(p,303,'reverse'));
+  const d=await response.json();
+  assert.deepEqual([d.fromFrame,d.toFrame],[154,304]);
+});

@@ -28,8 +28,19 @@ export function createTimelinePlayer({project:initial,jobs=[],video,onFrame=()=>
   let p=null,length=0,position=0,playing=false,status='empty',source=null,error=null,dead=false;
   let epoch=0,task=new AbortController(),front=0,timer=0,tick=null,readyNext=null,ended=false,full=null,jobStamp='';
   let slots=[null,null],known=new Map(),lastSeekAt=0,scrubbing=null,displayedFrame=null,visible=null,imageFront=0;
-  let output=null;
-  const state=()=>({status,playing,source,error,frame:position,displayedFrame,length,output});
+  let output=null,rate=1,baseline=null,counts=null,statsAt=0;
+  const qualityOf=v=>{
+    const q=v.getVideoPlaybackQuality?.();
+    return q?{total:q.totalVideoFrames,dropped:q.droppedVideoFrames}:null;
+  };
+  function account(v){
+    const current=qualityOf(v);
+    if(!current||!baseline)return;
+    counts??={total:0,dropped:0};
+    for(const k of ['total','dropped'])counts[k]+=Math.max(0,current[k]-baseline[k]);
+    baseline=current;
+  }
+  const state=()=>({status,playing,source,error,frame:position,displayedFrame,length,output,rate,counts:counts&&{...counts}});
   function notify(next,origin=source,failure=null){status=next;source=origin;error=failure;onState(state());}
   function mark(next){next=Math.min(Math.max(0,next),Math.max(0,length-1));if(position!==next){position=next;onFrame(position);}}
   function present(index){visible='video';for(const img of images)img.style.display='none';videos.forEach((v,i)=>{v.style.display=i===index?'':'none';v.style.visibility=i===index?'visible':'hidden';});}
@@ -44,7 +55,7 @@ export function createTimelinePlayer({project:initial,jobs=[],video,onFrame=()=>
   function handle(e,n){if(!alive(n)||e?.name==='AbortError')return;playing=false;known.clear();full=null;notify('error',source,e?.message||'预览读取失败。');}
   async function describe(f,mode,signal){
     if(matches(full,f))return full;
-    const cached=[...known.values()].find(d=>matches(d,f)&&(mode==='still'||d.toFrame-f>=Math.min(2*d.fps,length-f)));if(cached)return cached;
+    const cached=[...known.values()].find(d=>matches(d,f)&&(mode==='still'||(mode==='reverse'?f-d.fromFrame>=Math.min(2*d.fps,f):d.toFrame-f>=Math.min(2*d.fps,length-f))));if(cached)return cached;
     const q=new URLSearchParams({revision:String(p.revision),frame:String(f),mode,quality});
     const result=await request('/api/projects/'+encodeURIComponent(p.id)+'/playback?'+q,{signal,cache:'no-store'});
     const d=await result.json();signal.throwIfAborted();
@@ -123,14 +134,15 @@ export function createTimelinePlayer({project:initial,jobs=[],video,onFrame=()=>
     return a>=0&&a<b&&b<length?[a,b]:null;
   }
   function replay(start){
-    playing=false;ended=false;mark(start);return play();
+    playing=false;ended=false;mark(start);return play(rate);
   }
   function updateTime(index,seconds){
-    if(!playing||status!=='playing'||index!==front)return;
+    if(!playing||rate<0||status!=='playing'||index!==front)return;
     const d=slots[index];if(!d)return;
     const current=d.fromFrame+timeFrame(seconds,d.fps),loop=loopRange();
     if(loop&&current>loop[1]){replay(loop[0]);return;}
     displayedFrame=Math.min(d.toFrame-1,current);mark(displayedFrame);
+    if(performance.now()-statsAt>650){account(videos[index]);statsAt=performance.now();onState(state());}
   }
   function clock(index,n){
     const v=videos[index];if(!v.requestVideoFrameCallback)return;
@@ -150,13 +162,57 @@ export function createTimelinePlayer({project:initial,jobs=[],video,onFrame=()=>
     if(!alive(n)||!playing)return;
     if(front!==index){videos[index].muted=videos[front].muted;videos[index].volume=videos[front].volume;videos[index].playbackRate=videos[front].playbackRate;}
     front=index;present(front);displayedFrame=f;output=d;mark(f);source=d.source;
+    videos[front].playbackRate=rate;
+    baseline=qualityOf(videos[front]);
     await videos[front].play();
     if(!alive(n)||!playing)return;
     notify('playing',d.source);clock(front,n);
     readyNext=prepareNext(d,n).then(value=>({value}),failure=>({failure}));
   }
-  async function play(){
+  // WebKit's negative playbackRate is not consistent across containers. Walk
+  // a single decoded window at a time, muted, without a render for every frame.
+  async function reverse(f,n,previous){
+    if(!alive(n)||!playing)return;
+    try{
+      const signal=task.signal,reuse=matches(previous,f);
+      if(!reuse)notify('buffering',source);
+      const d=reuse?previous:await describe(f,'reverse',signal);
+      if(!alive(n))return;
+      const start=performance.now();
+      const i=slots[front]?.url===d.url?front:1-front;
+      await loadVideo(i,d,f,true,signal);
+      if(!alive(n)||!playing)return;
+      front=i;present(i);displayedFrame=f;mark(f);output=d;
+      if(status!=='playing')notify('playing',d.source);
+      const [first,last]=loopRange()||[0,length-1];
+      if(f===first&&!loopRange()){playing=false;ended=false;notify('paused',d.source);return;}
+      const period=1000/(Math.abs(rate)*d.fps),elapsed=performance.now()-start;
+      const step=Math.max(1,Math.ceil(elapsed/period));
+      const next=f<=first?last:Math.max(first,f-step);
+      timer=setTimeout(()=>{timer=0;reverse(next,n,d);},Math.max(0,period*step-elapsed));
+    }catch(error){handle(error,n);}
+  }
+  function shuttle(key){
+    if(key==='k')return pause();
+    if(!['j','l'].includes(key)||dead||!length)return;
+    const direction=key==='j'?-1:1;
+    const next=playing&&Math.sign(rate)===direction?direction*Math.min(4,Math.abs(rate)*2):direction;
+    if(playing&&rate>0&&next>0){
+      rate=next;videos[front].playbackRate=next;onState(state());return;
+    }
+    playing=false;
+    return play(next);
+  }
+  async function play(speed=1){
     if(dead||!length||playing)return;
+    rate=speed;baseline=null;counts=null;statsAt=0;
+    if(rate<0){
+      const loop=loopRange();
+      if(loop&&(position<=loop[0]||position>loop[1]))mark(loop[1]);
+      else if(position===0)mark(length-1);
+      const n=invalidate();ended=false;playing=true;
+      return reverse(position,n,null);
+    }
     const loop=loopRange();
     if(loop&&(ended||position<loop[0]||position>loop[1])){mark(loop[0]);ended=false;}
     else if(ended){mark(0);ended=false;}
@@ -172,12 +228,13 @@ export function createTimelinePlayer({project:initial,jobs=[],video,onFrame=()=>
   function pause(){
     if(dead||!playing)return;
     const v=videos[front],d=slots[front];
-    if(d&&status==='playing')updateTime(front,v.currentTime);
+    if(rate>0&&d&&status==='playing'){account(v);updateTime(front,v.currentTime);}
     const n=invalidate();playing=false;notify('loading',source);
     return showFrame(position,n);
   }
   async function advance(index){
-    if(dead||!playing||index!==front||status!=='playing')return;
+    if(dead||!playing||rate<0||index!==front||status!=='playing')return;
+    account(videos[index]);
     const n=epoch,d=slots[index];
     stopTick();
     const loop=loopRange();if(loop&&d.toFrame>loop[1])return replay(loop[0]);
@@ -220,6 +277,6 @@ export function createTimelinePlayer({project:initial,jobs=[],video,onFrame=()=>
   }
   setProject(initial,jobs,initialFrame);
   const currentImage=f=>!dead&&f===displayedFrame?(visible==='image'?images[imageFront]:visible==='video'?videos[front]:null):null;
-  return {currentImage,setProject,seek,play,pause,toggle:()=>playing?pause():play(),step:delta=>seek(position+delta),destroy,
+  return {currentImage,setProject,seek,play,pause,shuttle,toggle:()=>playing?pause():play(),step:delta=>seek(position+delta),destroy,
     get frame(){return position;},get displayedFrame(){return displayedFrame;},get length(){return length;},get playing(){return playing;}};
 }

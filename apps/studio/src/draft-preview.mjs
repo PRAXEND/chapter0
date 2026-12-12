@@ -34,13 +34,17 @@ export function draftPreviews(store,media){
   async function share(file,producer,signal){
     signal?.throwIfAborted();
     if(closed)throw fault('预览服务已关闭。',503);
-    if((await stat(file).catch(()=>null))?.size)return;
-    signal?.throwIfAborted();
+    // Publish the in-flight entry before the first asynchronous filesystem
+    // check, otherwise one waiter can cancel the decoder under a second one.
     let entry=active.get(file);
     if(!entry||entry.controller.signal.aborted){
       const controller=new AbortController();
       entry={controller,users:0};
-      entry.work=schedule(()=>{controller.signal.throwIfAborted();return producer(controller.signal);},file.endsWith('.jpg'))
+      entry.work=stat(file).catch(()=>null).then(info=>{
+        if(info?.size)return;
+        controller.signal.throwIfAborted();
+        return schedule(()=>{controller.signal.throwIfAborted();return producer(controller.signal);},file.endsWith('.jpg'));
+      })
         .finally(()=>{if(active.get(file)===entry)active.delete(file);});
       active.set(file,entry);
     }
@@ -92,14 +96,14 @@ export function draftPreviews(store,media){
     if(!length)throw fault('时间线上出现片段后即可预览。',409);
     if(frame>=length&&mode!=='draft')throw fault('播放头已超出时间线。',422);
     const span=6*project.profile.fps,still=mode==='still';
-    if(mode==='window'){
+    if(mode==='window'&&!options.reverse){
       const present=await cachedSegment(project,frame,2*project.profile.fps,Boolean(frozenPicture),options);
       if(present)return present;
     }
     const grid=Math.floor(frame/span)*span;
     // Starting at the end of a cold grid bucket must not decode six seconds just to
     // play a few frames and stall. Give the next segment a full prefetch interval.
-    const fromFrame=still?frame:mode==='draft'?Math.max(0,Math.min(frame,length-span)):frame-grid>span/2?frame:grid;
+    const fromFrame=still?frame:options.reverse?Math.max(0,frame+1-span):mode==='draft'?Math.max(0,Math.min(frame,length-span)):frame-grid>span/2?frame:grid;
     const toFrame=Math.min(length,still?frame+1:fromFrame+span);
     const name=(await draftPrefix(project,Boolean(frozenPicture),options))+fromFrame+'-'+toFrame+(still?'.jpg':'.mp4');
     const directory=store.paths(project.id).cache,folder=path.join(directory,'drafts'),output=path.join(folder,name);

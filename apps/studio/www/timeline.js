@@ -87,10 +87,10 @@ export function timelineView({root,p,view,title,seek,select,commit,action,player
     '<input class="tl-time" aria-label="定位到时间码或帧号" title="输入帧号或 时:分:秒:帧，回车定位" spellcheck="false"><span class="tl-duration"> / '+timecode(end,fps)+'</span></div><div class="tl-range">'+
     control('marker','添加或移除工程标记（M），右键编辑，按 [ 或 ] 跳转','标记')+
     control('markIn','设置循环入点（I）','入点')+control('markOut','设置循环出点（O，含此帧）','出点')+
-    control('loop','循环播放所标区间（L）','循环')+control('clearRange','清除入出点（Option X）','清除')+'</div></div>'+
+    control('loop','循环播放所标区间（Shift L）','循环')+control('clearRange','清除入出点（Option X）','清除')+'</div></div>'+
     '<div class="tl-tools"><div>'+control('undo','撤销（⌘Z）','','disabled')+control('redo','重做（⇧⌘Z）','','disabled')+'<i></i>'+
     control('split','分割所选片段（S），支持多选','分割')+control('splitAll','分割穿过播放头的所有可剪片段（⇧S）','全部分割')+control('remove','删除所选片段','删除')+control('ripple','同轨波纹删除（⇧删除）','波纹删除')+
-    control('copy','复制片段（⌘C）','复制')+control('paste','粘贴到播放头（⌘V）','粘贴')+control('detach','将所选画面的原声分离到旁白轨','分离音频')+control('keyframes','音量、透明度、位移和旋转关键帧（K）','关键帧')+control('precision','精剪 · 滚动、滑移、滑动与双镜头转场','精剪 ▾')+control('link','关联所选片段（⌘G），解除关联（⇧⌘G）','关联')+control('compound','创建复合片段或展开、折叠选中组（⌥G）','复合')+control('rangeEdit','对入出点内的所有轨道进行操作','全轨区间 ▾','hidden')+'</div><div>'+
+    control('copy','复制片段（⌘C）','复制')+control('paste','粘贴到播放头（⌘V）','粘贴')+control('detach','将所选画面的原声分离到旁白轨','分离音频')+control('keyframes','音量、透明度、位移和旋转关键帧（Shift K）','关键帧')+control('precision','精剪 · 滚动、滑移、滑动与双镜头转场','精剪 ▾')+control('link','关联所选片段（⌘G），解除关联（⇧⌘G）','关联')+control('compound','创建复合片段或展开、折叠选中组（⌥G）','复合')+control('rangeEdit','对入出点内的所有轨道进行操作','全轨区间 ▾','hidden')+'</div><div>'+
     control('snap','吸附片段边缘与播放头（N，按住 Option 暂停吸附）','吸附','aria-pressed="'+view.snap+'"')+'<i></i>'+
     control('out','缩小','−')+control('fit','缩放至全片','全片')+control('in','放大','＋')+'</div></div>'+
     '<div class="tl-scroll" tabindex="0" aria-label="剪辑时间线"><div class="tl-sheet"><div class="tl-row tl-scale"><span class="tl-label tl-label-tools"><button type="button" data-track-op="add" title="新建轨道">'+icon('plus')+'轨道</button><button type="button" data-track-op="markers" title="标记列表">'+icon('marker')+'标记</button></span><div class="tl-ruler" tabindex="0" role="slider" aria-label="播放头" aria-valuemin="0" aria-valuemax="'+Math.max(0,end-1)+'"></div></div>'+
@@ -587,6 +587,9 @@ export function timelineView({root,p,view,title,seek,select,commit,action,player
     if(e.target.closest('button,a')&&e.key===' '&&!e.target.closest('[data-clip],.tl-scroll'))return;
     if(e.key==='Enter'&&e.target.dataset.clip){e.preventDefault();choose(e.target.dataset.clip);select(selected,true);return;}
     const cmd=e.metaKey||e.ctrlKey,key=e.key.toLowerCase();
+    if(!cmd&&!e.altKey&&!e.shiftKey&&['j','k','l'].includes(key)){
+      e.preventDefault();if(!e.repeat)guard(()=>player()?.shuttle(key))();return;
+    }
     if(!cmd&&!e.altKey&&['r','y','u'].includes(key)){
       e.preventDefault();guard(command)({r:'roll',y:'slip',u:'slide'}[key]);return;
     }
@@ -599,7 +602,7 @@ export function timelineView({root,p,view,title,seek,select,commit,action,player
       guard(commit)(group.filter(c=>!ids.has(c.soundBinding?.ownerId)).map(c=>({op:'move',id:c.id,start:c.start+delta,individual:!!view.isolated&&linked.get(c.id)?.id===view.isolated})),p.revision);return;
     }
     if(e.altKey&&key==='x'&&!cmd){e.preventDefault();command('clearRange');return;}
-    const id=cmd?({z:e.shiftKey?'redo':'undo',y:'redo',c:e.shiftKey?'styleCopy':'copy',v:e.shiftKey?'stylePaste':'paste'}[key]):({' ':'play',arrowleft:'step-back',arrowright:'step-next',s:e.shiftKey?'splitAll':'split',n:'snap',k:'keyframes',arrowup:'cutBack',arrowdown:'cutNext',m:'marker',i:'markIn',o:'markOut',l:'loop','[':'markerBack',']':'markerNext',delete:e.shiftKey?'ripple':'remove',backspace:e.shiftKey?'ripple':'remove','+':'in','=':'in','-':'out'}[key]);
+    const id=cmd?({z:e.shiftKey?'redo':'undo',y:'redo',c:e.shiftKey?'styleCopy':'copy',v:e.shiftKey?'stylePaste':'paste'}[key]):({' ':'play',arrowleft:'step-back',arrowright:'step-next',s:e.shiftKey?'splitAll':'split',n:'snap',k:e.shiftKey?'keyframes':null,arrowup:'cutBack',arrowdown:'cutNext',m:'marker',i:'markIn',o:'markOut',l:e.shiftKey?'loop':null,'[':'markerBack',']':'markerNext',delete:e.shiftKey?'ripple':'remove',backspace:e.shiftKey?'ripple':'remove','+':'in','=':'in','-':'out'}[key]);
     if(id){if(cmd&&['c','v'].includes(key)&&(!selected&&!view.clipboard||String(window.getSelection())))return;e.preventDefault();guard(command)(id);}
     else if(!cmd&&['home','end'].includes(key)){e.preventDefault();seek(key==='home'?0:Math.max(0,end-1),false);}
   });

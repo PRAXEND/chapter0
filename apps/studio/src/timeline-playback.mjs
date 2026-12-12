@@ -52,8 +52,9 @@ export function timelinePlayback(store,media,drafts,proxyStore){
     current(store,p,revision);signal?.throwIfAborted();
     const fps=p.profile.fps,length=timelineFrames(p);
     if(!length)throw fault('时间线为空。',409);
-    if(!Number.isSafeInteger(frame)||frame<0||frame>=length||!['play','still'].includes(mode))throw fault('播放帧或预览方式无效。',422);
+    if(!Number.isSafeInteger(frame)||frame<0||frame>=length||!['play','still','reverse'].includes(mode))throw fault('播放帧或预览方式无效。',422);
     const identity=playbackIdentity(p),options=await context(p,quality,signal);
+    options.reverse=mode==='reverse';
     const jobs=store.listJobs(p.id).filter(j=>j.status==='done'&&j.files?.video)
       .sort((a,b)=>Number(a.kind==='preview')-Number(b.kind==='preview'));
     let descriptor,frozenPicture,pictureKey;

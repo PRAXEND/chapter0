@@ -123,7 +123,7 @@ async function sequenceFile(work,name,runs,fps){
   await writeFile(path.join(work,name),lines.join('\n')+'\n');
 }
 
-export async function prepareMotionOverlay(layers,profile,{work,directory,projectId,fromFrame,toFrame,signal,firstInput=2}){
+export async function prepareMotionOverlay(layers,profile,{work,directory,projectId,fromFrame,toFrame,signal,firstInput=2,transparent=false}){
   const {width,height,fps}=profile;
   const font=await verifyMotionFont();
   const version=(await nativeVersion)+'/'+font.sha256;
@@ -142,7 +142,7 @@ export async function prepareMotionOverlay(layers,profile,{work,directory,projec
     if(!ordinary.length)return;
     const out=next(),name=out+'.ass';
     await writeFile(path.join(work,name),createAss(ordinary,profile));
-    filters.push('['+current+']'+narrowClock+'+'+fromFrame+',ass='+name+',setpts=N['+out+']');current=out;
+    filters.push('['+current+']'+narrowClock+'+'+fromFrame+',ass='+name+(transparent?':alpha=1':'')+',setpts=N['+out+']');current=out;
   }
   const ordinary=[];
   for(const clip of graphics){

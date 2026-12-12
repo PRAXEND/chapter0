@@ -108,7 +108,7 @@ try{
  input('clip-speed',el('clip-speed').defaultValue);input('clip-at',String(15/fps));click('save-clip','curve');
  await wait(()=>Number(el('clip-len')?.defaultValue)===36/fps);savedCurve=await getClip('curve');
  truth(savedCurve.start===15&&savedCurve.duration===36&&Math.abs(savedCurve.speed-30/36)<1e-8&&savedCurve.timeMap?.points?.length===3,'先裁切源时钟再移动镜头');
- click('clip-source','curve');await wait(()=>el('source-preview')?.readyState>=1);el('source-preview').pause();
+ click('clip-source','curve');await wait(()=>el('source-preview')?.readyState>=2&&!el('source-preview').seeking,'原片初始定位完成');el('source-preview').pause();
  truth(el('source-range')?.dataset.from==='8'&&el('source-range').dataset.to==='38','显示真实源区间');
  truth(el('source-preview').currentTime>=8/fps-.04,'原片播放器从实际源入点开始');el('dismiss').click();
  ok('按源时钟裁切并移动曲线镜头，打开真实原片 8–38 帧');
@@ -384,6 +384,33 @@ try{
  sheet().elements.label.value='审片';live=await committed(()=>sheet().querySelector('button.primary').click(),'保存标记');
  truth(live.timeline.markers[0].label==='审片','非临时备注');
  ok('新增轨、跨轨拖动、轨道锁与可见性、混音与持久标记');
+ }
+ {
+   const queue=()=>document.querySelector('.export-room[open]');
+   document.querySelector('#top-actions .export-menu').click();
+   await wait(queue,'自定义导出');
+   const q=s=>queue().querySelector(s);
+   q('[data-scope=range]').click();
+   const update=(key,v)=>{const f=q('[name='+key+']');f.value=v;f.dispatchEvent(new Event('input',{bubbles:true}));};
+   update('first','2');update('last','9');
+   q('[value=h264]').click();if(!q('[value=vtt]').checked)q('[value=vtt]').click();
+   if(q('[value=srt]').checked)q('[value=srt]').click();
+   truth(q('.stem-list').offsetHeight===0,'未勾分轨时隐藏轨表');
+   q('.primary').click();await wait(()=>q('[data-export-action=show]'),'手动导出完成');
+   const jobs=await request('/api/projects/'+b.id+'/exports');
+   truth(jobs[0].items[0].fromFrame===2&&jobs[0].items[0].toFrame===10&&!jobs[0].reviewed,'入出点与终审隔离');
+   q('footer [data-close]').click();await wait(()=>!queue());
+   ok('区间导出、进度查询与终审隔离');
+ }
+ {
+   const send=key=>document.querySelector('.tl-scroll').dispatchEvent(new KeyboardEvent('keydown',{bubbles:true,key}));
+   seekDesk(19);send('j');
+   await wait(()=>el('monitor-status').textContent.includes('倒看'),'无声倒看',18000);
+   await wait(()=>Number(el('monitor-seek').value)<18,'倒看推进');
+   send('k');await wait(()=>el('monitor-play').textContent==='播放','K 暂停');
+   send('l');send('l');await wait(()=>el('monitor-status').textContent.includes('播放 2×'),'L 顺放加速',18000);
+   send('k');await wait(()=>el('monitor-play').textContent==='播放','穿梭停止');
+   ok('J 倒看、K 暂停、L 顺放与加速');
  }
  const musicBefore=live.timeline.clips.filter(c=>c.track==='music');
  const endVideo=Math.max(...live.timeline.clips.filter(c=>c.track==='video').map(c=>c.start+c.duration));

@@ -9,6 +9,7 @@ import {actionGate,activeJob,formDrafts,syncControls} from './control-state.js';
 import {motionCues,defaultMotionGeometry,motionGeometry,hasMotionText,contentStage} from './motion-clock.js';
 import {mountClipInspector} from './advanced-inspector.js';
 import {sourceAt,storyboardSourceRange} from './clip-automation.js';
+import {exportRoom,watchExports} from './export-room.js';
 import {timelineView} from './timeline.js';
 import {createTimelinePlayer} from './timeline-player.js';
 let timeline,transport,advanced,editorView,editorProject,openingProject=0,viewEpoch=0,styleEpoch=0,dialogEpoch=0;
@@ -260,7 +261,8 @@ async function create(run){
 }
 
 function drawProjectActions(){
-  el('top-actions').innerHTML=(activeJob(s.jobs)?btn('draft','预览当前片段'):btn('preview','生成预览'))+btn('render','导出成片','accent');
+  el('top-actions').innerHTML=(activeJob(s.jobs)?btn('draft','预览当前片段'):btn('preview','生成预览'))+`<div class="export-group">${btn('render','导出成片','accent')}<button type="button" class="export-menu" aria-label="自定义导出与记录" title="区间、批量、分轨导出与任务记录">${icon('down')}</button></div>`;
+  watchExports(s.p.id,projectApi);
 }
 function draw(){
   drafts.capture();releaseEditor();
@@ -376,6 +378,10 @@ document.addEventListener('click',e=>{
     return;
   }
   if(e.target.closest('.clip-envelope'))timeline?.command('keyframes');
+  if(e.target.closest('.export-menu')&&s.p){
+    transport?.pause();
+    return exportRoom(s.p,editorProject===s.p.id&&editorView||{},s.clip,projectApi);
+  }
   if(e.target.closest('.open-library'))timeline?.command('library',{reload});
   if(e.target.closest('.open-presets'))timeline?.command('presets');
   if(e.target.closest('.open-captions'))timeline?.command('captions');
@@ -439,6 +445,9 @@ function bindMonitor(){
       const edge=e.shiftKey?buttons[0]:buttons.at(-1);
       if(e.target===edge){e.preventDefault();(e.shiftKey?buttons.at(-1):buttons[0]).focus();}
     }else if(e.target.tagName==='SELECT')return;
+    else if(!e.altKey&&!e.metaKey&&!e.ctrlKey&&!e.shiftKey&&['j','k','l'].includes(e.key.toLowerCase())){
+      e.preventDefault();if(!e.repeat)safeAction(()=>transport.shuttle(e.key.toLowerCase()))();
+    }
     else if(e.target!==range&&['ArrowLeft','ArrowRight'].includes(e.key)){
       e.preventDefault();safeAction(()=>transport.step(e.key==='ArrowLeft'?-1:1))();
     }
@@ -493,7 +502,11 @@ function drawEdit(){
       if(state.output?.width)el('monitor-quality').title='播放 '+state.output.width+' × '+state.output.height+
         (state.output.proxyCount?' · '+state.output.proxyCount+' 份代理':'')+'，导出为工程原尺寸';
       const node=el('monitor-status');
-      if(node)node.textContent=state.error?.message||state.error||(state.status==='loading'?'正在准备当前帧…':state.status==='buffering'?'正在准备下一段…':s.p.timeline.clips.length?'工程预览 · v'+s.p.revision:'工程预览');
+      if(node&&state.status==='playing'){
+        const perf=state.counts?.total?' · 丢帧 '+state.counts.dropped+'/'+state.counts.total:'';
+        node.textContent=state.rate<0?'倒看 '+(-state.rate)+'× · 无声':'播放 '+state.rate+'×'+perf;
+        node.title=node.textContent+'　J 倒看 · K 暂停 · L 顺放 · 连按加速';
+      }else if(node)node.textContent=state.error?.message||state.error||(state.status==='loading'?'正在准备当前帧…':state.status==='buffering'?'正在准备下一段…':s.p.timeline.clips.length?'工程预览 · v'+s.p.revision:'工程预览');
     }});
   mountAdvanced(p,chosen);
   const state=editorView.inspectState;
@@ -732,7 +745,15 @@ function previewOriginal(asset,{fromFrame=0,toFrame}={}){
   </fieldset>`;
   modal(asset.name,markup+bounds+picks+mark);
   const player=el('source-preview');
-  const start=()=>{if(!player.isConnected)return;player.currentTime=Math.max(0,fromFrame/fps);player.play().catch(()=>{});};
+  const first=Math.max(0,fromFrame/fps);
+  // Set the pending start as soon as the element exists. On WebKit the
+  // readyState can cross HAVE_METADATA ahead of the corresponding event.
+  if(first&&player.readyState===0)player.currentTime=first;
+  const start=()=>{
+    if(el('source-preview')!==player)return;
+    if(Math.abs(player.currentTime-first)>.0001)player.currentTime=first;
+    player.play().catch(()=>{});
+  };
   if(player.readyState>=1)start();else player.addEventListener('loadedmetadata',start,{once:true});
   player.addEventListener('timeupdate',()=>{
     const end=Number(val('source-out'));
@@ -814,7 +835,7 @@ function drawDeliver(){
  <video class="wide-video" data-review="${esc(j.id)}" controls preload="metadata" src="/api/jobs/${j.id}/file/video"></video>${parityEvidence(qa)}${pictureEvidence(qa)}${independentEvidence(qa)}
  <div class="actions">${(j.files||[]).filter(k=>['video','subtitle','project','cover34','cover43','copy','credits','review'].includes(k)).map(k=>btn('reveal',({video:'MP4',subtitle:'SRT',project:'可编辑工程',cover34:'3:4 封面',cover43:'4:3 封面',copy:'发布文案',credits:'素材与事实来源',review:'验收记录'})[k],'',j.id+'|'+k)).join('')}</div>
  ${(qa.issues||[]).map((q,i)=>`<div class="feedback"><strong>${esc(q.message||q.reason)}</strong> ${issuePlayback(q,j.id,i,qa.frameRate||frameRate())} ${btn('fix-issue','按意见修改','',j.id+'|'+i)}<br><small>${esc(q.fix||'')}</small></div>`).join('')}<p class="help">${esc((qa.limitations||[]).join('　'))}</p></section>`;}).join('');
- el('view').innerHTML=`<section class="page">${pageHeading('交付记录','播放已导出的版本，按时间点查看审片意见，或在访达中打开文件。','deliver')}${cards||'<div class="card empty-panel">完成渲染后，可在这里播放成片并打开本地交付目录。</div>'}</section>`;
+ el('view').innerHTML=`<section class="page">${pageHeading('交付记录','播放已导出的版本，按时间点查看审片意见，或在访达中打开文件。','deliver')}<div class="actions"><button type="button" class="export-menu">${icon('deliver')} 自定义导出与任务记录</button><small>手动导出不进入以下终审记录。</small></div>${cards||'<div class="card empty-panel">完成渲染后，可在这里播放成片并打开本地交付目录。</div>'}</section>`;
 }
 function drawSettings(){
  const p=s.p,t=p.settings,options=[['','请选择'],...p.assets.filter(a=>a.hasAudio||a.kind==='audio').map(a=>[a.id,a.name])];

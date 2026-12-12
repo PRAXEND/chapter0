@@ -31,6 +31,7 @@ import {currentStyle,selectedStyle} from './style-catalog.mjs';
 import {compileSceneWithSound} from './scene-sound.mjs';
 import {legacyLibrary} from './library.mjs';
 import {createMusic} from './music.mjs';
+import {manualExports} from './manual-export.mjs';
 import * as media from './media.mjs';
 import * as audio from './audio.mjs';
 import {createDirector} from './production.mjs';
@@ -79,6 +80,7 @@ export async function startStudio({root=defaultRoot(),port=0,legacyRoot,dependen
   const shortlist=sourceSelection(store,dependencies.sourceSelection);
   const drafts=draftPreviews(store,dependencies.media||media);
   const proxies=createProxyStore(store,dependencies.media||media);
+  const exportsQueue=manualExports(store);
   const playback=timelinePlayback(store,dependencies.media||media,drafts,proxies);
   const director=dependencies.director||createDirector({store,styleLibrary:styles,media,audio,drafts});
   const standardLibrary=path.resolve(root)===path.resolve(defaultRoot())&&!process.env.STUDIO_DATA_ROOT;
@@ -129,7 +131,7 @@ export async function startStudio({root=defaultRoot(),port=0,legacyRoot,dependen
       }
       if(parts[0]!=='api'){
         const name=url.pathname==='/'?'index.html':url.pathname.slice(1);
-        const pageFiles=['index.html','app.js','motion-clock.js','timeline-player.js','timeline.js','studio.css','timeline.css','workbench.css','guide.js','guide-data.js','guide-controls.js','control-state.js','clip-automation.js','advanced-inspector.js','advanced-inspector.css','adjustments.js','desk.js','workspace.js','tracks.js','track-panel.js','precision.js','monitor-tools.js','envelopes.js','envelope-editor.js','mask-editor.js','frame-tools.js','color-grade.js','color-room.js','caption-room.js','captions.js','library-tools.js','library-room.js','glass.css'];
+        const pageFiles=['index.html','app.js','motion-clock.js','timeline-player.js','timeline.js','studio.css','timeline.css','workbench.css','guide.js','guide-data.js','guide-controls.js','control-state.js','clip-automation.js','advanced-inspector.js','advanced-inspector.css','adjustments.js','desk.js','workspace.js','tracks.js','track-panel.js','precision.js','monitor-tools.js','envelopes.js','envelope-editor.js','mask-editor.js','frame-tools.js','color-grade.js','color-room.js','caption-room.js','captions.js','library-tools.js','library-room.js','export-model.js','export-room.js','glass.css'];
         const helpImage=/^guide\/(new|edit|inspector|advanced|assets|style|settings|deliver|tools|blind)\.jpg$/.test(name);
         if((!pageFiles.includes(name)&&!helpImage)||method!=='GET')throw fault('页面不存在。',404);
         res.setHeader('Content-Type',helpImage?'image/jpeg':name.endsWith('.css')?'text/css; charset=utf-8':name.endsWith('.js')?'text/javascript; charset=utf-8':'text/html; charset=utf-8');
@@ -218,6 +220,15 @@ export async function startStudio({root=defaultRoot(),port=0,legacyRoot,dependen
         if((action==='undo'||action==='redo')&&!part&&method==='POST'){
           const b=await readJson(req);
           return json(res,disclose(store[action](id,b.baseRevision)));
+        }
+        if(action==='exports'){
+          if(!part&&method==='GET')return json(res,exportsQueue.list(id));
+          if(!part&&method==='POST')return json(res,exportsQueue.start(p,await readJson(req)),202);
+          if(part&&method==='POST'&&leaf==='show'){
+            (dependencies.openExport||openWithMac)(await exportsQueue.folder(id,part));return json(res,{opened:true});
+          }
+          if(part&&method==='POST'&&['cancel','retry'].includes(leaf))return json(res,exportsQueue.command(id,part,leaf));
+          throw fault('请选择有效的导出操作。',422);
         }
         if(action==='media-status'&&!part&&method==='GET'){
           const controller=new AbortController(),abort=()=>{if(!res.writableEnded)controller.abort();};
@@ -385,7 +396,7 @@ export async function startStudio({root=defaultRoot(),port=0,legacyRoot,dependen
   server.requestTimeout=0;
   await new Promise((resolve,reject)=>{server.once('error',reject);server.listen(port,'127.0.0.1',resolve);});
   authority='127.0.0.1:'+server.address().port;queue.recover();
-  return {url:'http://'+authority+'/open/'+token,store,queue,async close(){if(stopped)return;stopped=true;const done=new Promise(r=>server.close(r));for(const streams of subscribers.values())for(const stream of streams)stream.end();server.closeIdleConnections();const installer=installChild;const settled=installer?once(installer,'close').catch(()=>{}):Promise.resolve();installer?.kill('SIGTERM');await Promise.all([settled,queue.close(),drafts.close(),proxies.close()]);await director.close?.();await done;store.close();await release();}};
+  return {url:'http://'+authority+'/open/'+token,store,queue,async close(){if(stopped)return;stopped=true;const done=new Promise(r=>server.close(r));for(const streams of subscribers.values())for(const stream of streams)stream.end();server.closeIdleConnections();const installer=installChild;const settled=installer?once(installer,'close').catch(()=>{}):Promise.resolve();installer?.kill('SIGTERM');await Promise.all([settled,exportsQueue.close(),queue.close(),drafts.close(),proxies.close()]);await director.close?.();await done;store.close();await release();}};
 }
 async function pinnedStyle(styles,selector){const pin=selectedStyle(selector);await styles.get(pin.id,pin.version);return pin;}
 if(process.argv[1]&&import.meta.url===pathToFileURL(path.resolve(process.argv[1])).href){

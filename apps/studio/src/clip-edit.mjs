@@ -30,7 +30,7 @@ export function validateSampleWindow(c,project) {
     fail('变速采样窗口超出原片。');
 }
 
-function keysWithin(clip,from,to) {
+export function keysWithin(clip,from,to) {
   let keys=clip.keyframes, duration=clip.duration;
   if(from>0){[,keys]=splitGraphicKeys(clip,from);duration-=from;}
   if(to<clip.duration){[keys]=splitGraphicKeys({...clip,keyframes:keys,duration},to-Math.max(0,from));}

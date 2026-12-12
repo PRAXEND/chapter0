@@ -1,7 +1,7 @@
 import {prepareGrades} from './color-grade.mjs';
 import {animatedLayer,volumeFilter} from './envelopes.mjs';
 import {sectionEnvelope} from '../www/envelopes.js';
-import {decibels,outputView} from '../www/tracks.js';
+import {decibels,outputView,laneOf,lanesOf,audioRole} from '../www/tracks.js';
 import {validateAdjustments,hasAlpha,sectionAudio} from '../www/adjustments.js';
 import {transformSource,grade,matteChain,audioFilters} from './adjustments.mjs';
 import {fileURLToPath} from 'node:url';
@@ -320,7 +320,7 @@ export function audioDecode(clip,fps,first,end) {
   return {source,filter:filter.join(',')};
 }
 
-async function renderMix(clips, media, work, fps, mixStart, mixEnd, ffmpeg, signal, ending, master={}) {
+async function renderMix(clips, media, work, fps, mixStart, mixEnd, ffmpeg, signal, ending, master={},preMaster=false) {
   const audioClips = clips.filter(c => ['video', 'narration', 'music'].includes(c.track) && media.get(c.assetId)?.hasAudio && (c.gain ?? 1) > 0 && !c.muted);
   const buses = { voice: [], music: [], fixed: [] };
   const sampleAt = frame => Math.round(frame * 48000 / fps);
@@ -358,7 +358,7 @@ async function renderMix(clips, media, work, fps, mixStart, mixEnd, ffmpeg, sign
   const inputs = [voice,music,fixed].filter(Boolean);
   if (inputs.length) {
     const filters=[], streams=inputs.map((_,i)=>'['+i+':a]');
-    if (voice && music) {
+    if (voice && music && !preMaster) {
       filters.push('[0:a]asplit[v][key]','[1:a][key]sidechaincompress=threshold=0.025:ratio=8:attack=12:release=320[bed]');
       streams.splice(0,2,'[v]','[bed]');
     }
@@ -368,9 +368,9 @@ async function renderMix(clips, media, work, fps, mixStart, mixEnd, ffmpeg, sign
     if(master.compression)post.push(compression(master.compression));
     post.push(master.limiter==null?'alimiter=limit=0.96:latency=1':
       'alimiter=limit='+rounded(decibels(master.limiter))+':latency=1:level=0');
-    filters.push(streams.join('')+merge+post.join(',')+'[out]');
+    filters.push(streams.join('')+merge+(preMaster?'anull':post.join(','))+'[out]');
     await run(ffmpeg,[...ffBase,...inputs.flatMap(file=>inputArgs(file)),'-filter_complex',filters.join(';'),
-      '-map','[out]','-c:a','pcm_s24le',mix],{signal});
+      '-map','[out]','-c:a',preMaster?'pcm_f32le':'pcm_s24le',mix],{signal});
   } else {
     await run(ffmpeg, [...ffBase, '-f', 'lavfi', '-i', 'anullsrc=r=48000:cl=stereo', '-af', `atrim=end_sample=${samples}`, '-c:a', 'pcm_s24le', mix], { signal });
   }
@@ -462,9 +462,11 @@ export function renderPreviewWindow(project,options){
   return render(project,{...options,preview:true},options.frozenPicture,options.proxies);
 }
 
-async function render(project, { directory, output, preview = false, window, signal, onProgress = () => {} }, frozenPicture, proxies) {
+async function render(project, { directory, output, preview = false, format='h264', window, signal, onProgress = () => {} }, frozenPicture, proxies) {
   project=outputView(project);
-  if (!path.isAbsolute(output) || path.extname(output).toLowerCase() !== '.mp4') throw new Error('导出目标须为 MP4 的绝对路径');
+  const prores=format==='prores',hevc=format==='hevc';
+  if(!['h264','prores','hevc'].includes(format)||preview&&format!=='h264')throw Error('不支持的编码格式。');
+  if (!path.isAbsolute(output) || path.extname(output).toLowerCase() !== (prores?'.mov':'.mp4')) throw new Error('导出目标须为对应的 MP4 或 MOV 绝对路径');
   const { width, height, fps, clips, length: projectLength } = validate(outputView(project));
   const { fromFrame, toFrame } = window ?? { fromFrame: 0, toFrame: projectLength };
   if (!Number.isSafeInteger(fromFrame) || !Number.isSafeInteger(toFrame) || fromFrame < 0 || toFrame <= fromFrame || toFrame > projectLength) throw new Error('预览区间须为工程内的非空帧区间');
@@ -497,17 +499,19 @@ async function render(project, { directory, output, preview = false, window, sig
       ? {layers:clips.filter(c=>c.track==='caption'),filters:[],map:'0:v:0'}
       : await pictureLayers(project,{work,directory,profile,layout,fromFrame,toFrame,projectLength,clips,signal});
     await writeFile(path.join(work,'captions.srt'),createSrt(layers,fps,{fromFrame,toFrame}));
-    const final=path.join(work,'final.mp4');
+    const final=path.join(work,prores?'final.mov':'final.mp4');
     const mbps=preview?0:(project.settings?.videoMbps??0);
     if(![0,4,8,12,16,24,35,50,80].includes(mbps))throw Error('无效的 H.264 目标码率。');
     const quality=mbps?['-b:v',mbps+'M']:['-crf',preview?'22':'18'];
-    const encoding = mbps || frozenPicture || layout || layers.length ? ['-c:v', 'libx264', '-pix_fmt', 'yuv420p', '-preset', preview ? 'ultrafast' : 'veryfast', ...quality, '-threads', '2'] : ['-c:v', 'copy'];
+    const encoding = prores?['-c:v','prores_ks','-profile:v','2','-pix_fmt','yuv422p10le','-threads','2']
+      :hevc?['-c:v','libx265','-pix_fmt','yuv420p','-tag:v','hvc1','-preset','veryfast','-threads','2','-x265-params','pools=2:log-level=error',...quality]
+      :mbps || frozenPicture || layout || layers.length ? ['-c:v', 'libx264', '-pix_fmt', 'yuv420p', '-preset', preview ? 'ultrafast' : 'veryfast', ...quality, '-threads', '2'] : ['-c:v', 'copy'];
     const sampleAt = frame => Math.round(frame * 48000 / fps);
     const mixWindow = window ? ['-af', `atrim=start_sample=${sampleAt(fromFrame) - sampleAt(mixStart)}:end_sample=${sampleAt(toFrame) - sampleAt(mixStart)},asetpts=PTS-STARTPTS`] : [];
     onProgress(0.76);
     const trackCredit=activeStyleMusicCredit(project);
     const seek=frozenPicture&&fromFrame?['-ss',rounded(Math.max(0,fromFrame/fps-0.000001))]:[];
-    await run(ffmpeg, [...ffBase, ...seek, ...inputArgs(picture), ...inputArgs(mix), ...(motion?.inputs ?? []), ...filters, '-map', map, '-map', '1:a:0', ...encoding, ...mixWindow, ...(trackCredit?['-metadata','comment='+trackCredit.line]:[]), '-c:a', 'aac', '-ar', '48000', '-b:a', '192k', '-movflags', '+faststart', '-t', rounded(length / fps), final], { cwd: work, signal });
+    await run(ffmpeg, [...ffBase, ...seek, ...inputArgs(picture), ...inputArgs(mix), ...(motion?.inputs ?? []), ...filters, '-map', map, '-map', '1:a:0', ...encoding, ...mixWindow, ...(trackCredit?['-metadata','comment='+trackCredit.line]:[]), ...(prores?['-c:a','pcm_s24le']:['-c:a','aac','-b:a','192k']),'-ar','48000','-movflags','+faststart', '-t', rounded(length / fps), final], { cwd: work, signal });
     const info = await probeMedia(final, { signal });
     if (!info.hasAudio || info.width !== width || info.height !== height || Math.abs(info.duration - length / fps) > 1 / fps || (info.frames && info.frames !== length)) throw new Error('导出结果与工程的帧数或规格不符');
     const sha256 = await fileHash(final);
@@ -527,4 +531,73 @@ async function render(project, { directory, output, preview = false, window, sig
     return { videoPath: output, srtPath, sha256, duration: info.duration, frames: length, engine: melt ? 'mlt' : 'ffmpeg', revision: project.revision, ...(motion && {motion: motion.info}), ...(window && { window: { fromFrame, toFrame } }) };
   });
   return result;
+}
+
+// Manual sound exports use the same sample boundaries and pre-roll as playback.
+// Stems retain source and channel processing. The main ducking key, compressor
+// and limiter are deliberately bypassed, and float preserves over-unity samples.
+export function renderSoundFile(project,{directory,output,window,laneId=null,signal,format='wav'}){
+  return mediaSlot(async()=>{
+    const p=outputView(project),{clips,length,fps}=validate(p);
+    const {fromFrame=0,toFrame=length}=window||{};
+    if(![fromFrame,toFrame].every(Number.isSafeInteger)||fromFrame<0||toFrame>length||toFrame<=fromFrame)
+      throw Error('无效的声音导出区间。');
+    if(!['wav','aac'].includes(format)||laneId&&(!lanesOf(p).some(l=>l.id===laneId&&audioRole(l.role))||format!=='wav'))
+      throw Error('请选择可输出的声音轨道与格式。');
+    const ffmpeg=await requiredTool('ffmpeg');
+    const start=Math.max(0,fromFrame-3*fps),end=Math.min(length,toFrame+fps);
+    const inputs=clips.filter(c=>audioRole(c.track)&&(!laneId||laneOf(c)===laneId)&&c.start<end&&
+      c.start+c.duration>start&&!c.muted&&(c.gain??1)>0&&p.assets.some(a=>a.id===c.assetId&&a.hasAudio));
+    const sources=await readSources(p,inputs,directory,fps,signal);
+    const sample=f=>Math.round(f*48000/fps)-Math.round(start*48000/fps);
+    await mkdir(path.dirname(output),{recursive:true});
+    return scratch(path.dirname(output),async work=>{
+      const mix=await renderMix(inputs,sources,work,fps,start,end,ffmpeg,signal,portraitLayout(p)&&portraitEnding(length,fps),
+        p.timeline.master,!!laneId);
+      const temp=path.join(work,format==='wav'?'output.wav':'output.m4a');
+      const audio=format==='aac'?['-c:a','aac','-b:a','256k']:['-c:a',laneId?'pcm_f32le':'pcm_s24le'];
+      await run(ffmpeg,[...ffBase,...inputArgs(mix),'-af',
+        `apad,atrim=start_sample=${sample(fromFrame)}:end_sample=${sample(toFrame)},asetpts=PTS-STARTPTS`,
+        ...audio,'-ar','48000','-ac','2',temp],{signal});
+      const info=await probeMedia(temp,{signal});
+      const expected=sample(toFrame)-sample(fromFrame);
+      if(!info.hasAudio||info.sampleRate!==48000||Math.abs(Math.round(info.duration*48000)-expected)>(format==='wav'?1:1024))
+        throw Error('导出的音频时长不符。');
+      signal?.throwIfAborted();
+      await rename(temp,output);
+      return {samples:expected,channels:2,rate:48000};
+    });
+  },signal);
+}
+
+// Transparent editable title/graphic pass. The portrait layout's baked-in
+// bars and underlying video are absent by design. Export the content stage.
+export function renderOverlay(project,{directory,output,window,signal}){
+  return mediaSlot(async()=>{
+    const p=outputView(project),{clips,length,fps,width,height}=validate(p);
+    const {fromFrame=0,toFrame=length}=window||{};
+    if(![fromFrame,toFrame].every(Number.isSafeInteger)||fromFrame<0||toFrame>length||toFrame<=fromFrame)throw Error('透明图层区间无效。');
+    const layers=clips.filter(c=>['caption','graphic'].includes(c.track)&&c.start<toFrame&&c.start+c.duration>fromFrame);
+    const ffmpeg=await requiredTool('ffmpeg');
+    await mkdir(path.dirname(output),{recursive:true});
+    return scratch(path.dirname(output),async work=>{
+      const temp=path.join(work,'titles.mov'),frames=toFrame-fromFrame;
+      let overlay=[];
+      if(layers.some(c=>c.motion)){
+        const {prepareMotionOverlay}=await import('./motion-render.mjs');
+        const {inputs,filter,map}=await prepareMotionOverlay(layers,p.profile,{work,directory,projectId:p.id,
+          fromFrame,toFrame,signal,firstInput:1,transparent:true});
+        overlay=[...inputs,'-filter_complex',filter,'-map',map];
+      }else if(layers.length){
+        await writeFile(path.join(work,'titles.ass'),createAss(layers,p.profile));
+        overlay=['-vf',`settb=1/${fps},setpts=N+${fromFrame},ass=titles.ass:alpha=1,setpts=N`];
+      }
+      await run(ffmpeg,[...ffBase,'-f','lavfi','-i',`color=black@0:s=${width}x${height}:r=${fps},format=yuva444p`,
+        ...overlay,'-frames:v',String(frames),'-an','-c:v','prores_ks','-profile:v','4','-alpha_bits','16',
+        '-pix_fmt','yuva444p10le','-threads','2',temp],{cwd:work,signal});
+      const info=await probeMedia(temp,{signal});
+      if(info.frames!==frames||info.width!==width||info.height!==height)throw Error('透明图层导出规格不符。');
+      signal?.throwIfAborted();await rename(temp,output);
+    });
+  },signal);
 }
