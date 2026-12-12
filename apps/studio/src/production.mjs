@@ -311,7 +311,7 @@ function publicSource(source = {}) {
   };
 }
 function publicFact(f){
-  return {url:urlForModel(f.url),sourceId:sourceKey(f),...Object.fromEntries(['title','excerpt','date','publisher','type','excerptSource']
+  return {url:urlForModel(f.url),sourceId:sourceKey(f),...(f.savedExcerptOnly&&{savedExcerptOnly:true}),...Object.fromEntries(['title','excerpt','date','publisher','type','excerptSource']
     .filter(k=>typeof f[k]==='string').map(k=>[k,publicStyleValue(f[k])]))};
 }
 function selectedStyle(s) {
@@ -502,7 +502,7 @@ function ownedCompilation(deps,before,onRevision=()=>{}){
   const scoped={...store,addAsset:async(...args)=>{
     await checked();
     const initial=await store.get(id),asset=await store.addAsset(...args),after=await store.get(id);
-    const increment=initial.assets.some(a=>a.id===asset.id)?0:1;
+    const increment=typeof args[3]?.place==='function'?1:initial.assets.some(a=>a.id===asset.id)?0:1;
     if(after.revision!==expected+increment)throw Error('准备素材时工程已有其他编辑，请从当前版本继续。');
     expected=after.revision;onRevision(expected);return asset;
   }};
@@ -951,8 +951,8 @@ export function createDirector(deps) {
         signal?.throwIfAborted();
         if((await store.get(id)).settings.sourceScope==='project')throw Error('外部检索已关闭。');
         if (sources.length) {
-          const existing = new Map((p.factSources || []).map(s => [s.url,s]));
-          for (const entry of sources) existing.set(entry.url,entry);
+          const existing = new Map((p.factSources || []).map(s => [sourceKey(s),s]));
+          for (const entry of sources) existing.set(sourceKey(entry),entry);
           await store.setMeta(id, { factSources: [...existing.values()] });
         }
       }
@@ -1286,6 +1286,7 @@ export function createDirector(deps) {
         }else if(args.readUrl||args.sourceId){
           const registered=registeredSource(current.factSources||[],args.sourceId,args.readUrl);
           if(!registered)throw Error('仅可读取本工程已查得的公开事实来源。');
+          if(registered.savedExcerptOnly)return toolText([publicFact(registered)]);
           const [page]=await readFacts({brief:'',settings:{factUrls:[registered.url]}},{signal});
           if(!page?.excerpt)throw Error('此资料的网页正文暂不可读，请换能核对摘要或正文的来源。');
           entries=[{...registered,excerpt:page.excerpt,excerptSource:'page'}];
@@ -1294,9 +1295,9 @@ export function createDirector(deps) {
         const live=await store.get(id);
         if(live.settings?.sourceScope==='project')throw Error('本工程已切换为仅使用已有素材。');
         const previous = live.factSources || [];
-        const byUrl=new Map(previous.map(f=>[f.url,f]));
-        for(const f of entries)if(byUrl.get(f.url)?.excerptSource!=='page'||f.excerptSource==='page')byUrl.set(f.url,f);
-        const sources = [...byUrl.values()].slice(-60);
+        const byKey=new Map(previous.map(f=>[sourceKey(f),f]));
+        for(const f of entries)if(byKey.get(sourceKey(f))?.excerptSource!=='page'||f.excerptSource==='page')byKey.set(sourceKey(f),f);
+        const sources = [...byKey.values()].slice(-60);
         await store.setMeta(id, { factSources: sources });
         return toolText(entries.map(publicFact));
       }
@@ -1364,8 +1365,8 @@ export function createDirector(deps) {
         const verified=await store.get(id);
         if(verified.revision!==current.revision||verified.settings.shareFrames!==true)throw Error('预览期间版本或分享权限已改变。');
         await checkCandidateVersion();
-        return {success:true,contentItems:[...toolText(response).contentItems,...images.flatMap(({role,frame,bytes})=>[
-          {type:'inputText',text:role+' · 第 '+frame+' 帧'},{type:'inputImage',imageUrl:'data:image/jpeg;base64,'+bytes.toString('base64')}
+        return {success:true,contentItems:[...toolText(response).contentItems,...images.flatMap(({role,frame,bytes,mime='image/jpeg'})=>[
+          {type:'inputText',text:role+' · 第 '+frame+' 帧'},{type:'inputImage',imageUrl:'data:'+mime+';base64,'+bytes.toString('base64')}
         ])]};
       }
       if(name==='studio_review_cut'){

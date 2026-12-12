@@ -1240,4 +1240,25 @@ test('same-path sources keep their identity through research, sequence binding a
   assert.doesNotMatch(manifest,/SECRET/);
   const copy=JSON.parse(manifest);
   assert.equal(registeredSource(copy.factSources,copy.facts[0].sourceId).title,'second');
+  const {readBriefSources}=await import('../src/sources.mjs');
+  copy.settings.factUrls=[copy.factSources[0].url];
+  assert.equal((await readBriefSources(copy)).length,2);
+  const reopened=await fixture(t,{...copy,settings:{...copy.settings,sourceScope:'search',factUrls:[]}});
+  let reads=0;
+  reopened.deps.readBriefSources=async()=>{reads++;throw Error('不能把脱敏后的网站首页当作稿件。');};
+  reopened.deps.searchFacts=async()=>[{url:'https://example.org/new',title:'next',excerpt:'other'}];
+  reopened.deps.client={account:async()=>({connected:true}),thread:async()=>'thread',close(){},async runTurn({onStart,tool}){
+    await onStart('copy-turn');
+    const fetch=async args=>JSON.parse((await tool({tool:'studio_research',arguments:args})).contentItems[0].text);
+    await fetch({query:'next'});
+    for(const record of copy.factSources){
+      const [entry]=await fetch({query:record.title,sourceId:record.sourceId});
+      assert.equal(entry.excerpt,record.excerpt);
+      assert.equal(entry.savedExcerptOnly,true);
+    }
+    return 'checked';
+  }};
+  const second=createDirector(reopened.deps);t.after(()=>second.close());
+  await second.run(reopened.p.id,{kind:'revise',jobId:'reopen'});
+  assert.equal(reads,0);assert.equal(reopened.p.factSources.length,3);
 });

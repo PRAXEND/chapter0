@@ -1919,3 +1919,5 @@ html .control-highlight {outline:2px solid var(--glow)!important;outline-offset:
   background:color-mix(in srgb,var(--glow) 9%,transparent);
 }
 .workspace #activity .panel-link:hover {background:color-mix(in srgb,var(--glow) 18%,transparent)}
+
+#new-scope-label {float:right;color:var(--mint,var(--glow));font-weight:480;font-size:12px}

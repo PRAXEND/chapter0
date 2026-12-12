@@ -1,4 +1,4 @@
-import {compositionOrder} from '../www/canvas-tools.js';
+import {compositionOrder,overlapOnStage} from './viewport.mjs';
 import {copyAttributes} from '../www/library-tools.js';
 import {validateAdjustments} from '../www/adjustments.js';
 import {randomUUID} from 'node:crypto';
@@ -313,10 +313,18 @@ export function protectTracks(before,p,actor='user'){
     // composited video. Compare only the ordered stack over a protected window.
     const stack=clips=>compositionOrder(clips.filter(c=>c.adjustment&&!c.hidden&&c.enabled!==false&&c.pictureAdjust?.opacity!==0));
     const left=stack(previous),right=stack(next);
+    const pictures=clips=>compositionOrder(clips.filter(c=>c.track==='video'&&!c.hidden&&c.enabled!==false));
+    const top=previous.some(c=>c.track==='video'&&c.locked)?[pictures(previous),pictures(next)]:null;
+    const covering=(layers,c)=>{
+      const front=layers.slice(layers.findIndex(v=>v.id===c.id)+1);
+      return front.filter(v=>v.start<c.start+c.duration&&c.start<v.start+v.duration&&overlapOnStage(c,v,p.profile)).map(v=>v.id);
+    };
     const over=(layers,c)=>layers.filter(a=>a.start<c.start+c.duration&&c.start<a.start+a.duration)
       .map(({laneOrder,...values})=>values);
     for(const c of previous){
       if(!c.locked)continue;
+      if(c.track==='video'&&!c.hidden&&c.enabled!==false&&!same(covering(top[0],c),covering(top[1],c)))
+        fail('上层画面变化会改变已锁定镜头的可见范围。',409);
       if(c.track==='video'&&!c.hidden&&c.enabled!==false&&(left.length||right.length)&&!same(over(left,c),over(right,c)))
         fail('调节层将改变已锁定镜头的画面，请避开其区间。',409);
       if(!same(c,current.get(c.id))||audioRole(c.track)&&!same(before.master,p.timeline.master))

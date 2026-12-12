@@ -96,6 +96,8 @@ test('local production applies one pitch-preserving speed change, aligns final s
 test('an automatically imported voice reference video is excluded from editorial frames and agent-inserted clips',async t=>{
   const {home,store,styles,archivedProject}=await fixture(t);
   const p=await archivedProject({mode:'script',style:{id:wish.id,version:2},settings:{shareFrames:true}});
+  assert.equal(p.settings.shareFrames,false);
+  store.configure(p.id,p.revision,{settings:{shareFrames:true}});
   const src=path.join(home,'voice-sample.mp4');await writeFile(src,'dedicated voice reference fixture');
   const a=await store.addAsset(p.id,src,{role:'voice-reference',sourceVoice:'enrolled-sample',consent:true});
   const project=store.get(p.id), deps={store,styleLibrary:styles,media:{frameAt(){throw Error('unexpected frame request');}}};

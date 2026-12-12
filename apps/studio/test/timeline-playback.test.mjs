@@ -236,3 +236,30 @@ test('a reverse request includes the cursor frame and prepares what comes before
   const d=await response.json();
   assert.deepEqual([d.fromFrame,d.toFrame],[154,304]);
 });
+
+test('a lost seek and interrupted WebKit play recover on the same frame and cannot outlive a newer seek',{timeout:4000},async()=>{
+  const {video}=testVideoHost(),states=[];
+  let dropped=true,interrupted=true,clock=0;
+  Object.defineProperty(video,'currentTime',{get(){return clock;},set(value){
+    if(dropped&&value>0){dropped=false;return;}
+    clock=value;
+  }});
+  video.play=async()=>{if(interrupted){interrupted=false;throw new DOMException('interrupted','AbortError');}video.paused=false;};
+  const p={id:'work',revision:1,profile,timeline:{clips:[{id:'c',start:0,duration:100}]}};
+  const request=async raw=>{
+    const still=raw.includes('mode=still');
+    return {ok:true,json:async()=>({source:still?'frame':'window',url:still?'/shot.jpg':'/clip.mp4',revision:1,
+      fromFrame:0,toFrame:100,fps:profile.fps,length:100})};
+  };
+  const player=createTimelinePlayer({project:p,video,request,frame:24,onState:s=>states.push(s)});
+  try{
+    await player.play();
+    assert.equal(states.at(-1).status,'playing');assert.equal(clock,24/profile.fps);assert.equal(video.paused,false);
+    await player.pause();
+    dropped=false;await player.seek(12);dropped=true;
+    const pending=player.play();await delay(40);await player.seek(32);
+    await pending;await delay(240);
+    assert.equal(player.frame,32);assert.equal(player.playing,false);
+    assert.equal(video.paused,true);
+  }finally{player.destroy();}
+});

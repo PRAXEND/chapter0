@@ -65,6 +65,8 @@ export const actionHelp={
     {mode:'mosaic',start:0,duration:48,masks:[{shape:'ellipse',x:.5,y:.5,width:.25,height:.4}]},'mode 用 grade、mosaic、blur。生成新的图层和轨道，可再跟踪、调色。'),
   'picture.track':edit('主体跟随或蒙版跟踪','clipId frame x y size target zoom acceptPartial',
     {clipId,frame:12,x:.5,y:.4,size:.1,target:'focus',zoom:1.3},'target 用 focus 或 mask。按画面坐标选取特征，以工程帧为定位帧。匹配中断先 plan 检查，允许部分跟踪后才可提交。'),
+  'picture.scope':read('吸管、RGB 直方图、亮度波形、RGB 分量与矢量示波器','frame clipId points rectify',
+    {frame:12,points:[{x:.5,y:.5}]},'默认合成帧，指定视频 clipId 则看原片。取样坐标 0–1，最多 16 点。RGB 各 16 档直方图，矢量图 10×10 密度，横向分 12 组，每组 RGBY 各给出最小、均值、最大。SDR 预览测量。需要帧分享。'),
   'picture.source':read('检查原片或校正平面上的指定帧','clipId frame rectify',{clipId,frame:12,rectify:false},'需要本工程帧分享。'),
   'motion.graphic':edit('图文、形状、指示图、路径和关键帧','id clipId laneId look start duration text style x y width height points animation angle scale opacity waypoints',
     {look:'tag',text:'实拍验证',start:0,duration:52,x:.5,y:.22,animation:'lift'},

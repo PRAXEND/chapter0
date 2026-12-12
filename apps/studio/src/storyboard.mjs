@@ -1,3 +1,4 @@
+import {isLocked,laneOf} from '../www/tracks.js';
 import {sourceKey} from './source-privacy.mjs';
 import {contentStage} from '../www/motion-clock.js';
 import {replacementClock,replacementEdits} from './ripple.mjs';
@@ -266,7 +267,19 @@ export async function reviseLine(deps, project, clipId, text, signal) {
   if(clips.some(c=>c!==voice&&c.track==='narration'&&(c.speechGroup||c.id)===group))
     throw new Error('手工切点穿过同一句旁白，无法确定两侧应读的词。可先撤销分割，再在两条完整字幕之间切开。');
   let captions = clips.filter((c) => c.track === 'caption' && c.speechGroup === voice.id);
-  if (!captions.length) {
+  if(voice.speechCaptions===false){
+    if(target.track!=='narration'||captions.length)throw Error('这是独立旁白，不能借用其他字幕改词。');
+    if(isLocked(project,voice))throw Error('该句需要未锁定的旁白。');
+    return recordedNarration(deps,project,words,signal,{signal,baseRevision:project.revision,actor:'codex',place(asset){
+      if(asset.kind!=='audio'||asset.source?.role!=='narration')throw Error('合成结果不是可用旁白。');
+      const duration=Math.max(1,Math.round(asset.duration*project.profile.fps));
+      const end=voice.start+duration;
+      if(duration>voice.duration&&clips.some(c=>c.id!==voice.id&&laneOf(c)===laneOf(voice)&&c.start<end&&c.start+c.duration>voice.start+voice.duration))
+        throw Error('新旁白会重叠同轨声音，请先留出空位。');
+      return [{op:'update',id:voice.id,changes:{assetId:asset.id,sourceIn:0,duration,speed:1,sampleWindow:null,timeMap:null}}];
+    }});
+  }
+  if (!captions.length&&voice.speechCaptions===undefined) {
     captions = clips.filter(
       (c) => c.track === 'caption' && !c.speechGroup && c.start === voice.start && c.duration === voice.duration
     );

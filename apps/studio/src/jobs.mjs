@@ -158,7 +158,7 @@ export function createQueue({store, director, media, reviewProject, finalReviewe
         files.credits=path.join(directory,'素材与事实来源.txt');
         const lines=sources.filter(a=>a.id!==musicCredit?.assetId).map(a=>[a.name,a.source.credit||a.source.author,a.source.license||a.source.rights,a.source.url,a.source.licenseUrl].filter(Boolean).join(' · '));
         if(musicCredit)lines.push(musicCredit.line);
-        const factsText=facts.map(f=>[f.text,f.url].filter(Boolean).join(' · '));
+        const factsText=facts.map(f=>[f.text,f.sourceTitle,f.url,f.sourceId].filter(Boolean).join(' · '));
         await writeFile(files.credits,publicText([...lines,...factsText].join('\n')+'\n'));
       }
       files.project=await portableProject(p,path.join(directory,'工程'),styles);

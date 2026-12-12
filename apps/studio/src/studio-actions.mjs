@@ -12,6 +12,7 @@ import {followMask} from './mask-follow.mjs';
 import {editorScene,editorSceneFactory,compileSceneWithSound} from './scene-sound.mjs';
 import {alignAngles} from './angle-sync.mjs';
 import {analyzeRhythm} from './clip-rhythm.mjs';
+import {measurePicture} from './picture-meter.mjs';
 import {measureAudio} from './audio-meter.mjs';
 import {mediaSlot,scratch} from './media-runtime.mjs';
 import {verifyOriginal,probeMedia,renderProjectFrame} from './media.mjs';
@@ -127,11 +128,17 @@ const queries={
     const all=[{id:a.ids[0],offset:0,matched:true,reference:true},...angles];
     return {data:{angles:all,...(all.every(v=>v.matched)&&{usableAngles:all.map(({id,offset})=>({id,offset}))})}};
   },
+  'picture.scope':async ctx=>{
+    fresh(ctx,true);
+    const data=await measurePicture(ctx,ctx.a.clipId?selectedClip(ctx.p,ctx.a.clipId):null);
+    fresh(ctx,true);
+    return {data};
+  },
   'picture.source':async ctx=>{
     const {p,a,signal}=ctx;
     fresh(ctx,true);
     const bytes=await planeImage(p,selectedClip(p,a.clipId),a,cache(ctx),signal);
-    return {data:{clipId:a.clipId,frame:a.frame},images:[{frame:a.frame,bytes,role:'原素材'}]};
+    return {data:{clipId:a.clipId,frame:a.frame},images:[{frame:a.frame,bytes,mime:'image/png',role:'原素材'}]};
   },
   'audio.meter':async ctx=>{
     const {p,a,signal}=ctx,{readings,...result}=await measureAudio(p,cache(ctx),{...a,baseRevision:p.revision},signal);
@@ -207,7 +214,7 @@ const executions={
       check(asset.kind==='audio'&&!asset.source?.audition&&asset.source?.role==='narration','配音文件不可用或与其他类型的原件相同。');
       const duration=Math.max(1,Math.round(asset.duration*fps));
       const gain=Number.isFinite(asset.source.measuredLUFS)?Math.min(4,Math.max(.25,10**((-16-asset.source.measuredLUFS)/20))):1;
-      const voice={id:group,speechGroup:group,track:'narration',laneId:a.laneId||'narration',assetId:asset.id,start,duration,sourceIn:0,gain};
+      const voice={id:group,speechGroup:group,speechCaptions:a.captions!==false,track:'narration',laneId:a.laneId||'narration',assetId:asset.id,start,duration,sourceIn:0,gain};
       const alignment=a.captions===false?null:await narrationAlignment(ctx,p.id,asset,text,signal,{persist:false});
       const cues=alignment?captionCues(alignment,{id:randomUUID(),group,assetId:asset.id,start,duration,fps}):[];
       if(a.captionLaneId)for(const c of cues)c.laneId=a.captionLaneId;

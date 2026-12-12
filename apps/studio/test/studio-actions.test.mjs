@@ -4,6 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import {mkdtemp,rm,writeFile,readFile,readdir} from 'node:fs/promises';
 import {execFileSync} from 'node:child_process';
+import {reviseLine} from '../src/storyboard.mjs';
 import {createStore} from '../src/project.mjs';
 import {studioAction,implementations} from '../src/studio-actions.mjs';
 import {actionHelp,actionNames,capabilities,parameters} from '../src/action-help.mjs';
@@ -351,4 +352,61 @@ test('two new overlapping layers without explicit ids keep their preview order, 
     await renderProjectFrame(current(),{directory:root,output,frame});
     assert.ok((await readFile(output)).equals(bytes));
   }
+});
+
+test('unlocking the view of an overlapping lane or compound cannot replace a protected shot',async t=>{
+  const {call,apply,files,current}=await setup(t);
+  const above=shot('upper',files[1],0,40);above.clip.laneId='upper-lane';
+  const other=shot('later',files[1],61,30);other.clip.laneId='upper-lane';
+  const lane=changes=>({op:'lane-update',id:'upper-lane',changes});
+  const group=changes=>({op:'group-update',id:'top',changes});
+  const p=apply([{op:'lane-add',lane:{id:'upper-lane',role:'video',name:'上层'},index:0},
+    shot('main',files[0]),above,other,{op:'group',group:{id:'top',name:'复合',kind:'compound',members:['upper','later']}},
+    lane({hidden:true}),{op:'lock',id:'main',locked:true}]);
+  await assert.rejects(call('timeline.edit',{commands:[lane({hidden:false})]}),/已锁定/);
+  assert.deepEqual(current(),p);
+  const fresh=apply([lane({hidden:false}),group({hidden:true})]);
+  await assert.rejects(call('timeline.edit',{commands:[group({hidden:false})]}),/已锁定/);
+  assert.deepEqual(current(),fresh);
+});
+
+test('an uncaptioned local voice can be revised without capturing, moving or rewriting a synchronous independent caption',async t=>{
+  const {call,current,apply,store,id,deps}=await setup(t,{real:true});
+  const ff=await requiredTool('ffmpeg');
+  deps.audio={synthesize:async(text,{output})=>{
+    const seconds=text.length;
+    execFileSync(ff,[...ffBase,'-f','lavfi','-i','sine=frequency=510:duration='+seconds+':sample_rate=48000','-c:a','pcm_s16le',output]);
+    return {duration:seconds,model:'local-test',preset:'dylan'};
+  }};
+  store.configure(id,current().revision,{settings:{voiceSelection:'user',voiceMode:'preset'}});
+  const original=apply([add({id:'own',track:'caption',start:0,duration:24,text:'独立信息'})]).timeline.clips[0];
+  const action=await call('audio.speak',{text:'一',start:0,captions:false});
+  const target=action.response.result.clipId;
+  await assert.rejects(reviseLine(deps,current(),'own','错误'),/独立旁白/);
+  const before=current();
+  await reviseLine(deps,before,target,'两个');
+  const project=current();
+  assert.equal(project.revision,before.revision+1);
+  assert.equal(project.timeline.clips.find(c=>c.id===target).duration,48);
+  assert.deepEqual(project.timeline.clips.filter(c=>c.track==='caption'),[original]);
+});
+
+
+test('the studio meter samples both the current composite and source plane using the same SDR scale as the inspector',async t=>{
+  const {call,files,apply,store,id,current}=await setup(t,{real:true});
+  const p=apply([shot('blue',files[1],0,70,0)]);
+  const points=[{x:.5,y:.5}];
+  for(const target of [{clipId:'blue'},{}]){
+    const meter=(await call('picture.scope',{frame:22,points,...target},'read')).response.result;
+    assert.equal(meter.view,target.clipId?'source':'timeline');
+    assert.ok(meter.meanRGBY[2]>240&&meter.meanRGBY[1]<8);
+    assert.match(meter.samples[0].hex,/^#0.0.f./);
+    assert.equal(meter.paradeRGBY.length,12);
+    for(const channel of [...meter.histogramRGB,meter.vectorDensity.flat()])assert.equal(channel.reduce((x,y)=>x+y),60000);
+  }
+  assert.deepEqual(current(),p);
+  const plane=(await call('picture.source',{clipId:'blue',frame:22},'read')).images[0];
+  assert.equal(plane.mime,'image/png');assert.equal(plane.bytes.subarray(1,4).toString(),'PNG');
+  store.configure(id,p.revision,{settings:{shareFrames:false}});
+  await assert.rejects(call('picture.scope',{frame:22},'read'),/分享/);
 });

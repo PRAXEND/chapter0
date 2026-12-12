@@ -191,6 +191,8 @@ export function syncControls({doc,project:p,jobs=[],selected,gate,scope,files=[]
     const creating=gate.has('new','create');
     createFields.disabled=creating;by('creation-progress').hidden=!creating;
   }
+  const sourcing=by('new-scope-label');
+  if(sourcing)sourcing.textContent=v('new-source-scope')==='project'?'仅限工程素材':'自动联网采集';
   const d=dependencies({frames:on(p?'share-frames':'new-share-frames'),review:on(p?'auto-review':'new-auto-review'),scope:v(p?'set-scope':'new-source-scope'),voice:v('voice-mode'),music:v('music-mode'),cloud:on('cloud'),viewport:on('use-viewport'),framing:on('clip-framing'),sound:on('motion-sound-on')});
   for(const [id,why] of Object.entries({[p?'auto-review':'new-auto-review']:d.autoReview,[p?'final-review':'new-final-review']:d.finalReview,'new-urls':d.sourceUrls,'new-facts':d.sourceUrls,narration:d.narration,bgm:d.bgm,budget:d.budget,'motion-sound-id':d.sound,'scene-sound-asset':on('scene-sound')?'':'启用场景音效后可选声音来源。'}))native(by(id),why);
   for(const n of doc.querySelectorAll('[id^="viewport-"]'))native(n,d.viewport);

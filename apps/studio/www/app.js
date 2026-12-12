@@ -239,7 +239,7 @@ function newPage(fresh=true){
   <div class="card project-setup"><div class="brief-section"><h2>${icon('edit')}创作内容</h2>${field('工程名称',input('new-title',f.title,'text','placeholder="例如，岛上的第一场雨" maxlength="160"'))}
   ${field(s.mode==='topic'?'选题与制作要求':'制作要求',area('brief',f.brief,3,s.mode==='interview'?'保留哪些观点，想剪成多长？':'想让观众看懂什么？'))}
   ${s.mode==='script'?field('脚本',area('script',f.script,5,'粘贴准备好的旁白或分镜稿')):''}
-  ${'<details class="fold"><summary>素材来源</summary>'+field('素材范围',select('new-source-scope',[['search','自动采集公开网络素材'],['project','仅使用工程已有素材']],f.sourceScope||'search'))+field('出处网页（每行一个，可选）',area('new-facts',f.factUrls,2))+field('可用的媒体文件直链（可选）',area('new-urls',f.sourceUrls,2))+'</details>'}
+  ${'<details class="fold"><summary>素材来源<span id="new-scope-label"></span></summary>'+field('素材范围',select('new-source-scope',[['search','自动采集公开网络素材'],['project','仅使用工程已有素材']],f.sourceScope||'search'))+field('出处网页（每行一个，可选）',area('new-facts',f.factUrls,2))+field('可用的媒体文件直链（可选）',area('new-urls',f.sourceUrls,2))+'</details>'}
   <div class="form-grid basic-specs">${field('画幅',select('ratio',[['16:9','16:9 横屏'],['9:16','9:16 竖屏'],['1:1','1:1 方形']],f.ratio||'16:9'))}${field('风格',select('new-style',styleOptions(),f.style||styleOptions().find(row=>!row[2])?.[0]))}${field('目标片长（秒）',input('new-duration',f.targetDuration||'','number','placeholder="自动" min="1"'))}</div>
   <details class="fold"><summary>分辨率、帧率与导出</summary>
   <div class="form-grid">${field('画幅短边',select('new-resolution',[[720,'720 px'],[1080,'1080 px'],[2160,'2160 px · 横竖屏 4K']],f.resolution||1080))}
@@ -1166,6 +1166,8 @@ function openStudioPanel(panel){
   }
   const tab=({style:'style',delivery:'deliver',local:'assets',reuse:'assets'})[panel]||'settings';
   const pending=runAction('tab',tab);
+  const preference=({voice:'voice',music:'score',settings:'review'})[panel];
+  if(preference)el('pref-'+preference)?.click();
   const target=({local:'#asset-upload',reuse:'[data-reuse]',voice:'#voice-mode',music:'#music-mode',settings:'#share-frames'})[panel];
   if(!target)return pending;
   const field=document.querySelector(target);

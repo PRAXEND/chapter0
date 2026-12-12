@@ -1,6 +1,7 @@
 import {createHash} from 'node:crypto';
 import {publisherFacts,robotics,dailySources,youtubeSources,acquireYoutube} from './robot-sources.mjs';
 import dns from 'node:dns/promises';
+import {sourceKey} from './source-privacy.mjs';
 import {webCandidates,archiveVideos,webUrl} from './web-media.mjs';
 import {githubRoute, publicRoute, macGithubResponse} from './github-media.mjs';
 import https from 'node:https';
@@ -265,10 +266,11 @@ const isMediaUrl = (url) => Boolean(suffixKind(url));
 export async function readBriefSources(project, { signal } = {}) {
   const provided = Array.isArray(project.settings?.factUrls) ? project.settings.factUrls : [];
   const urls = [...new Set([...provided, ...briefUrls(project).filter((url) => !isMediaUrl(url))])];
-  const known = new Map((project.factSources || []).map((f) => [f.url, f]));
+  const known = new Map((project.factSources || []).map((f) => [sourceKey(f), f]));
+  const originals=new Set((project.factSources||[]).map(f=>f.url));
   for (const url of urls.slice(0, 8)) {
     signal?.throwIfAborted();
-    if (known.has(url)) continue;
+    if (originals.has(url)) continue;
     try {
       const s = signal ? AbortSignal.any([signal, AbortSignal.timeout(9000)]) : AbortSignal.timeout(9000);
       const maxBytes = 1024 * 1024;
@@ -298,7 +300,7 @@ export async function readBriefSources(project, { signal } = {}) {
       const date =
         raw.match(/<meta[^>]*property=["']article:published_time["'][^>]*content=["']([^"']+)/i)?.[1] || '';
       if (excerpt)
-        known.set(url, { url, title, excerpt, date, publisher: new URL(url).hostname, type: 'user-source' });
+        known.set(sourceKey({url}), { url, title, excerpt, date, publisher: new URL(url).hostname, type: 'user-source' });
     } catch {
       signal?.throwIfAborted();
     }

@@ -44,6 +44,10 @@ try{
  input('new-share-frames',false);input('new-share-frames',true);
  truth(el('new-auto-review').checked&&!el('new-final-review').checked,'重新开启分享保留之前关闭终审的选择');
  input('new-final-review',true);truth(!el('new-auto-review').disabled,'share frames');input('new-auto-review',false);truth(el('new-final-review').disabled,'auto off');
+ truth(el('new-scope-label').textContent==='自动联网采集','新工程明示自动检索来源');
+ input('new-source-scope','project');
+ truth(el('new-scope-label').textContent==='仅限工程素材'&&el('new-urls').disabled&&el('new-facts').disabled,'限制来源时禁用外部地址');
+ input('new-source-scope','search');
  input('new-title','控件 A');input('new-facts','https://example.org/fact');input('new-urls','https://example.org/film.mp4');
  click('mode','script');input('script','第一句台词。');click('mode','topic');truth(el('new-facts').value.endsWith('/fact'),'topic retained');
  click('mode','script');truth(el('script').value==='第一句台词。','script returned');

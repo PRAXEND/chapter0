@@ -1,6 +1,6 @@
 import {activeClips} from '../www/tracks.js';
 import {sourceAt} from '../www/clip-automation.js';
-import {sourceKey} from './source-privacy.mjs';
+import {sourceKey,urlForModel} from './source-privacy.mjs';
 import {attributedMusic,privateVoiceReference} from './style-audio.mjs';
 
 function allowed(p,a){
@@ -43,7 +43,10 @@ export function portableData(input){
   }
   if(p.timeline?.catalog)p.timeline.catalog=p.timeline.catalog.filter(r=>!removed.has(r.id));
   for(const key of ['sourceAnchors','facts','storyboard','directorNotes'])if(Array.isArray(p[key]))p[key]=p[key].filter(r=>!removed.has(r.assetId));
-  for(const row of [...p.factSources||[],...p.facts||[]])if(row.url)row.sourceId=sourceKey(row);
+  for(const row of [...(p.factSources||[]),...(p.facts||[])])if(row.url){
+    row.sourceId=sourceKey(row);
+    if(row.url!==urlForModel(row.url))row.savedExcerptOnly=true;
+  }
   return p;
 }
 

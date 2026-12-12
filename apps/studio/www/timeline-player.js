@@ -4,14 +4,20 @@ import {activeClips} from './tracks.js';
 const lengthOf=p=>(p?activeClips(p):[]).reduce((n,c)=>c.hidden||c.enabled===false?n:Math.max(n,c.start+c.duration),0);
 const aborted=()=>new DOMException('播放请求已取代','AbortError');
 const matches=(d,f)=>d&&d.source!=='frame'&&d.fromFrame<=f&&f<d.toFrame;
-function waitFor(element,events,ready,signal){
+function waitFor(element,events,ready,signal,recover){
   signal.throwIfAborted();
   if(ready())return Promise.resolve();
   return new Promise((resolve,reject)=>{
-    const finish=err=>{clearTimeout(timer);for(const e of events)element.removeEventListener(e,check);element.removeEventListener('error',failed);signal.removeEventListener('abort',cancel);err?reject(err):resolve();};
+    const finish=err=>{clearTimeout(timer);clearInterval(poll);for(const e of events)element.removeEventListener(e,check);element.removeEventListener('error',failed);signal.removeEventListener('abort',cancel);err?reject(err):resolve();};
     const check=()=>{if(ready())finish();},cancel=()=>finish(signal.reason||aborted());
     const failed=()=>finish(Error('这份预览暂时无法解码。'));
     const timer=setTimeout(()=>finish(Error('读取本地预览超时。')),18000);
+    // WebKit can coalesce loadeddata and seeked when switching a warm buffer
+    // during a scrub. Check the current media state even if no event arrives.
+    const poll=setInterval(()=>{
+      try{if(ready())finish();else if(!signal.aborted)recover?.();}
+      catch(error){finish(error);}
+    },200);
     for(const e of events)element.addEventListener(e,check);
     element.addEventListener('error',failed,{once:true});signal.addEventListener('abort',cancel,{once:true});
     if(signal.aborted)cancel();else check();
@@ -52,7 +58,7 @@ export function createTimelinePlayer({project:initial,jobs=[],video,onFrame=()=>
     return epoch;
   }
   const alive=(n)=>!dead&&n===epoch;
-  function handle(e,n){if(!alive(n)||e?.name==='AbortError')return;playing=false;known.clear();full=null;notify('error',source,e?.message||'预览读取失败。');}
+  function handle(e,n){if(!alive(n)||task.signal.aborted)return;playing=false;known.clear();full=null;notify('error',source,e?.message||'预览读取失败。');}
   async function describe(f,mode,signal){
     if(matches(full,f))return full;
     const cached=[...known.values()].find(d=>matches(d,f)&&(mode==='still'||(mode==='reverse'?f-d.fromFrame>=Math.min(2*d.fps,f):d.toFrame-f>=Math.min(2*d.fps,length-f))));if(cached)return cached;
@@ -76,7 +82,15 @@ export function createTimelinePlayer({project:initial,jobs=[],video,onFrame=()=>
     // Continuous segments begin on the exact sample boundary so none of their audio is lost.
     const time=(f-d.fromFrame+(paused ? .35 : 0))/d.fps;
     if(Math.abs(v.currentTime-time)>.001)v.currentTime=time;
-    await waitFor(v,['seeked','loadeddata','canplay','timeupdate'],()=>!v.seeking&&v.readyState>=2&&Math.abs(v.currentTime-time)<.5/d.fps,signal);
+    const offTarget=()=>Math.abs(v.currentTime-time)>=.5/d.fps;
+    let retries=0;
+    await waitFor(v,['seeked','loadeddata','canplay','timeupdate'],()=>!v.seeking&&v.readyState>=2&&!offTarget(),signal,()=>{
+      // If the decoder reports a settled, wrong position, retry only while we
+      // still own the buffer. Never chase a seek that is already in flight.
+      if(retries<3&&slots[index]?.url===d.url&&v.readyState>=1&&!v.seeking&&offTarget()){
+        retries++;v.currentTime=time;
+      }
+    });
     return v;
   }
   function mayPresent(f,n){
@@ -164,7 +178,14 @@ export function createTimelinePlayer({project:initial,jobs=[],video,onFrame=()=>
     front=index;present(front);displayedFrame=f;output=d;mark(f);source=d.source;
     videos[front].playbackRate=rate;
     baseline=qualityOf(videos[front]);
-    await videos[front].play();
+    try{await videos[index].play();}
+    catch(error){
+      if(!alive(n)||!playing)return;
+      if(error.name!=='AbortError'||!videos[index].paused)throw error;
+      await loadVideo(index,d,f,false,task.signal);
+      if(!alive(n)||!playing)return;
+      await videos[index].play();
+    }
     if(!alive(n)||!playing)return;
     notify('playing',d.source);clock(front,n);
     readyNext=prepareNext(d,n).then(value=>({value}),failure=>({failure}));
