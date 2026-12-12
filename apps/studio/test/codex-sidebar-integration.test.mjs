@@ -1,5 +1,5 @@
 // Uses the actual bundled App Server with a Responses fixture bound to loopback.
-// Pass the copy of codex to test; no endpoints, accounts or chats from the machine are used.
+// Pass the copy of codex to test; no personal model endpoints, accounts or chats are used.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import http from 'node:http';
@@ -159,6 +159,13 @@ test('bundled App Server offers live web search only to a sourcing editor and cl
   assert.ok(runs.every(list=>list.every(([t])=>!/shell|computer/.test(t))));
 });
 
+async function fixtureClient(desk,studio,origin){
+  const config='model="gpt-5.4"\nmodel_provider="test"\n[model_providers.test]\nname="offline"\nbase_url="'+origin.url+'"\nwire_api="responses"\nrequires_openai_auth=true\nsupports_websockets=false\n';
+  for(const folder of [desk,studio]){await mkdir(folder,{mode:0o700});await writeFile(path.join(folder,'config.toml'),config);}
+  await writeFile(path.join(desk,'auth.json'),JSON.stringify({OPENAI_API_KEY:'synthetic-offline-test-identity'}),{mode:0o600});
+  return new CodexClient({home:studio,desktopHome:desk,launch:offlineLaunch(binary)});
+}
+
 test('bundled App Server discovers, previews and commits a real graphic and rejects a stale second write in one director turn',optional,async t=>{
   const {createDirector,directorTools}=await import('../src/production.mjs');
   const {createStore}=await import('../src/project.mjs');
@@ -185,10 +192,7 @@ test('bundled App Server discovers, previews and commits a real graphic and reje
     if(output)receipts.push(JSON.stringify(output));
     revisions.push(store.get(p.id).revision);
   },calls);
-  const config='model="gpt-5.4"\nmodel_provider="test"\n[model_providers.test]\nname="offline"\nbase_url="'+origin.url+'"\nwire_api="responses"\nrequires_openai_auth=true\nsupports_websockets=false\n';
-  for(const folder of [desk,studio]){await mkdir(folder,{mode:0o700});await writeFile(path.join(folder,'config.toml'),config);}
-  await writeFile(path.join(desk,'auth.json'),JSON.stringify({OPENAI_API_KEY:'synthetic-offline-test-identity'}),{mode:0o600});
-  const client=new CodexClient({home:studio,desktopHome:desk,launch:offlineLaunch(binary)});
+  const client=await fixtureClient(desk,studio,origin);
   t.after(()=>client.close());
   const director=createDirector({store,media,client,styleLibrary:{get:async()=>({id:'test',templates:[],references:[]})}});
   const events=[];
@@ -208,4 +212,60 @@ test('bundled App Server discovers, previews and commits a real graphic and reje
   assert.deepEqual(events.filter(e=>e.type==='studio-panel'),[{type:'studio-panel',panel:'local',message:'选择你拍摄的录像'}]);
   assert.equal(result.changed,true);
   assert.deepEqual(store.get(p.id).timeline.clips.map(c=>c.id),['local-title']);
+});
+
+// Only this opt-in integration check requests external media. The model stays on
+// loopback. Keep regular builds repeatable when these public pages are unavailable.
+if(process.env.VIDEO_STUDIO_TEST_PUBLIC_MEDIA==='1')test('live public pages import through the bundled director without a consent step', {timeout:240_000},async t=>{
+  assert.ok(binary,'set VIDEO_STUDIO_TEST_CODEX to the bundled Codex executable');
+  const {createDirector}=await import('../src/production.mjs');
+  const {createStore}=await import('../src/project.mjs');
+  const media=await import('../src/media.mjs');
+  const dir=await realpath(await mkdtemp(path.join(os.tmpdir(),'studio-live-media-')));
+  const desk=path.join(dir,'desktop'),studio=path.join(dir,'studio');
+  const store=createStore(path.join(dir,'work'),media);
+  let director;
+  t.after(async()=>{await director?.close();store.close();await rm(dir,{recursive:true,force:true});});
+  const p=store.create({title:'公开页面素材',profile:{fps:24,width:320,height:180},mode:'script',
+    settings:{model:'gpt-5.4',voiceMode:'original',voiceSelection:'user',shareFrames:false,shareTranscript:false}});
+  const pages=['https://www.unitree.com/g1','https://www.figure.ai/'];
+  const script=[['studio_context',{}]],imports=[];
+  let index=0,candidates=[],context,web=false;
+  const origin=await endpoint(t,(tools,input)=>{
+    web||=tools.some(tool=>tool.type==='web_search'&&tool.external_web_access);
+    const out=input.filter(v=>v.type==='function_call_output').at(-1);
+    if(!out)return;
+    const txt=Array.isArray(out.output)?out.output.find(x=>x.type==='input_text')?.text:out.output;
+    let data;
+    try{data=JSON.parse(txt);}catch{/* An unavailable file should not hide other candidates. */}
+    switch(script.at(-1)[0]){
+      case 'studio_context':context=data;break;
+      case 'studio_find':
+        candidates=(Array.isArray(data)?data:[]).filter(x=>x.candidateId&&!x.requiresWindow);
+        t.diagnostic(new URL(pages[index]).hostname+' · '+(Array.isArray(data)?data.length:0)+' candidates · '+candidates.length+' available as whole clips');
+        candidates=candidates.slice(0,3);
+        if(!candidates.length)index++;
+        break;
+      case 'studio_import':
+        if(data?.assetId){imports.push(data.assetId);candidates=[];}
+        if(!candidates.length)index++;
+        break;
+    }
+    if(index<pages.length)script.push(candidates.length?['studio_import',{candidateId:candidates.shift().candidateId}]:['studio_find',{query:pages[index],kind:'video'}]);
+  },script);
+  const client=await fixtureClient(desk,studio,origin);
+  director=createDirector({store,media,client,styleLibrary:{get:async()=>({id:'test',templates:[],references:[]})}});
+  await director.run(p.id,{jobId:'live-media',kind:'revise',message:'从两家公司的演示页获取公开视频。',signal:AbortSignal.timeout(200_000)});
+  assert.equal(context?.sourceScope,'search');
+  assert.equal(context?.privacy?.shareFrames,false);
+  assert.equal(web,true);
+  const {assets}=store.get(p.id);
+  assert.equal(new Set(imports).size,pages.length);
+  assert.deepEqual(new Set(assets.map(a=>a.id)),new Set(imports));
+  for(const asset of assets){
+    await media.verifyOriginal(asset);
+    const info=await media.probeMedia(asset.path);
+    assert.ok(info.videoCodec&&info.width>0&&info.height>0&&info.duration>0);
+    t.diagnostic([info.videoCodec,info.width+'×'+info.height,info.duration.toFixed(3)+'s',asset.sha256.slice(0,10)].join(' · '));
+  }
 });
