@@ -30,13 +30,17 @@ export function forkData(p,title){
   if(kept.catalog)kept.catalog=kept.catalog.filter(x=>ids.has(x.id));
   const settings={shareFrames:false,shareTranscript:false,cloudEnabled:false,cloudBudget:0,
     voiceConsent:false,autoReview:false,finalReviewMaxTurns:0,publishPackage:false,sourceScope:'project'};
-  for(const key of ['videoMbps','captionDisplay','sceneSound','requireCaptions','targetDuration','minimum','maximum']){
-    if(p.settings?.[key]!=null)settings[key]=p.settings[key];
+  for(const key of ['videoMbps','captionDisplay','sceneSound','requireCaptions','targetDuration','durationMinSeconds','durationMaxSeconds']){
+    if(Object.hasOwn(p.settings||{},key))settings[key]=p.settings[key];
   }
   if(p.settings?.voiceMode==='preset'){
     settings.voiceMode='preset';settings.presetVoice=p.settings.presetVoice;
   }
-  return {schema,profile,mode,script,brief,style,timeline:kept,...luts&&{luts},title,settings,
+  const evidence={};
+  for(const key of ['sourceAnchors','facts','storyboard']){
+    if(Array.isArray(p[key]))evidence[key]=p[key].filter(row=>row&&(!row.assetId||ids.has(row.assetId)));
+  }
+  return {schema,profile,mode,script,brief,style,timeline:kept,...evidence,...luts&&{luts},title,settings,
     forkedFrom:{id:p.id,revision:p.revision},...p.publication&&{publication:p.publication},
     assets:assets.map(a=>{
       // Rights and timeline provenance remain local. Never duplicate a voice

@@ -23,7 +23,11 @@ test('preview a previous version and fork it without old sharing flags, job rece
   const change=store.apply(id,store.get(id).revision,[{op:'add',clip:{id:'clip',assetId:a.id,track:'video',start:0,duration:100}},
     {op:'lock',id:'clip',locked:true},{op:'marker',marker:{id:'mark',frame:10,label:'开场'}}]);
   store.setMeta(id,{threadId:'old',directorThreadStore:'not-to-share',directorState:{stale:true}});
-  const revision=store.configure(id,change.revision,{title:'想保留的版本'}).revision;
+  const proof={facts:[{assetId:a.id,text:'颜色',url:'https://example.com/research'}],storyboard:[{assetId:a.id,videoClipId:'clip'}]};
+  store.setMeta(id,proof);
+  const anchors=[{assetId:a.id,sourceFrame:0,label:'起始动作'}];
+  const revision=store.configure(id,change.revision,{title:'想保留的版本',sourceAnchors:anchors,
+    settings:{durationMinSeconds:60,durationMaxSeconds:70,targetDuration:null}}).revision;
   const latest=store.configure(id,revision,{title:'当前标题'});
   const result=await api('versions');assert.ok(result.ok);
   const {rows}=await result.json();assert.ok(rows.length>2);
@@ -39,6 +43,8 @@ test('preview a previous version and fork it without old sharing flags, job rece
   assert.equal(received[0].id,received[1].id);assert.equal(store.list().length,2);
   const fork=store.get(received[0].id);
   assert.deepEqual(fork.timeline,latest.timeline);
+  assert.deepEqual(fork.sourceAnchors,anchors);assert.deepEqual(fork.facts,proof.facts);assert.deepEqual(fork.storyboard,proof.storyboard);
+  assert.equal(fork.settings.durationMinSeconds,60);assert.equal(fork.settings.durationMaxSeconds,70);assert.equal(fork.settings.targetDuration,null);
   assert.equal(fork.title,request.title);assert.equal(fork.revision,1);
   assert.equal(fork.settings.shareFrames,false);assert.equal(fork.settings.shareTranscript,false);
   assert.equal(fork.settings.cloudEnabled,false);assert.equal(fork.settings.cloudBudget,0);
@@ -60,12 +66,14 @@ test('history is paginated, source grants and dedicated voice references are exc
   const mic=path.join(root,'source.wav');await writeFile(mic,'voice');
   const a=await store.addAsset(id,mic,{role:'voice-reference',kind:'file'});
   let p=store.apply(id,store.get(id).revision,[{op:'catalog',items:[{id:a.id,folder:'参考',tags:[],favorite:true}]}]);
+  store.setMeta(id,{facts:[{assetId:a.id}],storyboard:[{assetId:a.id}],sourceAnchors:[{assetId:a.id,sourceFrame:2,label:'private'}]});
   for(let i=0;i<36;i++)p=store.configure(id,p.revision,{title:'版本 '+i});
   const first=store.versions(id);assert.equal(first.rows.length,24);
   const second=store.versions(id,first.before);assert.equal(second.before,null);
   assert.equal(new Set([...first.rows,...second.rows].map(r=>r.revision)).size,p.revision);
   const fork=await store.fork(id,{revision:p.revision,title:'副本',requestId:'track-fork-id'});
   assert.equal(fork.assets.length,0);assert.deepEqual(fork.timeline.catalog,[]);
+  for(const name of ['facts','storyboard','sourceAnchors'])assert.deepEqual(fork[name],[]);
   const controller=new AbortController();controller.abort();
   await assert.rejects(store.fork(id,{revision:p.revision,requestId:'aborted-fork',title:'中止'},null,controller.signal));
   assert.equal(store.list().length,2);
