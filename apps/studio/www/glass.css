@@ -1709,3 +1709,10 @@ dialog.editor-sheet.export-room {width:890px;max-width:95vw;max-height:94dvh}
   .fx-cards {gap:8px 5px}
   .fx-hint {display:none}
 }
+
+/* A real overlap owns a handle. Ordinary one-shot entrances remain unchanged. */
+.workspace .tl-clip .tl-seam {position:absolute;left:8px;top:2px;display:grid;place-items:center;width:22px;height:15px;z-index:2;border-radius:5px;color:#e7faf4;background:#112c2ceb;box-shadow:inset 0 0 0 1px #c4e6dd65;cursor:pointer}
+.workspace .tl-clip .tl-seam svg {display:block;pointer-events:none;width:14px;fill:currentColor}
+.workspace .tl-clip .tl-seam:hover {background:#bae8da;color:#122822}
+.workspace .tl-tiny .tl-seam {display:none}
+.editor-sheet [name=clearPair][hidden],.editor-sheet .desk-toggle[hidden] {display:none}

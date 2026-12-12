@@ -7,6 +7,7 @@ import {execFileSync} from 'node:child_process';
 import {startStudio} from '../src/server.mjs';
 import {renderProjectFrame} from '../src/media.mjs';
 import {requiredTool,ffBase} from '../src/media-runtime.mjs';
+import {effectTarget} from '../www/effect-gallery.js';
 import {precisionPlan} from '../www/precision.js';
 import {layerPlan,layerRange} from '../www/effect-plans.js';
 import {previewProject} from '../src/proxies.mjs';
@@ -30,6 +31,11 @@ test('a cut can be auditioned with handles and a new tracked mask can be preview
   }
   const edit=store.apply(p.id,store.get(p.id).revision,ops);
   const snapshot=store.history(p.id),files=await readdir(store.paths(p.id).assets);
+  const fx=(id,edge,drop=true)=>effectTarget(edit,{frame:5},{family:'transition',key:'iris',drop,id,edge});
+  assert.throws(()=>fx('red','start'),/这一端/);
+  assert.throws(()=>fx('blue','end'),/这一端/);
+  assert.equal(fx('blue',null,false).edge,'start');
+  assert.equal(fx('red','end').edge,'end');
   const query={baseRevision:edit.revision,clipId:'red',kind:'transition',delta:12,type:'fade'};
   const trailer=await api('cut-preview',query);
   assert.ok(trailer.ok,trailer.ok?'':await trailer.text());

@@ -10,7 +10,8 @@ import {layerPlan,layerRange} from './effect-plans.js';
 import {colorRoom} from './color-room.js';
 import {maskEditor} from './mask-editor.js';
 import {envelopeEditor} from './envelope-editor.js';
-import {precisionEditor} from './precision.js';
+import {activePair,pairedAt} from './paired-cut.js';
+import {precisionEditor,transitions} from './precision.js';
 import {displayOptions} from './workspace.js';
 import {speedRoom} from './speed-room.js';
 import {canvasRoom} from './canvas-room.js';
@@ -81,6 +82,13 @@ export function timelineView({record,root,p,view,title,seek,select,commit,action
   const guard=fn=>(...args)=>Promise.resolve().then(()=>fn(...args)).catch(report);
   const context={p,view,commit,select,signal:events.signal};
   const canAnimate=c=>!!(c&&!locked(c)&&!c.folded&&!c.motion&&!c.soundBinding&&(c.adjustment&&c.mask||c.track==='video'||assets.get(c.assetId)?.hasAudio));
+  function seamHandle(c){
+    const link=c.cutPair;
+    if(!link||c.folded||!activePair(byId.get(link.left),c))return '';
+    const title=link.kind==='transition'?transitions[c.transition.type]:'声音交叉淡化';
+    return '<span class="tl-seam" data-seam="'+link.kind+'" title="编辑'+escape(title)+' · '+(link.pre+link.post)+' 帧">'+
+      '<svg viewBox="0 0 18 12" aria-hidden="true"><path d="M1 1L17 11H1ZM17 1L1 11V1Z"/></svg></span>';
+  }
   function keypoints(c){
     if(!c.envelope||!canAnimate(c))return '';
     const chosen=view.channel?.[c.id];
@@ -118,7 +126,7 @@ export function timelineView({record,root,p,view,title,seek,select,commit,action
             (c.folded?'folded ':'')+'" '+(c.motion||c.folded?'data-component ':'')+'data-clip="'+escape(c.id)+'" title="'+label+
             '" style="top:'+(2+layout.rows.get(c.id)*height)+'px;height:'+(height-3)+'px">'+
             '<span class="tl-art"></span><span class="tl-caption">'+(locked?icon('locked'):'')+(group?icon(c.folded?'layers':'link'):'')+label+
-            '</span>'+keypoints(c)+'<span class="tl-handle left" data-edge="start" title="修剪入点"></span><span class="tl-handle right" data-edge="end" title="修剪出点"></span></button>';
+            '</span>'+seamHandle(c)+keypoints(c)+'<span class="tl-handle left" data-edge="start" title="修剪入点"></span><span class="tl-handle right" data-edge="end" title="修剪出点"></span></button>';
         }).join('')+'</div></div>';
     }).join('')+'<div class="tl-cursor" aria-hidden="true"><i></i></div><div class="tl-guide" hidden></div></div></div>';
   const scroll=root.querySelector('.tl-scroll'),sheet=root.querySelector('.tl-sheet'),ruler=root.querySelector('.tl-ruler'),cursor=root.querySelector('.tl-cursor'),guide=root.querySelector('.tl-guide');
@@ -323,6 +331,11 @@ export function timelineView({record,root,p,view,title,seek,select,commit,action
     if(!n&&!head)return;
     e.preventDefault();scroll.focus({preventScroll:true});
     const c=n&&byId.get(n.dataset.clip),edge=!c?.motion&&!display.get(c?.id)?.folded&&e.target.dataset.edge;
+    const seam=e.target.closest('[data-seam]');
+    if(seam&&c){
+      player()?.pause();choose(c.id,true);select(c.id,false);
+      guard(command)(seam.dataset.seam);return;
+    }
     gesture={pointer:e.pointerId,node:n,c,edge,x:e.clientX,lastX:e.clientX,y:e.clientY,lastY:e.clientY,initialScroll:scroll.scrollLeft,changed:false,alt:e.altKey};
     try{scroll.setPointerCapture(e.pointerId);}catch{/* Synthetic input has no native capture. */}
     if(!c){
@@ -669,7 +682,8 @@ export function timelineView({record,root,p,view,title,seek,select,commit,action
   function appendPrecision(){
     const c=byId.get(selected);
     for(const [key,label] of [['roll','滚动剪辑'],['slip','滑移原片'],['slide','滑动片段'],['transition','双镜头转场'],['crossfade','声音交叉淡化']]){
-      const n=document.createElement('button');n.textContent=label+'…';n.type='button';n.dataset.precision=key;
+      const n=document.createElement('button');const existing=['transition','crossfade'].includes(key)&&(pairedAt(p,c,'start',key)||pairedAt(p,c,'end',key));
+      n.textContent=(existing?'修改':'')+label+'…';n.type='button';n.dataset.precision=key;
       n.disabled=buttons.precision.disabled||key==='crossfade'&&!['music','narration'].includes(c.track)||key==='transition'&&c.track!=='video'||key==='slip'&&(!c.assetId||assets.get(c.assetId)?.kind==='image');
       n.onclick=guard(()=>{closeMenu();return command(key);});menu.append(n);
     }

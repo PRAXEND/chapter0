@@ -320,3 +320,75 @@ test('separation cannot unmute original sound, apply destination gain or lose so
   assert.equal(active.busCompression,55);
   assert.ok(Math.abs(active.gain-10**(-8/20))<1e-8);
 });
+
+test('split and successive video transitions can be reopened, resized, auditioned without audio effects, and restored to a cut',async t=>{
+  const f=await fixture(t),id=f.asset.id;
+  f.apply([add(id,'a',{duration:72}),{op:'split',id:'a',atFrame:24,newId:'b'},{op:'split',id:'b',atFrame:48,newId:'c'}]);
+  const build=(id,edge='end')=>precisionPlan(f.get(),id,'transition',edge);
+  const first=build('a');
+  assert.equal(first.sound,'tri');
+  let p=f.apply(first.build(12,'wipe-right').ops);
+  assert.equal(clip(p,'b').audioAdjust.fadeIn,.5);
+  assert.equal(clip(p,'a').audioAdjust.fadeOutShape,'tri');
+  assert.equal(clip(p,'b').stackOrigin,null);
+  const reopened=build('b','start');
+  assert.ok(reopened.existing);assert.equal(reopened.initial,12);assert.equal(reopened.initialType,'wipe-right');
+  p=f.apply(reopened.build(4,'iris',false).ops);
+  assert.equal(clip(p,'a').duration,26);
+  assert.equal(clip(p,'b').start,22);
+  assert.equal(clip(p,'b').sourceIn,22);
+  assert.equal(clip(p,'b').audioAdjust?.fadeIn,undefined);
+  assert.equal(clip(p,'b').transition.type,'iris');
+  p=f.apply(build('b').build(6,'curtain').ops);
+  assert.equal(clip(p,'c').start,45);assert.equal(clip(p,'b').audioAdjust.fadeOut,.25);
+  p=f.apply(build('b','start').build(8,'fade',true).ops);
+  assert.equal(clip(p,'b').audioAdjust.fadeIn,8/24);
+  assert.equal(clip(p,'b').audioAdjust.fadeOut,.25);
+  f.apply([{op:'update',id:'b',changes:{gain:.48}}]);
+  p=f.apply(build('a').build(0).ops);
+  assert.equal(clip(p,'a').duration,24);assert.equal(clip(p,'b').start,24);
+  assert.equal(clip(p,'b').gain,.48);
+  assert.equal(clip(p,'b').audioAdjust.fadeIn,undefined);
+  assert.equal(clip(p,'b').audioAdjust.fadeOut,.25);
+  p=f.apply(build('c','start').build(0).ops);
+  assert.equal(clip(p,'c').sourceIn,48);assert.equal(clip(p,'b').duration,24);
+  assert.equal(clip(p,'b').audioAdjust.fadeOut,undefined);
+  assert.equal(clip(p,'c').transition,null);
+});
+
+test('paired audio removes only its own fades and never undoes a later user mix',async t=>{
+  const f=await fixture(t),id=f.asset.id;
+  f.apply([add(id,'l',{track:'narration',sourceIn:10}),add(id,'r',{track:'narration',sourceIn:20,start:24})]);
+  const plan=()=>precisionPlan(f.get(),'r','crossfade','start');
+  f.apply(plan().build(10,'qsin').ops);
+  f.apply(plan().build(6,'tri').ops);
+  const c=clip(f.get(),'l');
+  f.apply([{op:'update',id:c.id,changes:{audioAdjust:{...c.audioAdjust,fadeOut:.1,balance:22}}}]);
+  const restored=f.apply(plan().build(0).ops);
+  assert.equal(clip(restored,'l').audioAdjust.balance,22);
+  assert.equal(clip(restored,'l').audioAdjust.fadeOut,.1);
+  assert.equal(clip(restored,'r').audioAdjust.fadeIn,undefined);
+});
+
+
+test('matched split transition does not double the original signal at the cut',async t=>{
+  const f=await fixture(t,true),tool=await requiredTool('ffmpeg');
+  const p=f.apply([add(f.asset.id,'a'),{op:'split',id:'a',atFrame:12,newId:'b'}]);
+  const take=async(audio,tag)=>{
+    const out=path.join(f.dir,tag+'.mp4');
+    const next=f.apply(precisionPlan(p,'a','transition').build(8,'fade',audio).ops);
+    next.timeline.clips=next.timeline.clips.filter(c=>!c.soundBinding);
+    await renderProject(next,{directory:f.dir,output:out});
+    const bytes=execFileSync(tool,[...ffBase,'-i',out,'-vn','-ac','1','-ar','48000','-f','f32le','-']);
+    function rms(low,high){
+      let sum=0;
+      for(let i=low;i<high;i++)sum+=bytes.readFloatLE(i*4)**2;
+      return Math.sqrt(sum/(high-low));
+    }
+    const ratio=rms(20500,27500)/rms(5300,12300);
+    f.undo();return 20*Math.log10(ratio);
+  };
+  const linked=await take(true,'linked'),bare=await take(false,'bare');
+  t.diagnostic('Center / shoulder level at the cut, linked '+linked.toFixed(2)+' dB; bare '+bare.toFixed(2)+' dB');
+  assert.ok(Math.abs(linked)<.45&&bare>5.5);
+});

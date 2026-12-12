@@ -1,4 +1,5 @@
 import {sourceAt,localAtSource} from './clip-automation.js';
+import {activePair,pairedAt,soundShape,fadeCommands,reopenPair} from './paired-cut.js';
 import {laneOf,groupOf,isLocked} from './tracks.js';
 import {escapeText,sheet} from './track-panel.js';
 
@@ -47,6 +48,13 @@ export function precisionPlan(p,id,kind,edge='end'){
         ops:n?[update(c,{sourceIn:(c.sourceIn||0)+n})]:[]};
     }};
   }
+  if(kind==='transition'||kind==='crossfade'){
+    const pair=pairedAt(p,c,edge,kind);
+    if(pair){
+      for(const k of pair)usable(k);
+      return reopenPair(p,pair,original=>precisionPlan(original,id,kind,edge));
+    }
+  }
   const neighbors=p.timeline.clips.filter(k=>k.id!==id&&laneOf(k)===laneOf(c));
   const adjacent=left=>{
     const list=neighbors.filter(k=>left?end(k)===c.start:k.start===end(c));
@@ -54,7 +62,13 @@ export function precisionPlan(p,id,kind,edge='end'){
   };
   const slide=kind==='slide',a=slide||edge==='start'?adjacent(true):c,b=slide||edge==='end'?adjacent(false):c;
   usable(a);usable(b);
-  check(!neighbors.some(k=>k!==a&&k!==b&&k.start<end(b)&&end(k)>a.start),'请先把重叠片段移到独立轨道。');
+  const pairKind=['transition','crossfade'].includes(kind);
+  const overlaps=neighbors.filter(k=>k!==a&&k!==b&&k.start<end(b)&&end(k)>a.start);
+  check(!overlaps.some(k=>!pairKind||!activePair(k,a,kind)&&!activePair(b,k,kind)),'请先把重叠片段移到独立轨道。');
+  const outside=k=>k?.cutPair?Math.max(0,k.cutPair.pre+k.cutPair.post):0;
+  const leftRoom=a.duration-1-(overlaps.some(k=>activePair(k,a,kind))?outside(a):0);
+  const rightRoom=b.duration-1-outside(overlaps.find(k=>activePair(b,k,kind)));
+
   const {tail}=editHandles(p,a),{head}=editHandles(p,b),at=end(a);
   const sample=(k,f,label)=>[k,sourceAt(k,f-k.start),label];
   if(kind==='crossfade'){
@@ -64,7 +78,7 @@ export function precisionPlan(p,id,kind,edge='end'){
       check(!c.audioAdjust?.offsetFrames&&(!c.audioAdjust?.totalFrames||c.audioAdjust.totalFrames===c.duration),
         '声音保留了原淡化时钟，请先重设淡入淡出。');
     }
-    const pre=Math.max(0,Math.min(head,a.duration-1)),post=Math.max(0,Math.min(tail,b.duration-1)),max=Math.min(fps*5,pre+post);
+    const pre=Math.max(0,Math.min(head,leftRoom)),post=Math.max(0,Math.min(tail,rightRoom)),max=Math.min(fps*5,pre+post);
     check(max>0,'两侧原片均无余量，请先修剪原片。');
     return {min:1,max,initial:Math.min(max,Math.max(1,Math.round(.2*fps))),build(n,type='qsin'){
       check(Number.isInteger(n)&&n>0&&n<=max&&['tri','qsin'].includes(type),'交叉淡化时长或曲线无效。');
@@ -72,11 +86,7 @@ export function precisionPlan(p,id,kind,edge='end'){
       const ops=[];
       if(after)ops.push(trim(a,'end',at+after));
       if(before)ops.push(trim(b,'start',at-before));
-      for(const [clip,key] of [[a,'fadeOut'],[b,'fadeIn']]){
-        const audioAdjust={...clip.audioAdjust,[key]:n/fps,[key+'Shape']:type};
-        delete audioAdjust.totalFrames;delete audioAdjust.offsetFrames;
-        ops.push(update(clip,{audioAdjust}));
-      }
+      ops.push(...fadeCommands(a,b,n,fps,type),update(b,{cutPair:{kind,left:a.id,pre:before,post:after,shape:type}}));
       return {ops,cut:at,overlap:[before,after],samples:[sample(a,at+after-1,'前段尾音'),sample(b,at-before,'后段起音')]};
     }};
   }
@@ -84,11 +94,12 @@ export function precisionPlan(p,id,kind,edge='end'){
     check(a.track==='video'&&b.track==='video','双镜头转场需要同轨画面。');
     check((a.layer||0)<=(b.layer||0),'请先将后一镜设为同层或更上层的镜头。');
     check(!a.viewport&&!b.viewport,'分屏画面请分别调整入场效果。');
-    const pre=Math.max(0,Math.min(head,a.duration-1-(a.transition?.duration||0)));
-    const post=Math.max(0,Math.min(tail,b.duration-1));
+    const pre=Math.max(0,Math.min(head,leftRoom,a.duration-1-(a.transition?.duration||0)));
+    const post=Math.max(0,Math.min(tail,rightRoom));
     const max=Math.min(fps*5,pre+post);
     check(max>0,'剪点两边都没有余量，请先修短一侧原片。');
-    return {min:1,max,initial:Math.min(max,Math.round(.4*fps)||1),build(n,type='fade'){
+    const sound=soundShape(p,a,b);
+    return {min:1,max,sound,initial:Math.min(max,Math.round(.4*fps)||1),build(n,type='fade',withAudio=true){
       check(Number.isInteger(n)&&n>0&&n<=max&&Object.hasOwn(transitions,type),'请选择有效的转场和重叠时长。');
       const before=bounded(Math.floor(n/2),Math.max(0,n-post),pre),after=n-before;
       const ops=[];
@@ -96,7 +107,10 @@ export function precisionPlan(p,id,kind,edge='end'){
       if(before)ops.push(trim(b,'start',at-before));
       // A split normally preserves a shared stacking key. An explicit transition
       // needs a new foreground origin at the incoming shot, including after trims.
-      ops.push(update(b,{transition:{type,duration:n},...b.stackOrigin?.offsetFrames&&{stackOrigin:null}}));
+      const shape=withAudio?sound:null;
+      if(shape)ops.push(...fadeCommands(a,b,n,fps,shape));
+      ops.push(update(b,{transition:{type,duration:n},stackOrigin:null,
+        cutPair:{kind,left:a.id,pre:before,post:after,...shape&&{shape}}}));
       return {samples:[sample(a,at+after-1,'左镜末帧'),sample(b,at-before,'右镜首帧')],ops,cut:at,overlap:[before,after]};
     }};
   }
@@ -121,16 +135,17 @@ export function precisionEditor({p,commit,signal},id,kind,format,initial={}){
     ${current?`<label>剪点<select name="edge">${item('end','所选片段与下一镜')}${item('start','上一镜与所选片段')}</select></label>`:''}
     ${kind==='transition'?`<label>入场效果<select name="type">${Object.entries(transitions).map(([k,text])=>item(k,text)).join('')}</select></label>`:''}
     ${kind==='crossfade'?`<label>交叉曲线<select name="type">${item('qsin','等功率')+item('tri','线性')}</select></label>`:''}
+    ${kind==='transition'?' <label class="desk-toggle" hidden><input type="checkbox" name="pairedAudio"><span></span></label>':''}
     <div class="trim-frames"></div>
     <video hidden class="trim-playback" playsinline loop controls aria-label="调整后循环试播"></video>
     <div class="trim-values"><input type="range" name="scrub" aria-label="调整帧数"><input type="number" name="delta" required step="1" aria-label="精确帧数"><span>帧</span></div>
     <p class="help" data-measure></p>`;
-  const extra=`<button type="button" name="watch" disabled>循环试播</button>
+  const extra=`<button type="button" name="watch" disabled>循环试播</button><button type="button" name="clearPair" hidden>还原硬切</button>
     ${!current?`<select name="side" aria-label="试播位置">${item('left','入点附近')+item('right','出点附近')}</select>`:''}`;
   const d=sheet({signal,title:modes[kind],content,extra,confirm:'应用精剪',
     init(f){
       const {scrub,delta,edge,type}=f.elements,figures=f.querySelector('.trim-frames'),note=f.querySelector('[data-measure]'),save=f.querySelector('.primary');
-      const {side,watch}=f.elements,video=f.querySelector('.trim-playback');
+      const {side,watch,pairedAudio,clearPair}=f.elements,video=f.querySelector('.trim-playback');
       let controller,url,measure;
       discard=()=>{
         controller?.abort();controller=null;
@@ -144,7 +159,7 @@ export function precisionEditor({p,commit,signal},id,kind,format,initial={}){
         try{
           const result=await fetch('/api/projects/'+encodeURIComponent(p.id)+'/cut-preview',{
             method:'POST',headers:{'Content-Type':'application/json'},signal:req.signal,
-            body:JSON.stringify({baseRevision:p.revision,clipId:id,kind,delta:Number(delta.value),edge:edge?.value,type:type?.value,side:side?.value})});
+            body:JSON.stringify({baseRevision:p.revision,clipId:id,kind,delta:Number(delta.value),edge:edge?.value,type:type?.value,side:side?.value,withAudio:pairedAudio?.checked})});
           if(!result.ok)throw Error((await result.json()).error||'试播失败。');
           const blob=await result.blob();
           if(controller!==req||!f.isConnected)return;
@@ -163,9 +178,9 @@ export function precisionEditor({p,commit,signal},id,kind,format,initial={}){
         clearTimeout(timer);discard();
         try{
           if(!delta.value)throw Error('请输入帧数。');
-          const {samples,ops,cut,overlap}=plan.build(Number(delta.value),type?.value);
+          const {samples,ops,cut,overlap}=plan.build(Number(delta.value),type?.value,pairedAudio?.checked);
           watch.disabled=save.disabled=!ops.length;scrub.value=delta.value;
-          note.textContent=measure=(cut!=null?'剪点 '+format(cut)+'　':'')+(overlap?'向前 '+overlap[0]+' 帧 · 向后 '+overlap[1]+' 帧':'范围 '+plan.min+' 至 '+plan.max+' 帧');
+          note.textContent=measure=plan.existing&&Number(delta.value)===0?'确认后还原硬切 · '+format(cut):(cut!=null?'剪点 '+format(cut)+'　':'')+(overlap?'向前 '+overlap[0]+' 帧 · 向后 '+overlap[1]+' 帧':'范围 '+plan.min+' 至 '+plan.max+' 帧');
           timer=setTimeout(()=>{
             if(!f.isConnected)return;
             figures.innerHTML=samples.map(([k,n,label])=>{
@@ -180,23 +195,35 @@ export function precisionEditor({p,commit,signal},id,kind,format,initial={}){
       function reset(){
         try{
           plan=getPlan(f);
+          clearPair.hidden=!plan.existing;
+          if(type)type.value=initial.type||plan.initialType||type.options[0].value;
+          if(pairedAudio){
+            pairedAudio.parentElement.hidden=!plan.sound;
+            pairedAudio.checked=!!plan.sound&&(!plan.existing||plan.useAudio);
+            pairedAudio.nextElementSibling.textContent='同步淡化原声 · '+(plan.sound==='tri'?'线性':'等功率');
+          }
           for(const n of [scrub,delta]){n.disabled=false;n.min=plan.min;n.max=plan.max;n.value=plan.initial;}
           update();
         }catch(e){
           clearTimeout(timer);discard();figures.replaceChildren();note.textContent=measure=e.message;
+          clearPair.hidden=true;
+          if(pairedAudio)pairedAudio.parentElement.hidden=true;
           watch.disabled=save.disabled=scrub.disabled=delta.disabled=true;
         }
       }
       if(current){
-        if(!p.timeline.clips.some(k=>laneOf(k)===laneOf(c)&&k.start===end(c)))edge.value='start';
+        if(kind!=='roll'&&pairedAt(p,c,'start',kind)||!p.timeline.clips.some(k=>laneOf(k)===laneOf(c)&&k.start===end(c))&&
+          !(kind!=='roll'&&pairedAt(p,c,'end',kind)))edge.value='start';
         if(initial.edge)edge.value=initial.edge;
         edge.onchange=reset;
       }
-      if(type){if(initial.type)type.value=initial.type;type.onchange=update;}
+      if(type)type.onchange=update;
+      if(pairedAudio)pairedAudio.onchange=update;
+      clearPair.onclick=()=>{delta.value=0;update();};
       scrub.oninput=()=>{delta.value=scrub.value;update();};delta.oninput=update;reset();
     },
     submit(f){
-      const {ops}=getPlan(f).build(Number(f.elements.delta.value),f.elements.type?.value);
+      const {ops}=getPlan(f).build(Number(f.elements.delta.value),f.elements.type?.value,f.elements.pairedAudio?.checked);
       if(ops.length)return commit(ops,p.revision);
     }});
   d.addEventListener('close',()=>{clearTimeout(timer);discard();},{once:true});

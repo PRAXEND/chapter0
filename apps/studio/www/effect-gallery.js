@@ -1,5 +1,6 @@
 import {looks,grading} from './color-grade.js';
 import {titleLooks,shapeLooks} from './graphic-layer.js';
+import {pairedAt} from './paired-cut.js';
 import {transitions} from './precision.js';
 import {localEffects} from './effect-plans.js';
 import {eases,presetEase} from './retime.js';
@@ -37,15 +38,19 @@ export function effectTarget(p,view,{family,key,id,edge,frame,drop}){
   const clip=p.timeline.clips.find(c=>c.id===match[0].id);
   if(isLocked(p,clip))throw Error('所选片段或轨道已锁定。');
   if(family==='transition'){
-    const adjacent=where=>clips.some(c=>laneOf(c)===laneOf(clip)&&c.id!==clip.id&&
+    const adjacent=where=>pairedAt(p,clip,where,'transition')||clips.some(c=>laneOf(c)===laneOf(clip)&&c.id!==clip.id&&
       (where==='start'?c.start+c.duration===clip.start:c.start===clip.start+clip.duration));
-    if(!adjacent('start')&&!adjacent('end'))throw Error('转场需要同轨道上首尾相接的两段画面。');
-    edge=edge==='start'&&adjacent('start')||!adjacent('end')?'start':'end';
+    if(drop&&(!['start','end'].includes(edge)||!adjacent(edge)))
+      throw Error('这一端没有相接的画面，请将转场拖到两段画面的连接处。');
+    if(!drop){
+      if(!adjacent('start')&&!adjacent('end'))throw Error('转场需要同轨道上首尾相接的两段画面。');
+      edge=pairedAt(p,clip,'start','transition')||!adjacent('end')?'start':'end';
+    }
   }
   return {clip,edge};
 }
 
-const w=176,h=100;
+const w=176,h=100,loading=new WeakMap();
 function tile(){
   const c=document.createElement('canvas');c.width=w;c.height=h;return c;
 }
@@ -62,12 +67,14 @@ function swatch(second=false){
   }
   return c;
 }
-async function plate(p,c,at,second){
+async function plate(p,c,at,second,signal){
   const a=p.assets.find(a=>a.id===c?.assetId);
   if(!a)return swatch(second);
   const offset=Math.max(0,Math.min(c.duration-1,at-c.start));
   const ms=a.kind==='image'?0:Math.max(0,Math.round(1000*sourceAt(c,offset)/p.profile.fps));
   const img=new Image();
+  const stop=()=>{img.removeAttribute('src');};
+  signal.addEventListener('abort',stop,{once:true});
   img.src='/api/projects/'+encodeURIComponent(p.id)+'/assets/'+encodeURIComponent(a.id)+'/thumb?ms='+ms;
   const canvas=tile(),g=canvas.getContext('2d');
   try{
@@ -75,7 +82,7 @@ async function plate(p,c,at,second){
     const r=Math.max(w/img.naturalWidth,h/img.naturalHeight),dw=img.naturalWidth*r,dh=img.naturalHeight*r;
     g.drawImage(img,(w-dw)/2,(h-dh)/2,dw,dh);
     return canvas;
-  }catch{return swatch(second);}
+  }catch{return swatch(second);}finally{signal.removeEventListener('abort',stop);}
 }
 function tint(g,src,key){
   g.drawImage(src,0,0);
@@ -164,24 +171,24 @@ function animate(button,g,src,next,key){
 }
 
 
-async function previews(p,view,root,selected,family){
+async function previews(p,view,root,selected,family,signal){
   const owner=root.firstElementChild;
   const shots=activeClips(p).filter(k=>k.track==='video'&&!k.hidden&&k.enabled!==false);
   const at=shots.filter(k=>k.start<=view.frame&&k.start+k.duration>view.frame);
   let first=shots.find(k=>k.id===selected)||at.at(-1)||shots[0],next;
   if(family==='transition'&&first){
     const target=first;
-    next=shots.find(k=>k.start===target.start+target.duration&&laneOf(k)===laneOf(target));
-    const prior=shots.find(k=>k.start+k.duration===target.start&&laneOf(k)===laneOf(target));
+    next=pairedAt(p,target,'end','transition')?.[1]||shots.find(k=>k.start===target.start+target.duration&&laneOf(k)===laneOf(target));
+    const prior=pairedAt(p,target,'start','transition')?.[0]||shots.find(k=>k.start+k.duration===target.start&&laneOf(k)===laneOf(target));
     if(!next&&prior){next=target;first=prior;}
   }
-  const src=family==='speed'?null:await plate(p,first,next?first.start+first.duration-1:view.frame,false);
-  if(!owner?.isConnected)return;
-  const second=family==='transition'?await plate(p,next,next?.start,true):null;
-  if(!owner.isConnected)return;
+  const src=family==='speed'?null:await plate(p,first,next?first.start+first.duration-1:view.frame,false,signal);
+  if(signal.aborted||!owner?.isConnected)return;
+  const second=family==='transition'?await plate(p,next,next?.start,true,signal):null;
+  if(signal.aborted||!owner.isConnected)return;
   for(const btn of root.querySelectorAll('[data-effect]')){
     if(family==='color')await new Promise(resolve=>requestAnimationFrame(resolve));
-    if(!btn.isConnected||root.hidden)return;
+    if(signal.aborted||!btn.isConnected||root.hidden)return;
     const key=btn.dataset.effect,canvas=btn.querySelector('canvas'),g=canvas.getContext('2d');
     if(family==='transition')animate(btn,g,src,second,key);
     else if(family==='graphic')graphic(g,src,key);
@@ -200,8 +207,11 @@ export function effectShelf(p,view,selected,launch){
     const family=view.effectFamily||'color',list=root.querySelector('.fx-cards');
     for(const tab of root.querySelectorAll('[data-fx-tab]'))tab.setAttribute('aria-pressed',tab.dataset.fxTab===family);
     root.querySelector('.fx-hint').textContent=hints[family];
-    const key=family+'|'+p.revision+'|'+selected;
+    const key=family+'|'+p.revision+'|'+selected+'|'+(family==='speed'?'':view.frame);
     if(list.dataset.sample===key)return;
+    loading.get(root)?.abort();
+    const loader=new AbortController();loading.set(root,loader);
+    const active=list.contains(document.activeElement)&&document.activeElement.dataset.effect;
     list.dataset.sample=key;
     list.innerHTML=Object.entries(items[family]).map(([key,name])=>`<button type="button" draggable="true" data-effect="${key}"
       aria-label="${names[family]} · ${name}" title="预览${name}，或拖到时间线">
@@ -218,14 +228,15 @@ export function effectShelf(p,view,selected,launch){
       e.dataTransfer.effectAllowed='copy';
       e.dataTransfer.setData(effectMime,JSON.stringify({project:p.id,revision:p.revision,family,key:item.dataset.effect}));
     };
-    previews(p,view,list,selected,family).catch(()=>{});
+    if(active)list.querySelector('[data-effect="'+active+'"]')?.focus({preventScroll:true});
+    previews(p,view,list,selected,family,loader.signal).catch(()=>{});
   }
   function open(active){
     view.shelf=active;
     const on=active==='effects';
     shelf.dataset.shelf=active;root.hidden=!on;
     for(const b of buttons)b.setAttribute('aria-pressed',b.dataset.binTab===active);
-    if(!on){root.querySelector('.fx-cards')?.removeAttribute('data-sample');return;}
+    if(!on){loading.get(root)?.abort();root.querySelector('.fx-cards')?.removeAttribute('data-sample');return;}
     if(!root.firstChild){
       root.innerHTML=`<div class="fx-tabs" role="group" aria-label="效果类别">${
         Object.entries(names).map(([key,name])=>`<button type="button" data-fx-tab="${key}">${name}</button>`).join('')}</div>

@@ -307,7 +307,17 @@ try{
      truth(video.loop&&video.duration>1&&version()===hold,'循环试播未提交转场');
      f.elements.type.value='fade';f.elements.type.dispatchEvent(new Event('change'));
      truth(video.hidden&&!video.hasAttribute('src'),'切换效果已释放试播');
-     dismiss();panel('media');await uncommit('撤销转场测试剪点');await selectSource();
+     await committed(()=>f.querySelector('button.primary').click(),'保存转场');
+     panel('media');
+     const seam=q('[data-seam=transition]');
+     truth(!!seam,'片段间显示转场手柄');
+     seam.dispatchEvent(new PointerEvent('pointerdown',{bubbles:true,clientX:seam.getBoundingClientRect().left,pointerId:418,button:0}));
+     await wait(()=>editor()?.elements.clearPair?.hidden===false,'重新编辑转场');
+     editor().elements.clearPair.click();
+     const reset=await committed(()=>editor().querySelector('.primary').click(),'还原硬切');
+     truth(!reset.timeline.clips.some(k=>k.cutPair||k.transition||k.soundBinding),'还原时仅清除自动创建的关联效果');
+     await uncommit('撤销还原');await uncommit('撤销转场');
+     await uncommit('撤销转场测试剪点');await selectSource();
      seekDesk(9);
      ok('实际剪点试播、切换转场与释放旧预览');
    }

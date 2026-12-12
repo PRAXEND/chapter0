@@ -12,10 +12,10 @@ import {renderProject} from './media.mjs';
 export async function cutPreview(store,p,b,signal){
   const {clipId,edge='end',kind,delta,type,side='left'}=b,{fps}=p.profile;
   if(!['start','end'].includes(edge)||!['left','right'].includes(side)||typeof kind!=='string'||
-    type!=null&&typeof type!=='string')throw fault('请选择有效的剪点和效果。');
+    type!=null&&typeof type!=='string'||b.withAudio!=null&&typeof b.withAudio!=='boolean')throw fault('请选择有效的剪点和效果。');
   let plan;
   try{
-    plan=precisionPlan(p,clipId,kind,edge).build(delta,type);
+    plan=precisionPlan(p,clipId,kind,edge).build(delta,type,b.withAudio);
     if(!plan.ops.length)throw Error('请先调整剪点。');
   }catch(e){throw fault(e.message,422);}
   return scratch(store.paths(p.id).cache,async directory=>{
