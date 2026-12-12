@@ -32,7 +32,16 @@ export function previewProject(p,quality='source'){
   const clips=p.timeline.clips.map(c=>{
     const style=c.style&&{...c.style};
     if(style)for(const k of ['fontSize','outlineWidth','strokeWidth'])if(Number.isFinite(style[k]))style[k]=Math.max(1,style[k]*factor);
-    return style?{...c,style}:c;
+    const graded=c.pictureAdjust&&(c.pictureAdjust.mosaic||c.pictureAdjust.blur);
+    if(!style&&!graded)return c;
+    const clip={...c};
+    if(style)clip.style=style;
+    // Per-shot and adjustment-layer grades both follow resizing to the output grid.
+    if(graded){
+      const a=clip.pictureAdjust={...c.pictureAdjust};
+      for(const key of ['blur','mosaic'])if(a[key])a[key]*=factor;
+    }
+    return clip;
   });
   return {...p,profile,timeline:{...p.timeline,clips}};
 }

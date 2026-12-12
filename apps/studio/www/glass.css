@@ -1663,3 +1663,8 @@ dialog.editor-sheet.export-room {width:890px;max-width:95vw;max-height:94dvh}
 .mask-sheet:has(.track-mask:not([hidden])) .mask-board {width:min(100%,max(150px,100dvh - 508px) * var(--ar))}
 .mask-sheet .mask-inputs input,.mask-sheet .mask-inputs label {max-width:100%;min-width:0}
 .mask-sheet fieldset {min-width:0}
+
+/* The comparison frames and the audition occupy the same space. */
+.trim-frames[hidden],.trim-playback[hidden]{display:none}
+.trim-playback{display:block;width:100%;max-height:min(34vh,250px);aspect-ratio:16/8;object-fit:contain;background:#080a0c;border-radius:10px}
+.editor-sheet footer select[name=side]{width:auto}

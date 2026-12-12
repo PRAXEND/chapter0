@@ -13,7 +13,7 @@ const descriptions={
   slip:'保留片段位置与长度，同时调整原片的入点和出点。',
   slide:'左右推移中间镜头，两侧片段自动修剪，整段长度不变。',
   transition:'从前后原片的余量中取帧，生成真实重叠。默认以原剪点为中心。'};
-const transitions={fade:'交叉溶解','wipe-right':'向右擦除','wipe-left':'向左擦除','wipe-up':'向上擦除','wipe-down':'向下擦除',
+export const transitions={fade:'交叉溶解','wipe-right':'向右擦除','wipe-left':'向左擦除','wipe-up':'向上擦除','wipe-down':'向下擦除',
   iris:'圆形展开',curtain:'中间开幕','whip-pan':'甩镜','organic-dissolve':'纹理溶解'};
 const trim=(c,edge,atFrame)=>({op:'trim',id:c.id,edge,atFrame});
 const update=(c,changes)=>({op:'update',id:c.id,changes});
@@ -109,10 +109,10 @@ export function precisionPlan(p,id,kind,edge='end'){
   }};
 }
 
-export function precisionEditor({p,commit,signal},id,kind,format){
+export function precisionEditor({p,commit,signal},id,kind,format,initial={}){
   const c=p.timeline.clips.find(k=>k.id===id);
   const current=['roll','transition','crossfade'].includes(kind);
-  let timer,plan;
+  let timer,plan,discard=()=>{};
   const getPlan=f=>precisionPlan(p,id,kind,current?f.elements.edge.value:'end');
   const item=(key,text)=>`<option value="${key}">${text}</option>`;
   const content=`<p class="help">${descriptions[kind]}</p>
@@ -120,18 +120,50 @@ export function precisionEditor({p,commit,signal},id,kind,format){
     ${kind==='transition'?`<label>入场效果<select name="type">${Object.entries(transitions).map(([k,text])=>item(k,text)).join('')}</select></label>`:''}
     ${kind==='crossfade'?`<label>交叉曲线<select name="type">${item('qsin','等功率')+item('tri','线性')}</select></label>`:''}
     <div class="trim-frames"></div>
+    <video hidden class="trim-playback" playsinline loop controls aria-label="调整后循环试播"></video>
     <div class="trim-values"><input type="range" name="scrub" aria-label="调整帧数"><input type="number" name="delta" required step="1" aria-label="精确帧数"><span>帧</span></div>
     <p class="help" data-measure></p>`;
-  const d=sheet({signal,title:modes[kind],content,confirm:'应用精剪',
+  const extra=`<button type="button" name="watch" disabled>循环试播</button>
+    ${!current?`<select name="side" aria-label="试播位置">${item('left','入点附近')+item('right','出点附近')}</select>`:''}`;
+  const d=sheet({signal,title:modes[kind],content,extra,confirm:'应用精剪',
     init(f){
       const {scrub,delta,edge,type}=f.elements,figures=f.querySelector('.trim-frames'),note=f.querySelector('[data-measure]'),save=f.querySelector('.primary');
+      const {side,watch}=f.elements,video=f.querySelector('.trim-playback');
+      let controller,url,measure;
+      discard=()=>{
+        controller?.abort();controller=null;
+        if(url){video.pause();video.removeAttribute('src');video.load();URL.revokeObjectURL(url);url=null;}
+        video.hidden=true;figures.hidden=false;watch.textContent='循环试播';note.textContent=measure||'';
+      };
+      watch.onclick=async()=>{
+        if(controller){discard();return;}
+        const req=controller=new AbortController();
+        watch.textContent='取消试播';note.textContent='正在合成调整后的剪点…';
+        try{
+          const result=await fetch('/api/projects/'+encodeURIComponent(p.id)+'/cut-preview',{
+            method:'POST',headers:{'Content-Type':'application/json'},signal:req.signal,
+            body:JSON.stringify({baseRevision:p.revision,clipId:id,kind,delta:Number(delta.value),edge:edge?.value,type:type?.value,side:side?.value})});
+          if(!result.ok)throw Error((await result.json()).error||'试播失败。');
+          const blob=await result.blob();
+          if(controller!==req||!f.isConnected)return;
+          video.src=url=URL.createObjectURL(blob);
+          figures.hidden=true;video.hidden=false;watch.textContent='返回对照帧';
+          note.textContent='试播 '+format(Number(result.headers.get('X-From-Frame')))+' – '+
+            format(Number(result.headers.get('X-To-Frame'))-1)+'　·　未写入工程';
+          await video.play().catch(()=>{});
+        }catch(e){
+          if(controller!==req||req.signal.aborted)return;
+          discard();note.textContent=e.message;
+        }
+      };
+      if(side)side.onchange=discard;
       function update(){
-        clearTimeout(timer);
+        clearTimeout(timer);discard();
         try{
           if(!delta.value)throw Error('请输入帧数。');
           const {samples,ops,cut,overlap}=plan.build(Number(delta.value),type?.value);
-          save.disabled=!ops.length;scrub.value=delta.value;
-          note.textContent=(cut!=null?'剪点 '+format(cut)+'　':'')+(overlap?'向前 '+overlap[0]+' 帧 · 向后 '+overlap[1]+' 帧':'范围 '+plan.min+' 至 '+plan.max+' 帧');
+          watch.disabled=save.disabled=!ops.length;scrub.value=delta.value;
+          note.textContent=measure=(cut!=null?'剪点 '+format(cut)+'　':'')+(overlap?'向前 '+overlap[0]+' 帧 · 向后 '+overlap[1]+' 帧':'范围 '+plan.min+' 至 '+plan.max+' 帧');
           timer=setTimeout(()=>{
             if(!f.isConnected)return;
             figures.innerHTML=samples.map(([k,n,label])=>{
@@ -141,7 +173,7 @@ export function precisionEditor({p,commit,signal},id,kind,format){
               return `<figure>${visual?`<img src="${src}" alt="${label}">`:`<div>${escapeText(k.text||asset?.name)}</div>`}<figcaption>${label} · ${format(Math.max(0,Math.round(n)))}</figcaption></figure>`;
             }).join('');
           },65);
-        }catch(e){save.disabled=true;note.textContent=e.message;}
+        }catch(e){watch.disabled=save.disabled=true;note.textContent=measure=e.message;}
       }
       function reset(){
         try{
@@ -149,19 +181,21 @@ export function precisionEditor({p,commit,signal},id,kind,format){
           for(const n of [scrub,delta]){n.disabled=false;n.min=plan.min;n.max=plan.max;n.value=plan.initial;}
           update();
         }catch(e){
-          clearTimeout(timer);figures.replaceChildren();note.textContent=e.message;
-          save.disabled=scrub.disabled=delta.disabled=true;
+          clearTimeout(timer);discard();figures.replaceChildren();note.textContent=measure=e.message;
+          watch.disabled=save.disabled=scrub.disabled=delta.disabled=true;
         }
       }
       if(current){
         if(!p.timeline.clips.some(k=>laneOf(k)===laneOf(c)&&k.start===end(c)))edge.value='start';
+        if(initial.edge)edge.value=initial.edge;
         edge.onchange=reset;
       }
+      if(type){if(initial.type)type.value=initial.type;type.onchange=update;}
       scrub.oninput=()=>{delta.value=scrub.value;update();};delta.oninput=update;reset();
     },
     submit(f){
       const {ops}=getPlan(f).build(Number(f.elements.delta.value),f.elements.type?.value);
       if(ops.length)return commit(ops,p.revision);
     }});
-  d.addEventListener('close',()=>clearTimeout(timer),{once:true});
+  d.addEventListener('close',()=>{clearTimeout(timer);discard();},{once:true});
 }

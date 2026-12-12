@@ -396,11 +396,24 @@ export function createStore(root=defaultRoot(),{probeMedia,onRevision}={}) {
     }
   }
   function apply(id,baseRevision,commands,actor='user',sceneMeta,imported) {
+    return mutate(id,baseRevision,editor(baseRevision,commands,actor,sceneMeta,imported));
+  }
+  // Only called with server-generated plans and a private media scratch directory.
+  // A proposal shares the entire edit validator but never enters undo, jobs or history.
+  function preview(id,base,commands,directory){
+    const p=get(id);
+    if(p.revision!==base)throw conflicts();
+    if(path.dirname(directory)!==paths(id).cache||!/^\.media-[A-Za-z0-9]+$/.test(path.basename(directory)))
+      throw fault('预览需要独立的缓存目录。');
+    editor(base,commands,'user',null,null,directory)(p);
+    return p;
+  }
+  function editor(baseRevision,commands,actor,sceneMeta,imported,previewDirectory) {
     if(!Number.isInteger(baseRevision)||!Array.isArray(commands)||!commands.length||commands.length>10000)throw fault('请提供起始版本和剪辑指令。');
-    return mutate(id,baseRevision,p=>{
+    return p=>{
       if(imported?.asset)p.assets.push(imported.asset);
       if(imported?.requestId)
-        db.prepare('INSERT INTO recording_requests VALUES(?,?,?,?)').run(id,imported.requestId,imported.fingerprint,p.revision+1);
+        db.prepare('INSERT INTO recording_requests VALUES(?,?,?,?)').run(p.id,imported.requestId,imported.fingerprint,p.revision+1);
       commands=linkedMoves(p,commands,actor);
       const timelineBefore=copy(p.timeline),clips=p.timeline.clips,before=timelineBefore.clips,expanded=[],direct=new Set(commands);
       for(const cmd of timelineCommands(commands,p)){
@@ -476,14 +489,14 @@ export function createStore(root=defaultRoot(),{probeMedia,onRevision}={}) {
         if(cmd.op==='add')clips.push(candidate);else clips[found]=candidate;
       }
       if(sceneMeta)Object.assign(p,copy(sceneMeta));
-      syncMotionSounds(p,before,expanded,paths(id).assets,actor);
+      syncMotionSounds(p,before,expanded,previewDirectory||paths(p.id).assets,actor);
       reconcileGroups(p,commands);
       sortClips(clips);checkLayout(p);protectTracks(timelineBefore,p,actor);
-      if(actor==='user'){
+      if(actor==='user'&&!previewDirectory){
         if(!isDeepStrictEqual(timelineBefore,p.timeline))journal.record(p,commands);
         else if(!sceneMeta)return false;
       }
-    });
+    };
   }
   function playHistory(id,base,forward){
     if(!Number.isSafeInteger(base))throw conflicts();
@@ -592,5 +605,5 @@ export function createStore(root=defaultRoot(),{probeMedia,onRevision}={}) {
       return transaction(()=>persist(p,true));
     }catch(e){rmSync(dirs.directory,{recursive:true,force:true});throw e;}
   }
-  return {root,db,paths,get,list,create,addAsset,addLut,placeRecording,placeScene,mediaShelf,reuseAssets,history:id=>transaction(()=>journal.state(get(id)),true),undo:(id,base)=>playHistory(id,base,false),redo:(id,base)=>playHistory(id,base,true),apply:(id,base,commands,actor)=>apply(id,base,commands,actor),applySceneEdit,setMeta,configure,revision,snapshot,importSnapshot,saveJob,saveCutPair,getJob,listJobs,close:()=>db.close()};
+  return {root,db,paths,get,list,create,addAsset,addLut,placeRecording,placeScene,mediaShelf,reuseAssets,preview,history:id=>transaction(()=>journal.state(get(id)),true),undo:(id,base)=>playHistory(id,base,false),redo:(id,base)=>playHistory(id,base,true),apply:(id,base,commands,actor)=>apply(id,base,commands,actor),applySceneEdit,setMeta,configure,revision,snapshot,importSnapshot,saveJob,saveCutPair,getJob,listJobs,close:()=>db.close()};
 }

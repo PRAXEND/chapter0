@@ -2,6 +2,7 @@ import {defaultMask,maskLayers,maskOperations,validateMask,combineMasks} from '.
 import {sample,localKeys,editEnvelope} from './envelopes.js';
 import {contentStage} from './motion-clock.js';
 import {sheet} from './track-panel.js';
+import {layerPlan,localEffects} from './effect-plans.js';
 import {draftSurface} from './frame-tools.js';
 
 const shapes={ellipse:'椭圆',rectangle:'矩形',polygon:'钢笔'};
@@ -23,7 +24,7 @@ function shapePoints(mask,w,h){
     Array.from({length:96},(_,i)=>[.5+.5*Math.cos(i*Math.PI/48),.5+.5*Math.sin(i*Math.PI/48)]);
   return {poly:poly.map(xy),xy,local};
 }
-export function maskEditor({p,view,commit,signal},clip,format=String){
+export function maskEditor({p,view,commit,signal,select},clip,format=String,newLayer){
   let frame=clamp(view.frame,clip.start,clip.start+clip.duration-1);
   const {width:fullW,height:fullH}=p.profile,area=contentStage(p.profile,p.style);
   const local=()=>frame-clip.start;
@@ -78,7 +79,7 @@ export function maskEditor({p,view,commit,signal},clip,format=String){
     <div class="mask-inputs">${number('x','水平 %',0,100,'any')}${number('y','垂直 %',0,100,'any')}${number('width','宽度 %',.1,200,'any')}
     ${number('height','高度 %',.1,200,'any')}${number('angle','旋转 °',-360,360,'any')}${number('feather','羽化 %',0,50,'any')}</div></fieldset>
     <p class="help" data-mask-note></p>`;
-  const d=sheet({signal,title:'蒙版与钢笔',content,confirm:'应用蒙版',
+  const d=sheet({signal,title:newLayer?localEffects[newLayer.mode]+' · '+format(clip.start)+' – '+format(clip.start+clip.duration-1):'蒙版与钢笔',content,confirm:newLayer?'添加调节层':'应用蒙版',
     init(f){
       const fields=f.elements,board=f.querySelector('.mask-board'),svg=board.querySelector('svg'),g=svg.firstElementChild;
       const list=f.querySelector('.mask-layers'),numbers=['x','y','width','height','angle','feather'];
@@ -111,7 +112,7 @@ export function maskEditor({p,view,commit,signal},clip,format=String){
         try{
           const result=await fetch('/api/projects/'+encodeURIComponent(p.id)+'/track-mask',{method:'POST',
             headers:{'Content-Type':'application/json'},signal:req.signal,
-            body:JSON.stringify({clipId:clip.id,baseRevision:p.revision,x,y,size,frame})});
+            body:JSON.stringify({newLayer,clipId:clip.id,baseRevision:p.revision,x,y,size,frame})});
           const info=await result.json();
           if(!result.ok)throw Error(info.error||'跟踪失败');
           if(!f.isConnected||req.signal.aborted||req!==request)return;
@@ -179,7 +180,7 @@ export function maskEditor({p,view,commit,signal},clip,format=String){
         }).join('');
         button('point').disabled=vertex<0||!(current()?.points?.length>3);
         for(const name of numbers)fields[name].value=unit((current()?.[name]||0)*(name==='angle'?1:100));
-        motion();surface.show({frame,mask:mask(),envelope:envelope(),pictureAdjust});
+        motion();surface.show({newLayer,frame,mask:mask(),envelope:envelope(),pictureAdjust});
       };
       function draw(){
         list.innerHTML=layers.map((m,i)=>`<button type="button" data-pick="${i}" aria-pressed="${i===active}">${i+1} · ${shapes[m.shape]}${i?' '+maskOperations[m.op]:''}</button>`).join('');
@@ -272,12 +273,18 @@ export function maskEditor({p,view,commit,signal},clip,format=String){
       };
       draw();
     },
-    submit(){
+    async submit(){
       if(request||proposal)throw Error('请先确认或还原跟随轨迹。');
       const next=mask();validateMask(next);
       const changes={mask:next};
       if(axes.some((key,i)=>clip.envelope?.[key]||paths[i].length))changes.envelope=envelope();
       if(clip.adjustment)changes.pictureAdjust=pictureAdjust;
+      if(newLayer){
+        if(!next||!pictureAdjust.mosaic&&!pictureAdjust.blur)throw Error('请保留至少一个蒙版和一种局部效果。');
+        const ops=layerPlan(p,newLayer);
+        Object.assign(ops[1].clip,changes);
+        await commit(ops,p.revision);await select(clip.id,false);return;
+      }
       return commit([{op:'update',id:clip.id,changes}],p.revision);
     }});
   d.classList.add('mask-sheet');d.addEventListener('close',()=>{request?.abort();surface.dispose();},{once:true});
