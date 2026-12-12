@@ -16,7 +16,7 @@ import path from 'node:path';
 import { createAss, createSrt } from './text-tracks.mjs';
 import { framingFilter, transitionEnvelope } from './framing.mjs';
 import {curveRuns,validateTimeMap,validateMask} from '../www/clip-automation.js';
-import {writeMask} from './clip-mask.mjs';
+import {matteInput} from './clip-mask.mjs';
 import { viewportRect,compositionOrder } from './viewport.mjs';
 import { sampleClock,validateSampleWindow } from './clip-edit.mjs';
 import { ffBase, inputArgs, mediaSlot, mediaTool, requiredTool, run, scratch } from './media-runtime.mjs';
@@ -199,7 +199,10 @@ async function composePanes(span, media, profile,work,signal) {
     const {args: input, chain} = buildVisualInput(clip, span, media.get(clip.assetId), {...profile,...rect}, i);
     args.push(...input);
     chains.push(chain);
-    const matte=matteChain(chains,clip,i,span.layers.length+maskCount);
+    const maskIndex=span.layers.length+maskCount;
+    const moving=await matteInput(chains,mattes,clip,i,maskIndex,rect,span,profile.fps,work,signal);
+    if(clip.mask)maskCount++;
+    const matte=matteChain(chains,clip,i,maskIndex,moving);
     let source=matte.source;
     if (!picture && (fade || !full || hasAlpha(clip))) {
       chains.push(`color=c=black:s=${profile.width}x${profile.height}:r=${profile.fps},format=yuv420p[canvas]`);
@@ -225,11 +228,6 @@ async function composePanes(span, media, profile,work,signal) {
       }
       chains.push(`[${source}][${under}]${blendFilter(clip,span.start)}[fade${i}]`);
       source = 'fade' + i;
-    }
-    if(clip.mask){
-      const matte=await writeMask(clip.mask,rect.width,rect.height,work,signal);
-      maskCount++;
-      mattes.push(...inputArgs(matte));
     }
     source=matte.apply(source);
     if (full && !hasAlpha(clip)) picture = source;
@@ -270,11 +268,10 @@ async function composePanes(span, media, profile,work,signal) {
     chains.push(`[${local?'forGrade'+j:picture}]${filters.join(',')},format=yuv420p[global${j}]`);
     picture='global'+j;
     if(local){
-      const matte=matteChain(chains,c,i,span.layers.length+maskCount);
-      if(c.mask){
-        const mask=await writeMask(c.mask,profile.width,profile.height,work,signal);
-        mattes.push(...inputArgs(mask));maskCount++;
-      }
+      const maskIndex=span.layers.length+maskCount;
+      const moving=await matteInput(chains,mattes,c,i,maskIndex,profile,span,profile.fps,work,signal);
+      if(c.mask)maskCount++;
+      const matte=matteChain(chains,c,i,maskIndex,moving);
       const source=matte.apply(picture);
       chains.push(`[${base}][${source}]overlay=shortest=1[adjusted${j}]`);
       picture='adjusted'+j;

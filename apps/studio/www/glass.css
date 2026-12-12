@@ -1631,3 +1631,35 @@ dialog.editor-sheet.export-room {width:890px;max-width:95vw;max-height:94dvh}
 .ramp-frame i {position:absolute;inset:5% auto 5% 0;width:2px;background:var(--attention)}
 .editor-sheet [data-hearing] {font:11px ui-monospace,monospace;color:var(--muted);max-width:38%;overflow-wrap:anywhere}
 .editor-sheet [data-hear] {color:var(--glow)}
+
+.editor-sheet.mask-sheet {width:min(890px,94vw);max-height:96dvh}
+.mask-sheet form {gap:9px}
+.mask-sheet .mask-board {width:min(100%,max(154px,100dvh - 470px) * var(--ar))}
+.mask-sheet .mask-transport,.mask-sheet .matte-fx{display:flex;align-items:center;gap:6px}
+.mask-sheet .mask-transport>div {position:relative;flex:1;display:flex;align-items:center;min-width:30px}
+.mask-sheet :is(.mask-transport,.matte-fx) input[type=range] {flex:1;min-width:30px}
+.mask-sheet .mask-transport output,.mask-sheet [data-size]{font:11px ui-monospace,monospace;color:var(--subtle);min-width:5ch}
+.mask-sheet .mask-transport button {font-size:12px;height:27px;min-height:0;padding:0 7px}
+.mask-sheet .mask-transport :is([data-mask=prev],[data-mask=next]) {font-size:17px}
+.mask-sheet .mask-transport :is([aria-pressed=true],[data-mask=key]) {color:var(--attention);background:color-mix(in srgb,var(--attention) 13%,transparent)}
+.mask-sheet [data-key-marks] {position:absolute;inset:auto 9px 0;pointer-events:none}
+.mask-sheet [data-key-marks] i {position:absolute;bottom:-2px;width:6px;height:6px;transform:translateX(-3px) rotate(45deg);background:var(--attention)}
+.mask-sheet .mask-layers {flex-wrap:nowrap;overflow:auto}
+.mask-sheet .mask-layers button {white-space:nowrap}
+@media(max-height:810px){
+ .mask-sheet form {gap:7px}
+ .mask-sheet .mask-board {width:min(100%,max(152px,100dvh - 439px) * var(--ar))}
+ .mask-sheet .mask-tools button {padding:4px 7px;font-size:12px}
+ .mask-sheet .mask-inputs {grid-template-columns:repeat(6,minmax(0,1fr))}
+}
+
+
+.mask-board .track-reticle {fill:#eac38210;stroke:#ffcb7a;stroke-width:1.5px;stroke-dasharray:4 3;vector-effect:non-scaling-stroke;pointer-events:none}
+.mask-sheet .track-mask:not([hidden]) {display:flex;align-items:center;gap:10px;border-radius:9px;padding:7px;background:var(--well)}
+.mask-sheet .track-mask .mask-tools {flex:none}
+.track-mask .mask-tools label {display:flex;align-items:center;gap:6px}
+.track-mask select {width:auto;padding:4px}
+.track-mask small {font-size:11px;line-height:1.5;color:var(--subtle)}
+.mask-sheet:has(.track-mask:not([hidden])) .mask-board {width:min(100%,max(150px,100dvh - 508px) * var(--ar))}
+.mask-sheet .mask-inputs input,.mask-sheet .mask-inputs label {max-width:100%;min-width:0}
+.mask-sheet fieldset {min-width:0}

@@ -5,7 +5,9 @@ export const channels={
   opacity:['透明度',0,100,100,'%'],
   rotation:['旋转',-360,360,0,'°'],
   offsetX:['水平位移',-100,100,0,'%'],
-  offsetY:['垂直位移',-100,100,0,'%']
+  offsetY:['垂直位移',-100,100,0,'%'],
+  maskX:['蒙版水平位移',-100,100,0,'%'],
+  maskY:['蒙版垂直位移',-100,100,0,'%']
 };
 export const easing={linear:'线性',smooth:'缓入缓出',in:'缓入',out:'缓出',hold:'保持',custom:'自定义曲线'};
 const plain=o=>o&&typeof o==='object'&&!Array.isArray(o);
@@ -17,7 +19,9 @@ export function validateEnvelopes(c,asset){
     !Number.isSafeInteger(a.offset??0)||Math.abs(a.offset??0)>86400*60)throw Error('无效的自动化时钟或属性。');
   for(const [key,[name,min,max]] of Object.entries(channels)){
     const points=a[key];if(points===undefined)continue;
-    if(key==='volume'?!asset?.hasAudio||!['video','narration','music'].includes(c.track):c.track!=='video')
+    const eligible=key.startsWith('mask')?c.mask&&(c.adjustment||c.track==='video'):
+      key==='volume'?asset?.hasAudio&&['video','narration','music'].includes(c.track):c.track==='video';
+    if(!eligible)
       throw Error('当前片段不能调节'+name+'。');
     if(!Array.isArray(points)||!points.length||points.length>48)
       throw Error(name+'需要 1–48 个关键帧。');

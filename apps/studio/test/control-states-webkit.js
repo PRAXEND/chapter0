@@ -361,7 +361,34 @@ try{
    const savedLayer=await committed(()=>click('save-clip',gradeLayer.id),'保存调节层');
    const changes=savedLayer.timeline.clips.find(c=>c.adjustment).pictureAdjust;
    truth(changes.brightness===30&&changes.opacity===66,'调节层强度与亮度');
-   await uncommit('撤销亮度');await uncommit('撤销调节层');await selectSource();
+   await uncommit('撤销亮度');input('clip-picker',gradeLayer.id);
+   {
+     document.querySelector('.clip-mask').click();
+     await wait(()=>editor()?.querySelector('.mask-board')?.clientWidth,'打开打码面板');
+     const f=editor(),q=s=>f.querySelector(s),box=q('.mask-board svg');
+     q('[data-shape=rectangle]').click();q('[data-mask=mosaic]').click();
+     const jump=n=>{f.elements.when.value=n;f.elements.when.dispatchEvent(new Event('input',{bubbles:true}));};
+     jump(0);q('[data-mask=follow]').click();q('[data-mask=analyze]').click();
+     await wait(()=>/纹理太少|匹配相邻帧/.test(q('[data-trace]').textContent),'无纹理画面停止跟随',18000);
+     truth(!q('[data-mask=analyze]').disabled&&q('[data-mask=accept]').hidden,'无效跟踪不生成关键帧');
+     q('[data-mask=follow]').click();q('[data-mask=record]').click();jump(10);
+     const b=box.getBoundingClientRect();
+     const mouse=(event,x)=>new PointerEvent(event,{bubbles:true,pointerId:62,button:0,clientX:b.x+b.width*x,clientY:b.y+.52*b.height});
+     q('polygon').dispatchEvent(mouse('pointerdown',.5));box.dispatchEvent(mouse('pointermove',.68));box.dispatchEvent(mouse('pointerup',.68));
+     q('[data-mask=prev]').click();truth(f.elements.when.value==='0','返回首帧');
+     q('[data-mask=next]').click();truth(f.elements.when.value==='10','定位记录帧');
+     jump(5);
+     await wait(()=>q('.mask-board img').naturalWidth&&q('.mask-board small').textContent.includes('合成帧'),'马赛克预览',15000);
+     const hit=await committed(()=>q('button.primary').click(),'保存移动马赛克');
+     const pass=hit.timeline.clips.find(c=>c.adjustment);
+     truth(pass.envelope.maskX.length===2&&Math.abs(pass.envelope.maskX[1].value-18)<.3&&pass.pictureAdjust.mosaic>0,'保存位移和马赛克');
+     input('clip-picker',pass.id);document.querySelector('.clip-envelope').click();
+     await wait(()=>editor()?.elements.lane?.value==='maskX','调节层蒙版关键帧');
+     editor().querySelector('[data-close]').click();
+     await uncommit('撤销局部处理');
+     ok('在画布记录局部马赛克位置、预览插值帧、进入关键帧和撤销');
+   }
+   await uncommit('撤销调节层');await selectSource();
    ok('调节层范围与单帧预览、保存和撤销');
    const beforeGuide=version();
    await wait(()=>el('monitor-status')?.textContent?.startsWith('工程预览 ·'),'撤销调节层后定位',15000);

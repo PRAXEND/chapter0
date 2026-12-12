@@ -6,6 +6,7 @@ import {mkdtemp,rm,writeFile} from 'node:fs/promises';
 import {execFileSync} from 'node:child_process';
 import {planeImage,followPoint} from '../src/source-plane.mjs';
 import {trackedPath} from '../src/point-tracking.mjs';
+import {followMask} from '../src/mask-follow.mjs';
 import {validCorners} from '../www/adjustments.js';
 import {framingFor} from '../www/clip-automation.js';
 import {createStore} from '../src/project.mjs';
@@ -54,6 +55,15 @@ test('rectification rejects invalid corners and source tracking follows output f
   assert.deepEqual(pathData.stops,[]);
   assert.ok(Math.abs(pathData.points[0].x*width-40)<3);
   assert.ok(Math.abs(pathData.points.at(-1).x*width-110)<4);
+  const layer={id:'layer',track:'graphic',start:clip.start,duration:clip.duration,adjustment:true,pictureAdjust:{mosaic:70}};
+  const top={...p,timeline:{...p.timeline,clips:[...p.timeline.clips,layer]}};
+  for(const sel of [clip,layer]){
+    const maskPath=await followMask(top,sel,opts,dir);
+    assert.deepEqual(maskPath.stops,[]);
+    assert.ok(Math.abs(maskPath.points[0].x*width-40)<3);
+    assert.ok(Math.abs(maskPath.points.at(-1).x*width-110)<4);
+  }
+  await assert.rejects(followMask(top,{...layer,start:4},opts,dir),/镜头边界/);
   const framing=framingFor(pathData.points.map(k=>({...k,zoom:2})),clip.duration);
   const next=store.apply(id,p.revision,[{op:'update',id:clip.id,changes:{framing}}]);
   const output=path.join(dir,'frame.jpg');

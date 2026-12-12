@@ -1,5 +1,6 @@
 import {maxCube} from './color-grade.mjs';
 import {validateMask} from '../www/clip-automation.js';
+import {followMask} from './mask-follow.mjs';
 import {gradeDiagnostic} from './grade-diagnostic.mjs';
 import {compositionOrder,visiblePanes} from './viewport.mjs';
 import {activeClips,isLocked} from '../www/tracks.js';
@@ -312,7 +313,7 @@ export async function startStudio({root=defaultRoot(),port=0,legacyRoot,dependen
             return json(res,await playback.describe(p,{revision:integer('revision'),frame:integer('frame'),mode:url.searchParams.get('mode'),quality:url.searchParams.get('quality'),signal:cancel.signal}));
           }finally{res.off('close',aborted);}
         }
-        if(['derive','adjust-frame','graphic-frame','canvas-frame','plane-image','track-point'].includes(action)&&!part&&method==='POST'){
+        if(['derive','adjust-frame','graphic-frame','canvas-frame','plane-image','track-point','track-mask'].includes(action)&&!part&&method==='POST'){
           const b=await readJson(req),controller=new AbortController(),signal=controller.signal;
           const abort=()=>{if(!res.writableEnded)controller.abort();};
           res.once('close',abort);
@@ -343,10 +344,10 @@ export async function startStudio({root=defaultRoot(),port=0,legacyRoot,dependen
               const c=p.timeline.clips.find(c=>c.id===b.clipId);
               if(!c||c.track!=='video'&&!c.adjustment||isLocked(p,c)||!Number.isSafeInteger(b.frame)||b.frame<c.start||b.frame>=c.start+c.duration)
                 throw fault('请选择未锁定的画面和片段内的帧。');
-              if(action==='plane-image'||action==='track-point'){
-                const result=await (action==='plane-image'?planeImage:followPoint)(p,c,b,store.paths(id).cache,signal);
+              if(action==='plane-image'||action==='track-point'||action==='track-mask'){
+                const result=await (action==='plane-image'?planeImage:action==='track-mask'?followMask:followPoint)(p,c,b,store.paths(id).cache,signal);
                 if(store.get(id).revision!==p.revision)throw fault('工程已更改，请重试。',409);
-                if(action==='track-point')return json(res,result);
+                if(action!=='plane-image')return json(res,result);
                 res.writeHead(200,{'Content-Type':'image/png','Cache-Control':'no-store'});return res.end(result);
               }
               if(Object.hasOwn(b,'ramp')){

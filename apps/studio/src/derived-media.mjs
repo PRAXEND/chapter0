@@ -109,7 +109,7 @@ export async function deriveClip(store,p,{baseRevision,clipId,kind,frame,placeme
     const duration=length??Math.min(p.profile.fps*2,c.start+c.duration-frame);
     if(!Number.isSafeInteger(duration)||duration<1||frame+duration>p.profile.fps*86400)throw fault('定格长度须为正整数帧且不超过工程范围。');
     const values={};
-    for(const key of ['opacity','rotation','offsetX','offsetY']){
+    for(const key of ['opacity','rotation','offsetX','offsetY','maskX','maskY']){
       if(c.envelope?.[key])values[key]=[{frame:0,value:sample(localKeys(c,key),frame-c.start)}];
     }
     // Build the splice and check linked or locked tracks before decoding or importing.

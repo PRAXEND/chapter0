@@ -422,6 +422,11 @@ export function createStore(root=defaultRoot(),{probeMedia,onRevision}={}) {
         if(cmd.op==='update'&&(!cmd.changes||typeof cmd.changes!=='object'||Array.isArray(cmd.changes)))throw fault('请提供要修改的片段属性。');
         if(cmd.op==='update'&&(cmd.changes?.id!==undefined||cmd.changes?.locked!==undefined))throw fault('编号和锁定状态须单独修改。');
         const candidate=cmd.op==='add'?{...copy(cmd.clip),locked:false}:{...before,...copy(cmd.changes)};
+        if(before?.mask&&!candidate.mask&&candidate.envelope&&!Object.hasOwn(cmd.changes||{},'envelope')){
+          const {maskX,maskY,...env}=candidate.envelope;
+          if(Object.keys(env).some(k=>k!=='offset'))candidate.envelope=env;
+          else delete candidate.envelope;
+        }
         if(before&&candidate.track!==before.track&&!Object.hasOwn(cmd.changes||{},'laneId'))delete candidate.laneId;
         const lane=laneFor(p,candidate);
         if(!lane||lane.role!==candidate.track)throw fault('片段和目标轨道的用途不匹配。');

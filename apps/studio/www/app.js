@@ -671,7 +671,7 @@ function inspector(c){
   return `<section class="card inspector" data-property-role="${c.track}"><div class="hrow space"><h3 title="${esc(clipTitle(c))}">${icon(({video:'picture',narration:'sound',music:'music',caption:'caption',graphic:'fx'})[c.track])}${esc(clipTitle(c))}</h3>${btn('lock',c.locked?'解锁片段':'锁定片段','',c.id)}</div>
   ${modes.length>1?`<nav class="property-tabs" aria-label="片段属性分类">${modes.map(([k,v])=>`<button type="button" data-property-mode="${k}" aria-pressed="${k===active}">${v}</button>`).join('')}</nav>`:''}
   ${c.track==='graphic'&&text&&!isLocked(s.p,c)?`<div class="clip-launch graphic-edit">${shortcut('graphics','画面上编辑','拖拽图文、轮廓与关键帧','fx')}</div>`:''}
-  ${c.adjustment?`<div class="clip-launch">${shortcut('grade','调色台','色轮、分色和曲线','grade')+shortcut('mask','局部蒙版','指定调节区域','layers')}</div>
+  ${c.adjustment?`<div class="clip-launch">${shortcut('grade','调色台','色轮、分色和曲线','grade')+shortcut('mask','局部蒙版','指定调节区域','layers')+(c.mask?shortcut('envelope','关键帧','蒙版位置关键帧','keyframes'):'')}</div>
     <p class="help">对时间范围内的合成画面生效，保留上方字幕和图文原色。用蒙版限制作用区域。</p>`:''}
   ${(video||sound)&&!c.soundBinding?`<div class="clip-launch">
     ${shortcut('envelope','关键帧',video?'画面与声音关键帧':'音量关键帧','keyframes')}

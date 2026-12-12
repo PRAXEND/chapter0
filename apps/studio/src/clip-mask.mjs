@@ -1,6 +1,8 @@
 import {createHash} from 'node:crypto';
 import {stat,writeFile} from 'node:fs/promises';
 import path from 'node:path';
+import {expression} from './envelopes.mjs';
+import {inputArgs} from './media-runtime.mjs';
 import {sample as interpolate,localKeys} from '../www/envelopes.js';
 import {validateMask,maskLayers} from '../www/clip-automation.js';
 
@@ -46,18 +48,19 @@ export function maskSampler(mask,width,height){
     return a;
   };
 }
-export async function writeMask(mask,width,height,work,signal){
+export async function writeMask(mask,width,height,work,signal,plane={}){
   validateMask(mask);
-  const hash=createHash('sha256').update(JSON.stringify([mask,width,height])).digest('hex');
+  const {w=width,h=height,left=0,top=0}=plane;
+  const hash=createHash('sha256').update(JSON.stringify([mask,width,height,w,h,left,top])).digest('hex');
   const file=path.join(work,'mask-'+hash+'.pgm');
   if(await stat(file).catch(()=>false))return file;
-  const header=Buffer.from('P5\n'+width+' '+height+'\n255\n'),pixels=Buffer.allocUnsafe(header.length+width*height);
+  const header=Buffer.from('P5\n'+w+' '+h+'\n255\n'),pixels=Buffer.allocUnsafe(header.length+w*h);
   header.copy(pixels);
   const sample=maskSampler(mask,width,height);
-  for(let y=0;y<height;y++){
+  for(let y=0;y<h;y++){
     if((y&63)===0){signal?.throwIfAborted();await new Promise(resolve=>setImmediate(resolve));}
-    let i=header.length+y*width;
-    for(let x=0;x<width;x++)pixels[i++]=Math.round(255*sample(x+.5,y+.5));
+    let i=header.length+y*w;
+    for(let x=0;x<w;x++)pixels[i++]=Math.round(255*sample(x+.5-left,y+.5-top));
   }
   await writeFile(file,pixels,{signal});return file;
 }
@@ -73,11 +76,12 @@ export function exposedMaskRegions(shots,profile,normalized,at){
     const tx=value('offsetX')/100,ty=value('offsetY')/100,rad=-value('rotation')*Math.PI/180;
     const cos=Math.cos(rad),sin=Math.sin(rad);
     const sample=shot.clip.mask&&maskSampler(shot.clip.mask,w,h);
+    const mx=value('maskX')*w/100,my=value('maskY')*h/100;
     return {shot,regions:[],at(x,y){
       const dx=(x-r.x-tx)/r.width,dy=(y-r.y-ty)/r.height;
       if(dx<0||dy<0||dx>1||dy>1)return 0;
       const u=(dx-.5)*w,v=(dy-.5)*h,px=u*cos-v*sin+w/2,py=u*sin+v*cos+h/2;
-      return px<0||py<0||px>w||py>h?0:gain*(sample?sample(px,py):1);
+      return px<0||py<0||px>w||py>h?0:gain*(sample?sample(px-mx,py-my):1);
     }};
   });
   for(let y=0;y<n;y++){
@@ -103,4 +107,42 @@ export function exposedMaskRegions(shots,profile,normalized,at){
     }
   }
   return stack.filter(s=>s.regions.length).map(({shot,regions})=>({shot,regions:regions.map(r=>({x:r.x/n,y:r.y/n,width:r.width/n,height:r.height/n}))}));
+}
+
+// A static matte remains one PGM. A moving matte also needs just one
+// image, extended only by its excursion. FFmpeg moves a crop across that
+// plane. Drawing outside the original window matters for inverted masks
+// and feathered edges as well as shapes that start off-screen.
+export async function matteInput(chains,inputs,c,i,index,rect,span,fps,work,signal){
+  if(!c.mask)return;
+  const {width,height}=rect;
+  if(!c.envelope?.maskX&&!c.envelope?.maskY){
+    inputs.push(...inputArgs(await writeMask(c.mask,width,height,work,signal)));
+    return;
+  }
+  const axis=(key,size)=>{
+    const keys=localKeys(c,key);
+    if(!keys.length)return {start:0,size,origin:0};
+    const first=span.start-c.start,last=first+span.duration-1;
+    const at=f=>Math.round(interpolate(keys,f)*size/100);
+    const a=at(first),b=at(last);
+    if(first===last)return {start:a,size,origin:0};
+    // For non-monotone eases include both bracketing values. The handles
+    // are inside [0,1], so the cubic cannot leave this convex interval.
+    const left=Math.max(0,keys.findLastIndex(p=>p.frame<=first));
+    const right=keys.findIndex(p=>p.frame>=last);
+    const all=keys.slice(left,right<0?undefined:right+1).map(p=>p.value*size/100);
+    const start=Math.ceil(Math.max(...all,a,b));
+    const finish=Math.floor(Math.min(...all,a,b));
+    if(start===finish)return {start,size,origin:0};
+    return {start,size:size+start-finish,origin:start+'-round(('+expression(c,key,'n',span.start)+')*'+size+'/100)'};
+  };
+  const x=axis('maskX',width),y=axis('maskY',height);
+  const file=await writeMask(c.mask,width,height,work,signal,{w:x.size,h:y.size,left:x.start,top:y.start});
+  inputs.push('-framerate',String(fps),...inputArgs(file));
+  if(x.size===width&&y.size===height)return;
+  const label='movingMatte'+i;
+  chains.push(`[${index}:v]format=gray,loop=loop=-1:size=1:start=0,settb=1/${fps},setpts=N,`+
+    `crop=w=${width}:h=${height}:x='${x.origin}':y='${y.origin}':exact=1[${label}]`);
+  return label;
 }

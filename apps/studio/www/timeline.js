@@ -78,7 +78,7 @@ export function timelineView({record,root,p,view,title,seek,select,commit,action
   const events=new AbortController(), listen=(node,type,fn,options={})=>node.addEventListener(type,fn,{...options,signal:events.signal});
   const guard=fn=>(...args)=>Promise.resolve().then(()=>fn(...args)).catch(report);
   const context={p,view,commit,select,signal:events.signal};
-  const canAnimate=c=>!!(c&&!locked(c)&&!c.folded&&!c.motion&&!c.soundBinding&&(c.track==='video'||assets.get(c.assetId)?.hasAudio));
+  const canAnimate=c=>!!(c&&!locked(c)&&!c.folded&&!c.motion&&!c.soundBinding&&(c.adjustment&&c.mask||c.track==='video'||assets.get(c.assetId)?.hasAudio));
   function keypoints(c){
     if(!c.envelope||!canAnimate(c))return '';
     const chosen=view.channel?.[c.id];
@@ -500,7 +500,7 @@ export function timelineView({record,root,p,view,title,seek,select,commit,action
     }
     if(id==='mask'||id==='grade'){
       const c=byId.get(selected);
-      if((c?.track==='video'||c?.adjustment)&&!locked(c)){player()?.pause();return (id==='mask'?maskEditor:colorRoom)(context,c);}
+      if((c?.track==='video'||c?.adjustment)&&!locked(c)){player()?.pause();return id==='mask'?maskEditor(context,c,format):colorRoom(context,c);}
       return;
     }
     if(id==='keyframes'){

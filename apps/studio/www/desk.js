@@ -73,7 +73,7 @@ export function adjustmentPanel(c,asset,section){
   const a=c.audioAdjust||{},p=c.pictureAdjust||{},st=c.style||{};
   const image=c.track==='video'||c.adjustment?`<details id="picture-controls"><summary>调色与质感</summary>
     ${c.adjustment?sliders(pictureRanges,p,['opacity']):''}
-    ${sliders(pictureRanges,p,['brightness','contrast','saturation','temperature','hue','sharpness','blur'])}
+    ${sliders(pictureRanges,p,['brightness','contrast','saturation','temperature','hue','sharpness','blur','mosaic'])}
     ${reset('picture')}</details>
     <details><summary>裁剪、旋转与镜像</summary>
     <div class="actions"><label>旋转 <select id="fx-rotate">${[0,90,180,270].map(v=>`<option value="${v}" ${v===(p.rotate||0)?'selected':''}>${v}°</option>`).join('')}</select></label>

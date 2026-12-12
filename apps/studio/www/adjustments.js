@@ -5,7 +5,7 @@ import {validateEnvelopes,hasMotion} from './envelopes.js';
 export const pictureRanges={
   opacity:['不透明度 %',0,100,100],brightness:['亮度',-100,100,0],contrast:['对比度',-100,100,0],
   saturation:['饱和度',-100,100,0],temperature:['色温',-100,100,0],hue:['色相 °',-180,180,0],
-  sharpness:['锐化',0,100,0],blur:['高斯模糊',0,40,0],
+  sharpness:['锐化',0,100,0],blur:['高斯模糊',0,40,0],mosaic:['马赛克',0,100,0],
   similarity:['抠色范围 %',1,100,12],softness:['边缘柔化 %',0,100,6],
   left:['裁左 %',0,95,0],right:['裁右 %',0,95,0],top:['裁上 %',0,95,0],bottom:['裁下 %',0,95,0]
 };
@@ -46,7 +46,7 @@ export function validateAdjustments(c,asset){
   if(c.adjustment!=null){
     if(c.adjustment!==true||c.track!=='graphic'||c.text||c.motion||c.geometry||c.keyframes?.length||c.assetId||c.shape||c.style||c.transition||c.soundDesign)
       throw Error('请将调节层单独放在图形轨道，勿带入素材、样式或文字。');
-    if(p&&Object.keys(p).some(k=>!['brightness','contrast','saturation','temperature','hue','sharpness','blur','opacity','look'].includes(k)))
+    if(p&&Object.keys(p).some(k=>!['brightness','contrast','saturation','temperature','hue','sharpness','blur','mosaic','opacity','look'].includes(k)))
       throw Error('调节层仅支持调色、质感和强度。');
   }
   if(p!=null){

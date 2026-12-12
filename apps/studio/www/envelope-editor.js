@@ -5,17 +5,17 @@ const round=n=>Math.round(n*100)/100;
 const clamp=(n,min,max)=>Math.max(min,Math.min(max,n));
 export function envelopeEditor({p,view,commit,signal},clip,format,first){
   const sound=p.assets.find(a=>a.id===clip.assetId)?.hasAudio;
-  const allowed=Object.keys(channels).filter(k=>k==='volume'?sound:clip.track==='video');
+  const allowed=Object.keys(channels).filter(k=>k.startsWith('mask')?!!clip.mask:k==='volume'?sound:clip.track==='video');
   if(!allowed.length)throw Error('请选择有原声、画面或音频的片段。');
   const end=clip.duration-1,at=clamp(view.frame-clip.start,0,end),series=Object.fromEntries(allowed.map(k=>[k,localKeys(clip,k)]));
   const previous=view.channel?.[clip.id];
-  let key=allowed.includes(first)?first:allowed.includes(previous)?previous:clip.track==='video'?'opacity':'volume';
+  let key=allowed.includes(first)?first:allowed.includes(previous)?previous:clip.track==='video'?'opacity':allowed[0];
   const points=()=>series[key];
   const coords=(frame,value)=>{
     const [,lo,hi]=channels[key];return [16+568*frame/Math.max(1,end),12+146*(hi-value)/(hi-lo)];
   };
   const option=(k,text)=>`<option value="${k}">${text}</option>`;
-  const title=clip.track==='video'?'画面与声音关键帧':'音量关键帧';
+  const title=clip.adjustment?'调节层蒙版关键帧':clip.track==='video'?'画面与声音关键帧':'音量关键帧';
   const content=`<div class="env-top"><select name="lane" aria-label="关键帧属性">${allowed.map(k=>option(k,channels[k][0])).join('')}</select>
     <button type="button" data-node="add">在播放头添加</button><button type="button" data-node="remove">删除此点</button><button type="button" data-node="reset">重置此项</button></div>
     <p class="help">单击曲线区加点，拖动菱形调整时间和值。缓动作用于到下一个点的区间。</p>
@@ -47,7 +47,7 @@ export function envelopeEditor({p,view,commit,signal},clip,format,first){
       let drag=null;
       function sampleFrame(){
         clearTimeout(timer);controller?.abort();
-        if(clip.track!=='video'||key==='volume'){preview.hidden=true;return;}
+        if(!clip.adjustment&&clip.track!=='video'||key==='volume'){preview.hidden=true;return;}
         preview.hidden=false;
         const frame=clip.start+frameFor();
         text.textContent='正在预览 '+format(frame);

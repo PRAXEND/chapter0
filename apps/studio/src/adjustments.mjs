@@ -44,14 +44,18 @@ export function grade(a={}){
   if(a?.look)filters.push('format=gbrp,lut3d=file='+lookFile(a.look)+':interp=tetrahedral');
   if(a?.sharpness)filters.push('unsharp=5:5:'+a.sharpness/50+':5:5:0');
   if(a?.blur)filters.push('gblur=sigma='+a.blur);
+  if(a?.mosaic){
+    const size=Math.max(2,Math.round(a.mosaic));
+    filters.push('pixelize=w='+size+':h='+size+':mode=avg');
+  }
   return filters;
 }
 
 // Generate the matte from the ungraded source. Each mask multiplies, never replaces,
 // the previous alpha. The final matte is applied after any entrance transition.
-export function matteChain(chains,clip,i,maskIndex){
+export function matteChain(chains,clip,i,maskIndex,animatedMask){
   const a=clip.pictureAdjust||{};
-  let source='v'+i,alpha=clip.mask?maskIndex+':v':null;
+  let source='v'+i,alpha=clip.mask?(animatedMask||maskIndex+':v'):null;
   if(a.keyColor){
     chains.push(`[${source}]split[fg${i}][key${i}]`,
       `[key${i}]chromakey=0x${a.keyColor.slice(1)}:${(a.similarity??12)/100}:${(a.softness??6)/100},format=yuva420p,alphaextract,format=gray[keyed${i}]`);
