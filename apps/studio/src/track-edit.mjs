@@ -105,7 +105,7 @@ function unlockedGroup(p,group){
 export function changeLayout(p,cmd,actor){
   const t=p.timeline,{op,id}=cmd,user=actor==='user';
   if(op==='catalog'){
-    if(!user||!Array.isArray(cmd.items)||!cmd.items.length||cmd.items.length>10000)fail('请提交素材整理项目。');
+    if(!Array.isArray(cmd.items)||!cmd.items.length||cmd.items.length>10000)fail('请提交素材整理项目。');
     const index=new Map((t.catalog||[]).map(item=>[item.id,item]));
     for(const item of cmd.items){
       if(!item||!validId(item.id))fail('素材编号无效。');
@@ -115,7 +115,6 @@ export function changeLayout(p,cmd,actor){
     return;
   }
   if(op==='preset'||op==='preset-remove'){
-    if(!user)fail('仅限用户管理片段预设。',409);
     const items=t.presets??=[];
     const i=items.findIndex(item=>item.id===id);
     if(op==='preset-remove'){

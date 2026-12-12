@@ -1,0 +1,256 @@
+import {test} from 'node:test';
+import assert from 'node:assert/strict';
+import os from 'node:os';
+import path from 'node:path';
+import {mkdtemp,rm,writeFile,readFile,readdir} from 'node:fs/promises';
+import {execFileSync} from 'node:child_process';
+import {createStore} from '../src/project.mjs';
+import {studioAction,implementations} from '../src/studio-actions.mjs';
+import {actionHelp,actionNames,capabilities,parameters} from '../src/action-help.mjs';
+import {directorTools,createDirector} from '../src/production.mjs';
+import {createStyleLibrary} from '../src/style.mjs';
+import {probeMedia,renderProjectFrame,renderProject} from '../src/media.mjs';
+import {ffBase,requiredTool} from '../src/media-runtime.mjs';
+import {motionCatalog} from '../src/motion-components.mjs';
+import {createProxyStore} from '../src/proxies.mjs';
+import {manualExports} from '../src/manual-export.mjs';
+import {effectIndex} from '../www/effect-gallery.js';
+import * as media from '../src/media.mjs';
+
+const profile={fps:24,width:320,height:180};
+const add=clip=>({op:'add',clip});
+const shot=(id,assetId,start=0,duration=60,sourceIn=24)=>add({id,assetId,track:'video',start,duration,sourceIn});
+const args=(p,action,data={},mode='apply',frames)=>({baseRevision:p.revision,action,paramsJson:JSON.stringify(data),mode,frames});
+async function setup(t,{real=false,style,shareFrames=true}={}){
+  const root=await mkdtemp(path.join(os.tmpdir(),'studio-background-actions-'));
+  const store=createStore(root,{probeMedia:real?probeMedia:async()=>({kind:'video',hasAudio:true,width:640,height:360,duration:14,frameRate:24})});
+  const proxies=createProxyStore(store,media),exportsQueue=manualExports(store);
+  t.after(async()=>{await exportsQueue.close();await proxies.close();store.close();await rm(root,{recursive:true,force:true});});
+  const p=store.create({title:'本地测试',profile,style,mode:'script',settings:{voiceSelection:'user',voiceMode:'original',shareFrames,sourceScope:'project'}});
+  const {id}=p,files=[];
+  for(let i=0;i<2;i++){
+    const file=path.join(root,i+'.mp4');
+    if(real){
+      const picture=i?'color=c=blue:s=320x180:r=24:d=7':'testsrc2=s=320x180:r=24:d=7';
+      execFileSync(await requiredTool('ffmpeg'),[...ffBase,'-f','lavfi','-i',picture,'-f','lavfi','-i',
+        'aevalsrc=if(between(t\\,1.1\\,2.2)\\,0\\,sin(2*PI*(350+29*t)*t)*(.2+.05*sin(10*t))):s=48000:d=7',
+        '-c:v','libx264','-pix_fmt','yuv420p','-g','24','-c:a','aac',file]);
+    }else await writeFile(file,'fake'+i);
+    files.push((await store.addAsset(id,file)).id);
+  }
+  const deps={store,styleLibrary:createStyleLibrary(root),media,proxies,exportsQueue};
+  const current=()=>store.get(id);
+  const call=(action,data,mode,frames,extra)=>studioAction(deps,current(),args(current(),action,data,mode,frames),extra);
+  const apply=ops=>store.apply(id,current().revision,ops);
+  return {root,id,files,deps,current,call,apply,store};
+}
+
+test('the advertised tool directory, enums, examples and dispatchers agree',()=>{
+  const tool=directorTools.find(t=>t.name==='studio_action'),properties=tool.inputSchema.properties;
+  assert.deepEqual(properties.action.enum,actionNames);
+  assert.equal(new Set(directorTools.map(t=>t.name)).size,directorTools.length);
+  assert.deepEqual(Object.fromEntries(actionNames.map(k=>[k,actionHelp[k].type])),implementations);
+  for(const action of actionNames){
+    const help=capabilities({revision:1,settings:{}},{action}).actions[action];
+    assert.ok(help.title&&help.params);assert.deepEqual(parameters(action,JSON.stringify(help.example)),help.example);
+  }
+  assert.throws(()=>parameters('timeline.edit','{"commands":[],"__proto__":{}}'),/保留/);
+  assert.throws(()=>parameters('export.start','{"path":"/tmp"}'),/参数/);
+  assert.throws(()=>parameters('toString','{}'),/能力|action/);
+  assert.ok(capabilities({settings:{}},{query:'马赛克'}).actions['picture.layer']);
+});
+
+test('every installed card and JSX component can be tried on the same real project revision without a single write',async t=>{
+  const {current,apply,files,call,store,id}=await setup(t);
+  const p=apply([shot('first',files[0]),shot('next',files[1],60)]);
+  const old=store.history(id),assets=await readdir(store.paths(id).assets);
+  const list=capabilities(p,{group:'motion'}).actions;
+  assert.equal(list['motion.effect'].values.length,effectIndex.length);
+  for(const {family,key} of effectIndex){
+    const options={family,key,clipId:'first',duration:family==='transition'?6:40,start:0,text:'结构'};
+    try{const result=await call('motion.effect',options,'plan');
+      assert.equal(result.response.changed,false);assert.ok(result.response.result.proposal.count>=1);
+    }catch(e){throw Error(family+' '+key+' '+e.message);}
+  }
+  assert.equal(list['motion.component'].values.length,motionCatalog.length);
+  for(const c of motionCatalog){
+    try{
+      const draft=await call('motion.component',{componentId:c.id,start:0,duration:100},'plan');
+      const layers=draft.response.result.proposal.layers;
+      const graphics=layers.filter(x=>x.track==='graphic');
+      assert.equal(graphics.length,1);assert.equal(graphics[0].componentId,c.id);
+      assert.ok(layers.every(x=>x===graphics[0]||x.track==='music'&&x.owner===graphics[0].id));
+    }catch(e){throw Error(c.id+' '+e.message);}
+  }
+  assert.deepEqual(store.history(id),old);assert.deepEqual(current(),p);
+  assert.deepEqual(await readdir(store.paths(id).assets),assets);
+});
+
+test('advanced clips and mixer operations are version-checked, shared with the editor and cannot unlock user content',async t=>{
+  const {apply,current,call,files,deps,store,id}=await setup(t);
+  const [assetId,b]=files,clipId='shot';
+  const p=apply([shot(clipId,assetId),shot('next',b,60)]);
+  const old=store.history(id);
+  const plan=await call('timeline.precision',{clipId,kind:'transition',type:'iris',delta:10},'plan');
+  assert.equal(plan.response.result.cut,60);assert.equal(current().revision,p.revision);
+  await call('timeline.precision',{clipId,kind:'transition',type:'iris',delta:10});
+  assert.equal(current().timeline.clips[1].transition.type,'iris');
+  await call('timeline.precision',{clipId,kind:'transition',delta:0});
+  assert.equal(current().timeline.clips[1].start,60);
+  await call('timeline.precision',{clipId,kind:'slip',delta:3});
+  await call('timeline.precision',{clipId,kind:'roll',delta:2});
+  assert.equal(current().timeline.clips[0].duration,62);
+  await call('timeline.speed',{clipId,preset:'rush'});
+  await call('motion.envelope',{clipId,channel:'opacity',points:[{frame:0,value:0,ease:'custom',handles:[.12,.85]},{frame:16,value:100}]});
+  await call('picture.mask',{clipId,layers:actionHelp['picture.mask'].example.layers});
+  await call('picture.focus',{clipId,points:[{frame:0,x:.5,y:.5,zoom:1},{frame:61,x:.43,y:.4,zoom:1.3}]});
+  await call('picture.grade',{clipId,preset:'film',pictureAdjust:{keyColor:'#00ff00',contrast:4,blend:'multiply'}});
+  await call('audio.mix',{clipId,gain:.6,audioAdjust:{presence:2,lowCut:true,fadeIn:.12}});
+  await call('library.organize',{ids:[assetId],favorite:true,tags:['动作']});
+  await call('library.preset',{method:'save',clipId,name:'胶片',id:'look'});
+  await call('library.preset',{method:'apply',ids:['next'],id:'look'});
+  assert.equal(current().timeline.clips.find(x=>x.id==='next').pictureAdjust.contrast,4);
+  await call('timeline.edit',{commands:[{op:'master',changes:{compression:10,limiter:-1}},
+    {op:'lane-update',id:'music',changes:{gainDb:-8,muted:true}},{op:'marker',marker:{id:'one',frame:31,label:'动作'}}]});
+  assert.equal(current().timeline.master.compression,10);
+  await call('timeline.detach',{clipId});
+  assert.ok(current().timeline.groups[0].members.includes(clipId));
+  assert.equal(store.history(id).undoLabel,old.undoLabel);
+  assert.equal(store.history(id).canUndo,false);
+  assert.match(store.history(id).undoReason,/其他改动/);
+  assert.equal(store.db.prepare('SELECT COUNT(*) AS n FROM timeline_edits WHERE project=?').get(id).n,1);
+  await assert.rejects(studioAction(deps,current(),args(p,'timeline.edit',{commands:[{op:'remove',id:clipId}]})),/版本/);
+  const locked=apply([{op:'lock',id:clipId,locked:true}]);
+  for(const mode of ['plan','apply']){
+    await assert.rejects(call('timeline.edit',{commands:[{op:'lock',id:clipId,locked:false}]},mode),/解锁/);
+    await assert.rejects(call('picture.grade',{clipId,preset:'clean'},mode),/锁定/);
+  }
+  await assert.rejects(call('timeline.edit',{commands:[{op:'lane-update',id:'music',changes:{locked:false}}]}),/锁定/);
+  assert.deepEqual(current(),locked);
+});
+test('graphics, caption editing, layout, range placement, groups and camera changes round trip',async t=>{
+  const {call,files,current,apply}=await setup(t);
+  const [a,b]=files;
+  apply([shot('one',a)]);
+  await call('timeline.place',{assetId:b,id:'two',start:0,duration:60,mode:'overlay'});
+  await call('picture.canvas',{frame:10,ids:['one','two'],layout:'columns'});
+  assert.deepEqual(current().timeline.clips.map(c=>c.viewport.width),[.5,.5]);
+  await call('picture.layer',{mode:'grade',start:0,duration:60,pictureAdjust:{contrast:8}});
+  await call('motion.graphic',{id:'title',look:'tag',text:'碰撞',start:8,duration:36});
+  await call('motion.graphic',{clipId:'title',text:'接触'});
+  await call('motion.animate',{clipId:'title',name:'bounce'});
+  await call('text.captions',{method:'import',format:'srt',text:'1\n00:00:00,000 --> 00:00:02,000\n第一次试验\n'});
+  const sub=()=>current().timeline.clips.filter(c=>c.track==='caption');
+  const clipId=sub()[0].id;
+  await call('text.captions',{method:'split',clipId,at:24,offset:3});
+  assert.equal(sub().length,2);
+  await call('text.captions',{method:'merge',clipId});
+  await call('text.captions',{method:'style',preset:'mint'});
+  await call('text.captions',{method:'replace',before:'第一次',after:'第二次'});
+  assert.match(sub()[0].text,/第二次/);
+  await call('timeline.group',{ids:['one','two'],kind:'compound',name:'双画面'});
+  await call('timeline.range',{kind:'lift',fromFrame:50,toFrame:60});
+  await call('timeline.cameras',{angles:[{id:a,offset:0},{id:b,offset:6}],start:0,stop:48,at:60,audio:a,cuts:[{id:a,frame:0},{id:b,frame:24}]});
+  const cam=current().timeline.clips.find(c=>c.start===84&&c.cameraAngles);
+  await call('timeline.cameras',{clipId:cam.id,assetId:a});
+  assert.equal(current().timeline.clips.find(c=>c.id===cam.id).sourceIn,24);
+  const versions=await call('project.versions',{},'read');assert.ok(versions.response.result.rows.length>=1);
+});
+
+test('on Mac every JSX component reaches the real preview renderer and a submitted frame matches its proposal',{skip:process.platform!=='darwin',timeout:240000},async t=>{
+  const {root,files,call,current,apply,store,id}=await setup(t,{real:true});
+  const p=apply([shot('main',files[0],0,124,0)]);
+  const cache=path.join(root,'motion-cache'),original=process.env.VIDEO_STUDIO_MOTION_CACHE;
+  process.env.VIDEO_STUDIO_MOTION_CACHE=cache;
+  t.after(()=>{if(original==null)delete process.env.VIDEO_STUDIO_MOTION_CACHE;else process.env.VIDEO_STUDIO_MOTION_CACHE=original;});
+  const base=path.join(root,'base.jpg');await renderProjectFrame(p,{directory:root,output:base,frame:23});
+  const plain=await readFile(base),history=store.history(id),assets=await readdir(store.paths(id).assets);
+  let first;
+  for(const component of motionCatalog){
+    const spec={componentId:component.id,shotId:'main',offsetFrames:0,duration:96};
+    const {images}=await call('motion.component',spec,'preview',[23]);
+    assert.equal(images.length,1,component.id);
+    assert.ok(images[0].bytes.length>300&&!images[0].bytes.equals(plain),component.id);
+    if(!first)first={spec,bytes:images[0].bytes};
+  }
+  assert.deepEqual(current(),p);assert.deepEqual(store.history(id),history);
+  assert.deepEqual(await readdir(store.paths(id).assets),assets);
+  assert.equal((await call('motion.component',first.spec)).response.changed,true);
+  const output=path.join(root,'committed.jpg');await renderProjectFrame(current(),{directory:root,output,frame:23});
+  assert.ok((await readFile(output)).equals(first.bytes));
+  const actual=await renderProject(current(),{directory:root,output:path.join(root,'render.mp4'),preview:true,window:{fromFrame:18,toFrame:32}});
+  assert.equal((await probeMedia(actual.videoPath)).frames,14);
+});
+test('workbench sound and source analysis, local media processing and manual delivery share the project clock',async t=>{
+  const {call,current,apply,files,deps,root}=await setup(t,{real:true});
+  const p=apply([shot('main',files[0],0,108,0)]);
+  const levels=await call('audio.meter',{fromFrame:0,toFrame:96},'read');
+  assert.ok(levels.response.result.readings.items.length>20);
+  const info=(await call('audio.rhythm',{clipId:'main'},'read')).response.result;
+  assert.equal(info.pauses.items.length,1);
+  assert.ok(info.pauses.items[0].a>=25&&info.pauses.items[0].b<=54);
+  await call('audio.rhythmEdit',{clipId:'main',method:'pauses'});
+  assert.match(current().timeline.markers[0].label,/停顿/);
+  const cut=await call('audio.rhythmEdit',{clipId:'main',method:'remove',indices:[0]},'plan');
+  assert.ok(cut.response.result.proposal.endFrame<108);
+  const angles=(await call('timeline.sync',{ids:files},'read')).response.result.angles;
+  assert.equal(angles.length,2);
+  const status=await call('library.status',{ids:files},'read');
+  assert.ok(status.response.result.rows.every(r=>r.verified));
+  const sample=(await call('picture.source',{clipId:'main',frame:20},'read')).images[0];
+  assert.ok(sample.bytes.length>500);
+  const track=await call('picture.track',{clipId:'main',frame:20,target:'focus',x:.3,y:.2,size:.17},'plan');
+  assert.ok(track.response.result.points.length>=1);
+  const frozen=await call('timeline.derive',{kind:'freeze',clipId:'main',frame:15,length:10});
+  assert.ok(frozen.saved.timeline.clips.some(c=>c.id===frozen.response.result.clipId&&c.duration===10));
+  const result=await call('export.start',{range:'range',fromFrame:8,toFrame:32,outputs:['h264','wav']});
+  const {id}=result.response.result;
+  assert.ok(id);await deps.exportsQueue.settled();
+  const [done]=(await call('export.status',{id},'read')).response.result;
+  assert.ok(!JSON.stringify(done).includes(root));assert.equal(done.status,'done');
+  assert.equal(done.count,2);assert.equal(current().revision,p.revision+2);
+});
+test('the scene tool anchors to a visible shot, stages sound only on disk in preview and commits it atomically',async t=>{
+  const style={id:'henry-hot-news',version:8};
+  const {store,id,files,call,apply,current}=await setup(t,{real:true,style});
+  const p=apply([shot('main',files[0],0,108,0)]);
+  const spec={template:'action-result',clipId:'main',start:0,duration:100,actionFrame:45,text:'触水了',followup:'舱体浮在海面',soundEnabled:true};
+  const old=await readdir(store.paths(id).assets);
+  const draft=await call('motion.scene',spec,'preview',[51]);
+  assert.ok(draft.images[0].bytes.length>500);
+  assert.equal(current().revision,p.revision);assert.deepEqual(await readdir(store.paths(id).assets),old);
+  const posted=await call('motion.scene',spec);
+  assert.equal(posted.saved.revision,p.revision+1);
+  const sound=posted.saved.timeline.clips.find(c=>c.role==='sfx');assert.equal(sound.start,44);
+  assert.deepEqual(draft.response.result.proposal.added,posted.response.changes.added);
+});
+test('unshared or stale proposals cannot escape and manual review forbids edits',async t=>{
+  const {files,call,apply,current}=await setup(t,{shareFrames:false});
+  const p=apply([shot('first',files[0])]);
+  const a={clipId:'first',preset:'film'};
+  await assert.rejects(call('picture.grade',a,'preview',[5]),/帧分享/);
+  await assert.rejects(call('picture.source',{clipId:'first',frame:3},'read'),/帧分享/);
+  await assert.rejects(call('picture.grade',a,'apply',undefined,{manual:true}),/审稿/);
+  await assert.rejects(call('picture.grade',a,'apply',undefined,{signal:AbortSignal.abort()}),{name:'AbortError'});
+  assert.deepEqual(current(),p);
+});
+
+test('derived footage and edits have one revision and a blocked overlay leaves no orphan on disk',async t=>{
+  const {call,current,files,apply,id,store}=await setup(t,{real:true});
+  const overlay=shot('pinned',files[1],10,18,0);
+  overlay.clip.layer=2;
+  const p=apply([shot('main',files[0],0,108,0),overlay,{op:'lock',id:'pinned',locked:true}]);
+  const shelf=async()=>(await readdir(store.paths(id).assets)).sort();
+  const before=await shelf(),history=store.history(id);
+  const freeze=()=>call('timeline.derive',{kind:'freeze',clipId:'main',frame:15,length:10});
+  await assert.rejects(freeze(),/锁定/);
+  assert.deepEqual(current(),p);
+  assert.deepEqual(await shelf(),before);assert.deepEqual(store.history(id),history);
+  const unlocked=apply([{op:'lock',id:'pinned',locked:false}]);
+  const first=(await freeze()).saved;
+  assert.equal(first.revision,unlocked.revision+1);
+  const next=(await freeze()).saved;
+  assert.equal(next.revision,first.revision+1);
+  assert.equal(next.assets.length,p.assets.length+1);
+  assert.equal((await shelf()).length,before.length+1);
+});

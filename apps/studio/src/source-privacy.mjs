@@ -27,3 +27,13 @@ export function localSearchTerm(p){
   const subjects=draft.match(/机器人|机械臂|具身智能|宇树|人形机器人|月球|月面|靴印|太空|登月|火星|航天|卫星|望远镜|太阳能|蝴蝶|动物|昆虫|植物|日食|风力发电|海洋|海浪|火山|飞机|汽车|高铁|\b(?:robotics?|humanoid|unitree|space|nasa|mars|moon|butterfly|volcano)\b/giu);
   return [...new Set(subjects||[])].slice(0,3).join(' ');
 }
+
+// Tool errors can include an FFmpeg invocation, a signed URL or a native
+// filename with embedded spaces. Only return a bounded, single-line reason.
+export function toolError(error){
+  const reason=String(error?.message||'工程工具执行失败').split(/[\n\r]/,1)[0];
+  return publicText(reason)
+    .replace(/(?:file:\/\/|(?:^|[\s"'=(])\/(?:Users|private|var|tmp|home|Volumes|opt|Applications)\/).*/i,' [本机文件]')
+    .replace(/(?:authorization|cookie|access[-_]?token|api[-_]?key|password)\s*[:=].*/i,'[已隐藏凭据]')
+    .slice(0,650)||'工程工具执行失败';
+}

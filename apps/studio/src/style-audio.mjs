@@ -66,4 +66,9 @@ export function activeStyleMusicCredit(project) {
   return {...direct&&{assetId:m.assetId},line:[...lines].join('\n')};
 }
 
+export function privateVoiceReference(project,asset){
+  return dedicatedVoiceReference(asset)||!!asset&&(
+    !!asset.id&&asset.id===project.settings?.voiceReferenceAssetId||
+    !!asset.sha256&&asset.sha256===project.settings?.referenceHash);
+}
 export const dedicatedVoiceReference = asset => Boolean(asset?.source?.sourceVoice || asset?.source?.role === 'voice-reference');

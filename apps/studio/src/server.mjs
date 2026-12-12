@@ -39,7 +39,7 @@ import {createProxyStore} from './proxies.mjs';
 import {timelinePlayback} from './timeline-playback.mjs';
 import {draftPreviews} from './draft-preview.mjs';
 import {currentStyle,selectedStyle} from './style-catalog.mjs';
-import {editorSceneFactory,compileSceneWithSound} from './scene-sound.mjs';
+import {editorScene,editorSceneFactory,compileSceneWithSound} from './scene-sound.mjs';
 import {legacyLibrary} from './library.mjs';
 import {createMusic} from './music.mjs';
 import {alignAngles} from './angle-sync.mjs';
@@ -98,7 +98,7 @@ export async function startStudio({root=defaultRoot(),port=0,legacyRoot,dependen
   const proxies=createProxyStore(store,dependencies.media||media);
   const exportsQueue=manualExports(store);
   const playback=timelinePlayback(store,dependencies.media||media,drafts,proxies);
-  const director=dependencies.director||createDirector({store,styleLibrary:styles,media,audio,drafts});
+  const director=dependencies.director||createDirector({store,styleLibrary:styles,media,audio,drafts,proxies,exportsQueue});
   const standardLibrary=path.resolve(root)===path.resolve(defaultRoot())&&!process.env.STUDIO_DATA_ROOT;
   const movies=path.join(os.homedir(),'Movies','Video Studio');
   const deliveryRoot=process.env.STUDIO_DELIVERY_ROOT||(standardLibrary?path.join(movies,'交付'):path.join(root,'deliveries'));
@@ -464,24 +464,8 @@ export async function startStudio({root=defaultRoot(),port=0,legacyRoot,dependen
           if(b.baseRevision!==p.revision)throw fault('时间线已更新，请重新选择入点。',409);
           const source=part==='preview'&&b.previewStyle?b.previewStyle:p.style;
           const style=await styles.get(source.id,source.version);
-          const selected=activeClips(p).find(c=>c.id===(b.clipId||p.selection?.clipId)&&c.track==='video'&&!c.hidden&&c.enabled!==false);
-          if(!selected||!Number.isSafeInteger(b.actionFrame)||b.actionFrame<selected.start||b.actionFrame>=selected.start+selected.duration)
-            throw fault('请选择可见画面内的实际动作帧。',422);
-          const shots=compositionOrder(activeClips(p).filter(c=>c.track==='video'&&!c.hidden&&c.enabled!==false&&
-            c.start<=b.actionFrame&&c.start+c.duration>b.actionFrame)).map(clip=>({clip}));
-          if(!visiblePanes(shots,p.profile,b.actionFrame).some(({shot})=>shot.clip.id===selected.id))
-            throw fault('所选镜头在这一帧被遮挡或无法确认可见，请核对图层和动作落点。',422);
-          const asset=p.assets.find(a=>a.id===selected.assetId);
-          const position=sourceAt(selected,b.actionFrame-selected.start);
-          if(!asset||asset.kind==='video'&&(!Number.isFinite(position)||position<0||position>=Math.ceil(asset.duration*p.profile.fps)))
-            throw fault('动作落点超出已登记的素材，请检查所选原片。',422);
+          const scene=editorScene(p,b,style,part==='preview'&&b.stage==='source');
           const factory=editorSceneFactory(styles,p);
-          const scene={...b,style,anchorAssetId:selected.assetId,anchorSourceFrame:asset.kind==='image'?0:Math.floor(position)};
-          if(!(part==='preview'&&b.stage==='source')){
-            if(!Number.isSafeInteger(scene.duration)||scene.start+scene.duration>86400*p.profile.fps)throw fault('场景时长超出工程范围。',422);
-            if(scene.template==='step-reveal'&&!scene.visualSteps?.length&&!scene.followup?.trim())
-              throw fault('请写下分步解释。',422);
-          }
           if(part==='preview'){
             const controller=new AbortController(),abort=()=>{if(!res.writableEnded)controller.abort();};
             res.once('close',abort);

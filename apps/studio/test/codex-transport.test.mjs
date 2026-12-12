@@ -6,6 +6,7 @@ import { createInterface } from 'node:readline';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
+import { toolError } from '../src/source-privacy.mjs';
 import { CodexClient } from '../src/codex.mjs';
 
 async function client(t, options) {
@@ -233,4 +234,12 @@ test('steer sends expectedTurnId with the new text and never creates another mod
   assert.deepEqual(accepted, [
     { threadId: 'project', expectedTurnId: 'active', input: [{ type: 'text', text: 'next' }] },
   ]);
+});
+
+test('native diagnostic paths, temporary URLs and raw logs stay off the model transport',()=>{
+  assert.equal(toolError(Error('请重新读取工程版本。')),'请重新读取工程版本。');
+  for(const text of ["ENOENT, open '/Users/person/Library/Application Support/private-file.wav'",
+    '流错误 https://example.com/asset?signature=private-file#x','无效输入\nffmpeg -i private-file.mp4',
+    'file:///Volumes/外接盘/private-file/a.mov','音频错误 Authorization: Bearer private-file'])
+    assert.doesNotMatch(toolError(Error(text)),/person|private-file|signature|外接盘|ffmpeg/i);
 });

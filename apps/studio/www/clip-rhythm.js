@@ -55,13 +55,13 @@ export function conflicts(p,c,{a,b}){
   return {risk:hit.size>0,names:[...hit,...music]};
 }
 
-export function rhythmMarkers(p,c,items){
+export function rhythmMarkers(p,c,items,label='节拍'){
   const taken=new Set(p.timeline.markers?.map(m=>m.frame)),out=[];
   for(const {a} of items){
     const frame=c.start+a;
     if(!Number.isSafeInteger(a)||a<0||a>=c.duration||taken.has(frame))continue;
     taken.add(frame);
-    out.push({op:'marker',marker:{id:crypto.randomUUID(),frame,label:'节拍 '+(out.length+1),color:'#77cebb'}});
+    out.push({op:'marker',marker:{id:crypto.randomUUID(),frame,label:label+' '+(out.length+1),color:'#77cebb'}});
   }
   if(!out.length)throw Error('所选位置已有标记。');
   if(taken.size>10000||out.length>1000)throw Error('请减少节拍点，单次最多添加 1,000 个。');

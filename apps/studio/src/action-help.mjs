@@ -1,0 +1,133 @@
+import {effectIndex} from '../www/effect-gallery.js';
+import {channels,easing} from '../www/envelopes.js';
+import {audioRanges,pictureRanges,blendModes} from '../www/adjustments.js';
+import {maskOperations,defaultMask,rampNames,animationNames} from '../www/clip-automation.js';
+import {defaultKey,bands,wheels,looks,channels as curveChannels} from '../www/color-grade.js';
+import {transitions} from '../www/precision.js';
+import {paintPresets} from '../www/captions.js';
+import {eases} from '../www/retime.js';
+import {titleLooks,shapeLooks,faces} from '../www/graphic-layer.js';
+import {formats} from '../www/export-model.js';
+import {motionCatalog} from './motion-components.mjs';
+import {processNames} from './bake-motion.mjs';
+import {clipFields} from './action-plans.mjs';
+
+const clipId='clip-id',assetId='asset-id',ids=['clip-a','clip-b'];
+const keyframes=[{frame:0,value:0,ease:'smooth'},{frame:12,value:100}];
+const labels=o=>Object.fromEntries(Object.entries(o).map(([k,[name]])=>[k,name]));
+const titles={looks:labels(titleLooks),shapes:labels(shapeLooks),animation:animationNames,fonts:faces};
+const componentData=motionCatalog.map(({id,name,fields,styleId,width,height,referenceCues})=>({id,name,fields,styleId,width,height,referenceCues}));
+const precisionTypes={transition:transitions,crossfade:{tri:'线性',qsin:'等功率'},slip:'滑移原片',slide:'滑动片段',roll:'滚动剪点'};
+const operations={
+  clip:['add {clip}','update {id,changes}','move {id,start}','remove {id}','trim {id,edge,atFrame}','split {id,atFrame,newId?}','speed {id,speed}','time-map {id,ramp|points}','ripple-remove {id}'],
+  lane:['lane-add {lane:{id,name,role},index?}','lane-update {id,changes:{name,hidden,muted,solo,sync,gainDb,pan,compression,color}}','lane-move {id,index}','lane-remove {id}'],
+  mix:['master {changes:{gainDb,limiter,compression}}','group {group:{id,name,kind,members}}','group-update {id,changes:{name,hidden,muted,gainDb}}','ungroup {id}'],
+  other:['marker {marker:{id,frame,label,color?}}','marker-remove {id}','catalog {items}','preset {id,source,name}','preset-remove {id}'],
+  roles:['video','narration','music','graphic','caption'],fields:clipFields.filter(k=>k!=='locked'&&k!=='timeMap'),
+  tips:'时间线坐标用工程帧。先查组和锁。素材替换用 update {assetId,sourceIn}。独立改同期声前先 ungroup。time-map 给 points:null 可还原。组和轨道增益用 dB，母线 limiter −24 至 0 dB，compression 0–100。'
+};
+// The index and the input schema share these identifiers. A plan cannot be
+// registered as callable without the corresponding executable and tests.
+const edit=(title,params,example,hint='',values)=>({type:'edit',title,params,example,hint,values});
+const read=(...args)=>({...edit(...args),type:'read'});
+const run=(...args)=>({...edit(...args),type:'run'});
+export const actionHelp={
+  'timeline.edit':edit('逐帧剪辑、替换原片、剪点、轨道、标记、编组与总混','commands',
+    {commands:[{op:'move',id:clipId,start:72},{op:'lane-update',id:'music',changes:{gainDb:-8}}]},'通用命令数组，与 studio_edit 相同，按顺序整体校验。',operations),
+  'timeline.place':edit('插入、覆盖、叠加和全轨插入','assetId id track laneId sourceIn start duration mode gain muted speed fit ducking',
+    {assetId,track:'video',sourceIn:60,start:12,duration:90,mode:'overwrite'},'mode 用 insert、insertAll、overwrite 或 overlay。sourceIn 是原片帧。'),
+  'timeline.range':edit('提升或波纹提取区间','fromFrame toFrame kind',{fromFrame:20,toFrame:35,kind:'extract'},'lift 留空，extract 合拢。'),
+  'timeline.precision':edit('滑移、滑动、滚动、双片转场和声音交叉淡化','clipId edge kind delta type withAudio',
+    {clipId,edge:'end',kind:'transition',delta:8,type:'fade',withAudio:true},'edge 为 start 或 end。delta 为移动量或重叠帧数。已有双片转场传 0 还原硬切。plan 会给原片余量。',precisionTypes),
+  'timeline.group':edit('建立关联或复合片段','ids kind name',{ids,kind:'compound',name:'第一组'},'kind 用 link 或 compound。用 timeline.edit 里的 ungroup 解除关联。'),
+  'timeline.detach':edit('分离画面与关联同期声','clipId laneId',{clipId,laneId:'narration'},'保留原声时钟和混音。'),
+  'timeline.sync':read('用同期声对齐机位','ids',{ids:['asset-a','asset-b']},'以第一份录像为基准，返回 offset 及匹配情况。全部匹配时将 usableAngles 传给多机位剪辑。'),
+  'timeline.cameras':edit('多机位切换和主录音','angles cuts start stop at audio clipId assetId',
+    {angles:[{id:'a',offset:0},{id:'b',offset:12}],cuts:[{id:'a',frame:0},{id:'b',frame:30}],start:0,stop:60,at:0,audio:'a'},
+    '2–4 个机位。cuts 与 start/stop 在第一机位时钟上，at 是时间线落点。只给 clipId 和 assetId 可切换已有镜头。'),
+  'timeline.speed':edit('恒速、预设、分段和贝塞尔变速','clipId speed preset strength ramp points',
+    {clipId,ramp:[{frame:0,sourceFrame:0,curve:[.34,.09,.72,.39]},{frame:60,sourceFrame:60}]},
+    'speed 0.125–8，或给 preset、ramp、points 三者之一。原片首尾与总时长保持不变的曲线用相对帧。points:null 重置。',{...eases,...rampNames}),
+  'timeline.derive':run('定格、倒放、防抖、帧混合和运动补帧','clipId kind frame placement length smoothing',
+    {clipId,kind:'freeze',frame:10,placement:'insertAll',length:20},'衍生素材保留原片。定格用 overlay、insert、insertAll。其他模式替换所选片段的素材。',{freeze:'定格',reverse:'倒放',...processNames}),
+  'timeline.sequence':run('嵌套或刷新已引用工程的版本区间','assetId fromFrame toFrame clipId placement start burnCaptions',
+    {assetId,fromFrame:0,toFrame:60,placement:'append'},'assetId 必须是本工程已引用的子序列，仅可选用已引入版本的授权范围。clipId 刷新已放置的片段。新的跨工程素材请用 studio_request。'),
+  'picture.canvas':edit('分屏、画中画、自由构图、窗口裁切','frame ids layout windows fit overlapOnly',
+    {frame:30,ids,layout:'columns',fit:'cover',overlapOnly:true},
+    'layout 为 columns、stack、wall、inset，按前景到背景排序。或传 windows:[{id,fit:"contain",viewport:{x:0,y:0,width:0.5,height:1}}]。默认仅改重叠区。'),
+  'picture.grade':edit('调色、曲线、二级选色、LUT、抠像、混合与四角透视','clipId preset look pictureAdjust reset',
+    {clipId,preset:'film',pictureAdjust:{contrast:4},look:{bands:{blue:[2,8,1]}}},
+    'pictureAdjust 支持 rotate、mirrorX/Y、keyColor、blend、perspective。look 支持 curves、bands、wheels、qualifier、mono、lut 及 strength。LUT 须来自本工程。',{pictureRanges,blendModes,presets:looks,bands,wheels,curveChannels,qualifier:defaultKey}),
+  'picture.focus':edit('多点运镜、推拉和平移','clipId points',{clipId,points:[{frame:0,x:.5,y:.5,zoom:1},{frame:59,x:.45,y:.54,zoom:1.5}]},'片内帧从 0 至 duration−1，zoom 1–4。points:null 还原。'),
+  'picture.mask':edit('组合蒙版、羽化、旋转和反选','clipId layers',{clipId,layers:[defaultMask,{op:'subtract',shape:'rectangle',x:.5,y:.5,width:.12,height:.14}]},
+    '0–8 层。支持 polygon 的归一化 points。设置空数组清除。',maskOperations),
+  'picture.layer':edit('添加独立调节层、局部模糊或马赛克','id laneId mode start duration masks pictureAdjust',
+    {mode:'mosaic',start:0,duration:48,masks:[{shape:'ellipse',x:.5,y:.5,width:.25,height:.4}]},'mode 用 grade、mosaic、blur。生成新的图层和轨道，可再跟踪、调色。'),
+  'picture.track':edit('主体跟随或蒙版跟踪','clipId frame x y size target zoom acceptPartial',
+    {clipId,frame:12,x:.5,y:.4,size:.1,target:'focus',zoom:1.3},'target 用 focus 或 mask。按画面坐标选取特征，以工程帧为定位帧。匹配中断先 plan 检查，允许部分跟踪后才可提交。'),
+  'picture.source':read('检查原片或校正平面上的指定帧','clipId frame rectify',{clipId,frame:12,rectify:false},'需要本工程帧分享。'),
+  'motion.graphic':edit('图文、形状、指示图、路径和关键帧','id clipId laneId look start duration text style x y width height points animation angle scale opacity waypoints',
+    {look:'tag',text:'实拍验证',start:0,duration:52,x:.5,y:.22,animation:'lift'},
+    '编辑时只给 clipId 和要变动的属性。animation 还可用 none 或 hand，后者给 waypoints:[{frame,x,y,scale,opacity,rotation}]。',titles),
+  'motion.effect':edit('应用效果库卡片','family key clipId edge id laneId start duration withAudio masks pictureAdjust text style x y width height animation angle scale opacity waypoints',
+    {family:'transition',key:'iris',clipId,duration:10,edge:'end'},'family 选择 color、local、graphic、speed 或 transition。graphic 传视频 clipId 可沿用其位置与时长新建，传普通图形 clipId 则修改图形。',effectIndex),
+  'motion.animate':edit('图文和字幕动画','clipId name',{clipId,name:'bounce'},'普通字幕与图形。',animationNames),
+  'motion.envelope':edit('音量、不透明度、旋转、位移、蒙版跟随曲线','clipId channel points',{clipId,channel:'opacity',points:keyframes},
+    '点用片内帧。points:[] 清除一个通道。自定义曲线的点给 ease:custom 和 handles:[0.12,0.85]，两值均为 0–1。',{channels,easing}),
+  'motion.component':edit('放置、修改或预览可执行 JSX 组件','clipId shotId offsetFrames start duration componentId props cueFrames geometry lockAspect soundDesign',
+    {componentId:componentData[0].id,start:0,duration:90,lockAspect:true},
+    '同 studio_component，可按镜头相对偏移或按时间线绝对帧放置。props 依组件定义，保持原稿宽高比。',componentData),
+  'motion.scene':edit('由动作帧驱动的风格模板和绑定音效','clipId template actionFrame start duration text followup subject visualSteps soundEnabled soundGain soundAssetId',
+    {clipId,template:'action-result',actionFrame:8,start:0,duration:55,text:'动作开始',followup:'结果',subject:{x:.45,y:.6},soundEnabled:true},
+    '按工程风格选 action-result 或 step-reveal，动作帧必须真的能看到目标镜头。'),
+  'audio.mix':edit('片段混音、均衡、降噪、声道、淡入淡出和避让','clipId gain muted ducking audioAdjust',
+    {clipId,gain:.85,audioAdjust:{fadeIn:.1,lowCut:true,presence:2,denoise:5}},
+    'gain 为线性振幅，电平曲线用 motion.envelope。声道可选 stereo、mono、left、right、swap，支持 invertPhase 和淡化形状 tri 或 qsin。',audioRanges),
+  'audio.meter':read('测量原速混音、单轨响度和真峰值','fromFrame toFrame laneId offset',{fromFrame:0,toFrame:90},'返回局部测量值，不代表主观听感。'),
+  'audio.rhythm':read('检测内部停顿、节拍、风险区及可删窗口','clipId threshold margin minMs contrast spacing offset',{clipId,threshold:-40,minMs:550,margin:130},'threshold 单位 dB，时间单位毫秒，返回片段内帧。'),
+  'audio.rhythmEdit':edit('标记节拍、停顿或波纹删除静音','clipId method threshold margin minMs contrast spacing indices moveMarkers merge',
+    {clipId,method:'remove',indices:[0]},'method 为 beats、pauses 或 remove。删除仅限明确选择且无冲突的停顿，序号按 audio.rhythm 结果从 0 起。'),
+  'audio.restore':run('从带时间码的转录恢复原句和字幕','assetId utteranceId',{assetId,utteranceId:'utterance-id'},'按原声和转录定位，锁定与关联受保护。'),
+  'text.captions':edit('字幕表、批量替换、断句、并句、移动、样式和导入','method ids clipId text at format laneId preset source before after offset delta',
+    {method:'replace',before:'旧词',after:'新词'},'method 支持 import (text + format srt/vtt/ass/ssa)、replace、split (clipId + offset + at)、merge、style (preset 或 source)、shift (delta 帧)。ids 可限定多选。',labels(paintPresets)),
+  'library.organize':edit('分箱、收藏和标签','ids folder favorite tags',{ids:[assetId],folder:'实验',favorite:true,tags:['实拍']}),
+  'library.preset':edit('保存片段预设、复用和粘贴属性','method clipId id name ids source',{method:'save',clipId,name:'中景调色'},
+    'method 为 save、remove 或 apply。apply 传 ids 和预设 id 或源片段 source。'),
+  'library.proxy':run('生成或清理本地剪辑代理','assetId op',{assetId,op:'prepare'},'op 用 prepare 或 clear。原件不变。'),
+  'library.status':read('检查原片指纹、代理状态及已导入的 LUT','ids',{ids:[assetId]},'每次最多核对 20 份原件。'),
+  'project.versions':read('查看当前工程的历史版本摘要','before',{},'不会枚举其他工程。'),
+  'export.start':run('全片、分段、标记、多选、分轨、多格式本地导出','range fromFrame toFrame ids ranges outputs stemIds',
+    {range:'full',outputs:['h264','srt']},'range 可为 full、selection、markers、range。也可传 ranges:[{fromFrame,toFrame,label}]。stems 可指定 stemIds。另存草稿不取代正式验收。',formats),
+  'export.status':read('查询本工程的导出进度','id',{}),
+  'export.command':run('取消或重试本工程的导出','id command',{id:'export-id',command:'cancel'},'command 为 cancel 或 retry。')
+};
+export const actionNames=Object.keys(actionHelp);
+export const actionGroups=[...new Set(actionNames.map(k=>k.split('.')[0]))];
+export function capabilities(p,{group,action,query}={},tools=[]){
+  const groups=Object.fromEntries(actionGroups.map(g=>[g,actionNames.filter(k=>k.startsWith(g+'.'))]));
+  const value={revision:p.revision,groups,
+    usage:'studio_action({baseRevision,action,paramsJson:JSON.stringify(example),mode}). read 只读。edit 可先 plan，再 preview 加 frames:[工程帧]，apply 才写入。run 为本机操作，仅 apply。重读最新版本再改。所有帧区间左闭右开。',
+    limits:{frameSharing:p.settings.shareFrames===true,transcript:p.settings.shareTranscript!==false,web:p.settings.sourceScope!=='project',
+      protected:'用户锁定、账号与设置、跨工程新原件和对外发布不由编辑指令解锁。'}};
+  if(!action&&!group&&!query){
+    value.nativeTools=tools.map(t=>t.name);
+    value.components=componentData.map(c=>c.id);value.effectCount=effectIndex.length;
+    return value;
+  }
+  if(action&&!Object.hasOwn(actionHelp,action)||group&&!actionGroups.includes(group))throw Error('没有这个能力或分类，请先读取完整目录。');
+  const needle=String(query||'').toLowerCase();
+  value.actions=Object.fromEntries(actionNames.filter(k=>(!group||k.startsWith(group+'.'))&&(!action||action===k)&&
+    (!needle||[k,JSON.stringify(actionHelp[k])].join(' ').toLowerCase().includes(needle))).map(k=>[k,actionHelp[k]]));
+  return value;
+}
+export function parameters(action,json){
+  if(!Object.hasOwn(actionHelp,action))throw Error('请使用 studio_capabilities 中的 action。');
+  if(typeof json!=='string'||json.length>320000)throw Error('paramsJson 需要 JSON 字符串，最多 320000 字符。');
+  const data=JSON.parse(json, (k,v)=>{
+    if(['__proto__','prototype','constructor'].includes(k))throw Error('参数含保留属性。');
+    return v;
+  });
+  if(!data||typeof data!=='object'||Array.isArray(data))throw Error('paramsJson 应为对象。');
+  for(const k of Object.keys(data))if(!actionHelp[action].params.split(' ').includes(k))throw Error('未知参数 '+k+'，请查阅 studio_capabilities。');
+  return data;
+}

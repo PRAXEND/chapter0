@@ -94,7 +94,7 @@ async function bakePicture(clip,asset,profile,kind,frame,dir,signal,smoothing){
   return out;
 }
 
-export async function deriveClip(store,p,{baseRevision,clipId,kind,frame,placement='overlay',length,smoothing=15},signal){
+export async function deriveClip(store,p,{baseRevision,clipId,kind,frame,placement='overlay',length,smoothing=15},signal,actor='user'){
   const c=p.timeline.clips.find(c=>c.id===clipId);
   const asset=p.assets.find(a=>a.id===c?.assetId);
   if(p.revision!==baseRevision||!c||isLocked(p,c))throw fault('片段已改变或锁定，请重新选择。',409);
@@ -127,10 +127,10 @@ export async function deriveClip(store,p,{baseRevision,clipId,kind,frame,placeme
     const source={name:((processNames[kind]||(frozen?'定格':'倒放'))+' · ')+path.parse(asset.name).name+path.extname(file),derivedFrom:asset.id,kind,
       originalHash:asset.sha256,sourceIn:sourceAt(c,frozen?frame-c.start:0),sourceEnd:sourceAt(c,frozen?frame-c.start+1:c.duration),
       fps:p.profile.fps,...(kind==='stabilize'&&{smoothing}),originalClip:c.id,originalRevision:p.revision};
-    const {asset:added,revision}=await store.addAsset(p.id,file,source,{baseRevision,signal});
-    signal?.throwIfAborted();
-    if(frozen)plan.at(-1).clip.assetId=added.id;
-    else plan=[{op:'update',id,changes:{assetId:added.id,sourceIn:0,timeMap:null,sampleWindow:null,speed:1}}];
-    return {project:store.apply(p.id,revision,plan,'user'),id};
+    const project=await store.addAsset(p.id,file,source,{baseRevision,signal,actor,place(added){
+      if(frozen){plan.at(-1).clip.assetId=added.id;return plan;}
+      return [{op:'update',id,changes:{assetId:added.id,sourceIn:0,timeMap:null,sampleWindow:null,speed:1}}];
+    }});
+    return {project,id};
   }),signal);
 }

@@ -1,3 +1,6 @@
+import {compositionOrder,visiblePanes} from './viewport.mjs';
+import {sourceAt} from '../www/clip-automation.js';
+import {activeClips} from '../www/tracks.js';
 import {dedicatedVoiceReference} from './style-audio.mjs';
 import {archiveSound,supportsSound} from './style-sounds.mjs';
 import {createHash,randomUUID} from 'node:crypto';
@@ -29,7 +32,7 @@ function synthesized(template) {
 // The storyboard producer still allocates new IDs for every separate scene.
 export function editorSceneFactory(styles,p){
   const seed=createHash('sha256').update(JSON.stringify([p.id,p.revision])).digest('hex').slice(0,28);
-  return {compileScene:(scene,profile)=>styles.compileScene(scene,profile).map((layer,n)=>(
+  return {cueId:'scene-'+seed+'-sfx',compileScene:(scene,profile)=>styles.compileScene(scene,profile).map((layer,n)=>(
     {...layer,id:'scene-'+seed+'-'+String(n).padStart(4,'0')}
   ))};
 }
@@ -73,8 +76,30 @@ export async function compileSceneWithSound(styles,store,project,scene,stageAsse
   const maxFrames=Math.max(1,Math.floor(asset.duration*fps+.0001)-sourceIn);
   const duration=Math.min(maxFrames,scene.start+scene.duration-start,Math.max(1,Math.round((archived?archived.spec.frames30/30:preset.seconds)*fps))-Math.max(0,impact-scene.actionFrame));
   if(duration<1)throw Error('音效源位置之后没有可用采样');
-  clips.push({id:randomUUID(),track:'music',role:'sfx',assetId:asset.id,start,duration,sourceIn,speed:1,gain,locked:false,
+  clips.push({id:styles.cueId||randomUUID(),track:'music',role:'sfx',assetId:asset.id,start,duration,sourceIn,speed:1,gain,locked:false,
     template,templateVersion:1,templateRole:preset.role,styleId:scene.style.id,styleVersion:scene.style.version,actionFrame:scene.actionFrame,
     anchorAssetId:scene.anchorAssetId,anchorSourceFrame:scene.anchorSourceFrame});
   return {clips,baseRevision};
+}
+
+const badScene=message=>Object.assign(Error(message),{status:422});
+export function editorScene(p,b,style,sourceOnly=false){
+  const selected=activeClips(p).find(c=>c.id===(b.clipId||p.selection?.clipId)&&c.track==='video'&&!c.hidden&&c.enabled!==false);
+  if(!selected||!Number.isSafeInteger(b.actionFrame)||b.actionFrame<selected.start||b.actionFrame>=selected.start+selected.duration)
+    throw badScene('请选择可见画面内的实际动作帧。',422);
+  const shots=compositionOrder(activeClips(p).filter(c=>c.track==='video'&&!c.hidden&&c.enabled!==false&&
+    c.start<=b.actionFrame&&c.start+c.duration>b.actionFrame)).map(clip=>({clip}));
+  if(!visiblePanes(shots,p.profile,b.actionFrame).some(({shot})=>shot.clip.id===selected.id))
+    throw badScene('所选镜头在这一帧被遮挡或无法确认可见，请核对图层和动作落点。',422);
+  const asset=p.assets.find(a=>a.id===selected.assetId);
+  const position=sourceAt(selected,b.actionFrame-selected.start);
+  if(!asset||asset.kind==='video'&&(!Number.isFinite(position)||position<0||position>=Math.ceil(asset.duration*p.profile.fps)))
+    throw badScene('动作落点超出已登记的素材，请检查所选原片。',422);
+  const scene={...b,style,anchorAssetId:selected.assetId,anchorSourceFrame:asset.kind==='image'?0:Math.floor(position)};
+  if(!sourceOnly){
+    if(!Number.isSafeInteger(scene.duration)||scene.start+scene.duration>86400*p.profile.fps)throw badScene('场景时长超出工程范围。',422);
+    if(scene.template==='step-reveal'&&!scene.visualSteps?.length&&!scene.followup?.trim())
+      throw badScene('请写下分步解释。',422);
+  }
+  return scene;
 }

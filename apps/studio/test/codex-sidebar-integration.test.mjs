@@ -26,21 +26,31 @@ function offlineLaunch(binary,desktopOrigin=false){
   };
 }
 
-async function endpoint(t,inspect) {
+async function endpoint(t,inspect,script=[]) {
   let calls=0;
   const server=http.createServer(async(req,res)=>{
     const chunks=[];
     for await(const part of req)if(inspect)chunks.push(part);
     if(req.method!=='POST'||req.url!=='/v1/responses'){res.writeHead(404).end();return;}
     calls++;
-    if(inspect)inspect(JSON.parse(Buffer.concat(chunks)).tools||[]);
-    const item={type:'message',id:'msg_'+calls,role:'assistant',status:'completed',content:[{type:'output_text',text:'offline fixture',annotations:[]}]};
+    if(inspect){
+      const body=JSON.parse(Buffer.concat(chunks));
+      inspect(body.tools||[],body.input||[]);
+    }
+    const next=script[calls-1];
+    const item=next?{type:'function_call',id:'fc_'+calls,call_id:'call_'+calls,name:next[0],arguments:JSON.stringify(next[1]),status:'completed'}:{type:'message',id:'msg_'+calls,role:'assistant',status:'completed',content:[{type:'output_text',text:'offline fixture',annotations:[]}]};
     const response={id:'resp_'+calls,object:'response',created_at:1,model:'gpt-5.4',status:'completed',output:[item],usage:{input_tokens:2,output_tokens:2,total_tokens:4}};
     res.writeHead(200,{'Content-Type':'text/event-stream','Cache-Control':'no-cache'});
     const send=(type,data)=>res.write('event: '+type+'\ndata: '+JSON.stringify({type,...data})+'\n\n');
     send('response.created',{response:{...response,status:'in_progress',output:[]}});
-    send('response.output_item.added',{output_index:0,item:{...item,status:'in_progress',content:[]}});
-    send('response.output_text.delta',{item_id:item.id,output_index:0,content_index:0,delta:'offline fixture'});
+    if(next){
+      send('response.output_item.added',{output_index:0,item:{...item,status:'in_progress',arguments:''}});
+      send('response.function_call_arguments.delta',{item_id:item.id,output_index:0,delta:item.arguments});
+      send('response.function_call_arguments.done',{item_id:item.id,output_index:0,arguments:item.arguments});
+    }else{
+      send('response.output_item.added',{output_index:0,item:{...item,status:'in_progress',content:[]}});
+      send('response.output_text.delta',{item_id:item.id,output_index:0,content_index:0,delta:'offline fixture'});
+    }
     send('response.output_item.done',{output_index:0,item});
     send('response.completed',{response});
     res.end();
@@ -147,4 +157,51 @@ test('bundled App Server offers live web search only to a sourcing editor and cl
   }
   assert.deepEqual(runs.map(list=>list.filter(([t])=>t==='web_search')),[ [['web_search',true]], [], [] ]);
   assert.ok(runs.every(list=>list.every(([t])=>!/shell|computer/.test(t))));
+});
+
+test('bundled App Server discovers, previews and commits a real graphic and rejects a stale second write in one director turn',optional,async t=>{
+  const {createDirector,directorTools}=await import('../src/production.mjs');
+  const {createStore}=await import('../src/project.mjs');
+  const media=await import('../src/media.mjs');
+  const dir=await realpath(await mkdtemp(path.join(os.tmpdir(),'studio-offline-commands-')));
+  t.after(()=>rm(dir,{recursive:true,force:true}));
+  const desk=path.join(dir,'desktop'),studio=path.join(dir,'studio');
+  const store=createStore(path.join(dir,'work'),media);
+  t.after(()=>store.close());
+  const p=store.create({title:'工具回环',profile:{fps:24,width:320,height:180},mode:'script',settings:{model:'gpt-5.4',sourceScope:'search',
+    voiceMode:'original',voiceSelection:'user',shareFrames:true,shareTranscript:true}});
+  const paramsJson=JSON.stringify({id:'local-title',look:'tag',text:'动作验证',start:0,duration:36});
+  const action={action:'motion.graphic',paramsJson,baseRevision:p.revision};
+  const calls=[
+    ['studio_context',{}],['studio_capabilities',{action:action.action}],
+    ['studio_action',{...action,mode:'preview',frames:[12]}],['studio_action',{...action,mode:'apply'}],
+    ['studio_action',{...action,mode:'apply'}],['studio_context',{}]
+  ];
+  const receipts=[],revisions=[],registered=[];
+  const origin=await endpoint(t,(tools,input)=>{
+    if(!registered.length)registered.push(...tools);
+    const output=input.filter(i=>i.type==='function_call_output').at(-1)?.output;
+    if(output)receipts.push(JSON.stringify(output));
+    revisions.push(store.get(p.id).revision);
+  },calls);
+  const config='model="gpt-5.4"\nmodel_provider="test"\n[model_providers.test]\nname="offline"\nbase_url="'+origin.url+'"\nwire_api="responses"\nrequires_openai_auth=true\nsupports_websockets=false\n';
+  for(const folder of [desk,studio]){await mkdir(folder,{mode:0o700});await writeFile(path.join(folder,'config.toml'),config);}
+  await writeFile(path.join(desk,'auth.json'),JSON.stringify({OPENAI_API_KEY:'synthetic-offline-test-identity'}),{mode:0o600});
+  const client=new CodexClient({home:studio,desktopHome:desk,launch:offlineLaunch(binary)});
+  t.after(()=>client.close());
+  const director=createDirector({store,media,client,styleLibrary:{get:async()=>({id:'test',templates:[],references:[]})}});
+  const result=await director.run(p.id,{jobId:'roundtrip',kind:'revise',message:'验证图形试剪。',signal:AbortSignal.timeout(35000)});
+  const names=registered.map(t=>t.name);
+  for(const {name} of directorTools)assert.ok(names.includes(name),'missing '+name);
+  assert.ok(registered.some(t=>t.type==='web_search'&&t.external_web_access));
+  assert.ok(!registered.some(t=>/shell|computer/.test(t.type)));
+  assert.equal(receipts.length,calls.length);
+  assert.match(receipts[1],/motion.graphic/);
+  assert.ok(receipts[2].includes('data:image/jpeg;base64,'),receipts[2].slice(0,260));
+  assert.match(receipts[3],/local-title/);
+  assert.match(receipts[4],/版本已变化/);
+  assert.match(receipts[5],/动作验证/);
+  assert.deepEqual(revisions,[1,1,1,1,2,2,2]);
+  assert.equal(result.changed,true);
+  assert.deepEqual(store.get(p.id).timeline.clips.map(c=>c.id),['local-title']);
 });

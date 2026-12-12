@@ -16,7 +16,7 @@ import {createEditHistory} from './edit-history.mjs';
 import {isDeepStrictEqual} from 'node:util';
 import {syncMotionSounds} from './motion-sound-binding.mjs';
 import {validateSoundDesign} from './style-sounds.mjs';
-import {dedicatedVoiceReference,henryV8,audioSelection} from './style-audio.mjs';
+import {privateVoiceReference,henryV8,audioSelection} from './style-audio.mjs';
 import { DatabaseSync } from 'node:sqlite';
 import { randomUUID, createHash } from 'node:crypto';
 import { createReadStream, mkdirSync, linkSync, readFileSync, lstatSync, writeFileSync, renameSync, rmSync } from 'node:fs';
@@ -230,6 +230,7 @@ export function createStore(root=defaultRoot(),{probeMedia,onRevision}={}) {
       publicTransfer?.signal?.throwIfAborted();
       if(publicTransfer&&p.settings?.sourceScope==='project')throw fault('工程已切换为仅使用已有素材。');
     };
+    const place=(a,fresh)=>apply(id,guard.baseRevision,guard.place(a),guard.actor,undefined,fresh?{asset:a}:undefined);
     const registered=(p,hash)=>{
       const match=p.assets.find(a=>a.sha256===hash);
       return guard?{asset:match,revision:p.revision}:match;
@@ -262,6 +263,10 @@ export function createStore(root=defaultRoot(),{probeMedia,onRevision}={}) {
           }
         }catch(e){if(e.code!=='ENOENT')throw e;}
         guard?.signal?.throwIfAborted();
+        if(guard?.place){
+          if(!valid)throw fault('相同指纹的素材已离线，请先重新链接后再试。',409);
+          return place(match,false);
+        }
         if(valid)return registered(existing,sha256);
         return registered(mutate(id,guard?.baseRevision,()=>{
           checkSource(get(id));
@@ -270,11 +275,21 @@ export function createStore(root=defaultRoot(),{probeMedia,onRevision}={}) {
       }
       const probe=await probeMedia(temp);
       const ext=path.extname(file).toLowerCase().replace(/[^a-z0-9.]/g,'').slice(0,10);
-      const target=path.join(dirs.assets,sha256+ext);
-      try{await link(temp,target);}catch(error){if(error.code!=='EEXIST')throw error;}
+      const target=path.join(dirs.assets,sha256+(guard?.place?'-'+randomUUID():'')+ext);
       const asset={...probe,id:randomUUID(),name:text(source.name||path.basename(file),250),path:target,sha256,size:info.size,source,createdAt:now()};
       if(!['video','audio','image'].includes(asset.kind))throw fault('文件中没有可用的音视频流。');
       guard?.signal?.throwIfAborted();
+      if(guard?.place){
+        // A rejected splice must leave neither an extra revision nor a shelf item.
+        // Publish only our private link and roll it back on validation failure.
+        linkSync(temp,target);
+        try{return place(asset,true);}
+        catch(error){
+          if(!get(id).assets.some(a=>a.id===asset.id))rmSync(target,{force:true});
+          throw error;
+        }
+      }
+      try{await link(temp,target);}catch(error){if(error.code!=='EEXIST')throw error;}
       return registered(mutate(id,guard?.baseRevision,p=>{
         checkSource(p);
         if(p.assets.some(a=>a.sha256===sha256))return false;
@@ -283,7 +298,7 @@ export function createStore(root=defaultRoot(),{probeMedia,onRevision}={}) {
     }finally{await unlink(temp).catch(()=>{});}
   }
   function reusable(p){
-    return p.assets.filter(a=>!dedicatedVoiceReference(a)&&a.id!==p.settings?.voiceReferenceAssetId&&a.sha256!==p.settings?.referenceHash);
+    return p.assets.filter(a=>!privateVoiceReference(p,a));
   }
   function mediaShelf(id){
     const p=get(id);
@@ -384,7 +399,7 @@ export function createStore(root=defaultRoot(),{probeMedia,onRevision}={}) {
   }
   // Scene audio and picture layers become visible at the same revision.
   // Keep the generated WAV out of the media bin if any track or version check fails.
-  async function placeScene(id,baseRevision,compile){
+  async function placeScene(id,baseRevision,compile,actor='user'){
     let staged;
     const stage=async(file,source,expected)=>{
       if(staged||!/^[a-f0-9]{64}$/.test(expected))throw fault('模板音效信息不完整。');
@@ -400,7 +415,7 @@ export function createStore(root=defaultRoot(),{probeMedia,onRevision}={}) {
     };
     try{
       const {clips}=await compile(stage);
-      return apply(id,baseRevision,clips.map(clip=>({op:'add',clip})),'user',undefined,{asset:staged});
+      return apply(id,baseRevision,clips.map(clip=>({op:'add',clip})),actor,undefined,{asset:staged});
     }catch(e){
       if(staged&&!get(id).assets.some(a=>a.id===staged.id))rmSync(staged.path,{force:true});
       throw e;
@@ -411,12 +426,12 @@ export function createStore(root=defaultRoot(),{probeMedia,onRevision}={}) {
   }
   // Only called with server-generated plans and a private media scratch directory.
   // A proposal shares the entire edit validator but never enters undo, jobs or history.
-  function preview(id,base,commands,directory){
+  function preview(id,base,commands,directory,actor='user',imported){
     const p=get(id);
     if(p.revision!==base)throw conflicts();
     if(path.dirname(directory)!==paths(id).cache||!/^\.media-[A-Za-z0-9]+$/.test(path.basename(directory)))
       throw fault('预览需要独立的缓存目录。');
-    editor(base,commands,'user',null,null,directory)(p);
+    editor(base,commands,actor,null,imported,directory)(p);
     return p;
   }
   function editor(baseRevision,commands,actor,sceneMeta,imported,previewDirectory) {
@@ -487,15 +502,15 @@ export function createStore(root=defaultRoot(),{probeMedia,onRevision}={}) {
           const heightOnly=before?.geometry && candidate.geometry?.width===before.geometry.width && candidate.geometry?.height!==before.geometry.height;
           sizeMotionClip(candidate,contentStage(p.profile,p.style),heightOnly?'height':'width');
         }
-        if(actor==='user'&&direct.has(cmd)){
+        if(direct.has(cmd)){
           const a=p.assets.find(a=>a.id===candidate.assetId);
           const out=c=>(c.sourceIn??0)+c.duration*(c.speed??1);
           // Older edits allowed a one-frame rounding margin. They remain movable and repairable,
-          // but fresh manual trims and inserts cannot run beyond the end of a real source.
+          // but fresh trims and inserts cannot run beyond the end of a real source.
           if(a&&a.kind!=='image'&&(!before||before.assetId!==a.id||out(candidate)>out(before)+1e-7) &&
             out(candidate)>Math.ceil(a.duration*p.profile.fps-1e-8)+1e-7)throw fault('剪辑超出原片的可用窗口。');
         }
-        if(actor!=='user' && candidate.assetId!==before?.assetId && dedicatedVoiceReference(p.assets.find(a=>a.id===candidate.assetId)))throw fault('专用音色参考不能被自动加入本片剪辑。',409);
+        if(actor!=='user' && candidate.assetId!==before?.assetId && privateVoiceReference(p,p.assets.find(a=>a.id===candidate.assetId)))throw fault('专用音色参考不能被自动加入本片剪辑。',409);
         if(actor!=='user'&&clips.some(c=>isLocked(p,c)&&c.track===candidate.track&&spans(c,candidate)&&overlapOnStage(c,candidate,p.profile)))throw fault('本次修改会覆盖已锁定的轨道区间。',409);
         if(cmd.op==='add')clips.push(candidate);else clips[found]=candidate;
       }

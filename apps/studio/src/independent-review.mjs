@@ -6,7 +6,7 @@ import { CodexClient } from './codex.mjs';
 import { openCandidate } from './candidate-inspection.mjs';
 import { continuousStyle } from './director-style.mjs';
 import { motionPolicy, usesVisualStages } from './director-visual.mjs';
-import { dedicatedVoiceReference } from './style-audio.mjs';
+import { privateVoiceReference } from './style-audio.mjs';
 import { classifyReview } from './review.mjs';
 
 const newsStyle = (s) =>
@@ -114,7 +114,7 @@ export function finalSamplePlan(p, qa, style, duration) {
         return score(a) - score(b);
       });
     for (const m of ordered) {
-      const a = p.assets.find((a) => a.id === m.assetId && a.kind === 'video' && !dedicatedVoiceReference(a));
+      const a = p.assets.find((a) => a.id === m.assetId && a.kind === 'video' && !privateVoiceReference(p,a));
       const c = p.timeline.clips.find(
         (c) =>
           c.assetId === a?.id &&

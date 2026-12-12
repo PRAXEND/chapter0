@@ -38,7 +38,7 @@ function replacementClip(p,{from,revision,fromFrame=0,toFrame,clipId,burnCaption
 // rendering, mutable paths, permission inheritance or automatic relinking.
 export function sequenceEditor({get,revision:read,paths,apply}){
   const writing=new Set();
-  return async function place(id,b,signal){
+  return async function place(id,b,signal,actor='user'){
     const p=get(id),{baseRevision,from,revision,fromFrame=0,toFrame,clipId,burnCaptions=true}=b;
     const fresh=()=>{
       signal?.throwIfAborted();
@@ -71,7 +71,7 @@ export function sequenceEditor({get,revision:read,paths,apply}){
       const laneId=reusable?top.id:randomUUID(),clip={id:clipId??randomUUID(),assetId:asset.id,track:'video',start,duration,fit:'contain'};
       const ops=old?[{op:'update',id:old.id,changes:{assetId:asset.id}}]:
         [...reusable?[]:[{op:'lane-add',lane:{id:laneId,role:'video',name:'子序列'},index:0}],{op:'add',clip:{...clip,laneId}}];
-      const project=apply(id,baseRevision,ops,'user',null,added?{asset}:null);
+      const project=apply(id,baseRevision,ops,actor,null,added?{asset}:null);
       return {project,clipId:clip.id,reused:!added};
     };
     requireThat(!writing.has(id),'本工程正在合成子序列，请稍候。',409);

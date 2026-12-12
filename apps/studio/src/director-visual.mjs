@@ -7,7 +7,7 @@ import { createHash } from 'node:crypto';
 import { mkdir, mkdtemp, readFile, rm } from 'node:fs/promises';
 import path from 'node:path';
 import { scanMotionWindows } from './motion-windows.mjs';
-import { dedicatedVoiceReference } from './style-audio.mjs';
+import { privateVoiceReference } from './style-audio.mjs';
 import {motionEdges,visiblePanes,compositionOrder} from './viewport.mjs';
 
 export const stages = ['problem', 'detail', 'mechanism', 'verification'];
@@ -226,7 +226,7 @@ export async function readVisualFrame(deps, project, requested, signal) {
   await mkdir(cache, { recursive: true });
   if (requested.source === 'asset') {
     const asset = project.assets.find((a) => a.id === requested.id);
-    if (dedicatedVoiceReference(asset)) throw Error('这是专用音色参考，不能作为本片原画面发送。');
+    if (privateVoiceReference(project,asset)) throw Error('这是专用音色参考，不能作为本片原画面发送。');
     if (
       !asset ||
       !['image', 'video'].includes(asset.kind) ||
@@ -391,7 +391,7 @@ export async function prepareVisuals(deps, p, stage, extra, signal, policy) {
       for (const seconds of new Set(times)) requests.push({ source: 'style', id: b.id, seconds });
     } else if (usesVisualStages(s)) gaps.push('基准片未登记。');
     const sampleActions=policy==='video-first'||(continuousStyle(s)&&s.rules?.some(r=>r.id==='action-integrity'));
-    const available = p.assets.filter((a) => a.source?.role !== 'hold' && !dedicatedVoiceReference(a));
+    const available = p.assets.filter((a) => a.source?.role !== 'hold' && !privateVoiceReference(p,a));
     for (const a of available.filter((a) => a.kind === 'image').slice(0, 6))
       requests.push({ source: 'asset', id: a.id, seconds: 0 });
     for (const a of available.filter((a) => a.kind === 'video' && policy !== 'images-only').slice(0, 3)) {

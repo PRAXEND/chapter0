@@ -4,6 +4,7 @@ import { constants } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { createInterface } from 'node:readline';
+import { toolError } from './source-privacy.mjs';
 import { EventEmitter } from 'node:events';
 import { childEnvironment, desktopProfileHome, prepareProfile, privateRollout, studioProfileHome, workbenchLegacy } from './codex-profile.mjs';
 
@@ -245,7 +246,7 @@ export class CodexClient {
       response = {
         result: {
           success: false,
-          contentItems: [{ type: 'inputText', text: error.message || '工程工具执行失败' }],
+          contentItems: [{ type: 'inputText', text: toolError(error) }],
         },
       };
     }
