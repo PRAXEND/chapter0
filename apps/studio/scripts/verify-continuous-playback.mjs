@@ -1,5 +1,6 @@
 // macOS. Usage: node scripts/verify-continuous-playback.mjs 1080 10 auto
 // Generated sources only. Measures presented frame callbacks, not physical display or speaker latency.
+import {editorMonitor} from '../test/editor-playback-webkit.js';
 import {execFile,execFileSync} from 'node:child_process';
 import assert from 'node:assert/strict';
 import path from 'node:path';
@@ -46,8 +47,8 @@ try{
  let p=store.apply(id,store.get(id).revision,commands);
  const rounds=Number(process.argv[3]||1);
  if(!Number.isInteger(rounds)||rounds<1||rounds>30)throw Error('测试轮数须为 1 到 30。');
- const quality=process.argv[4]||'auto';
- log('sequence',{layers:n,input:p.profile,preview:previewProject(p,quality).profile,quality});
+ const quality=process.argv[4]||'auto',editor=process.argv[5]==='editor';
+ log('sequence',{layers:n,input:p.profile,preview:previewProject(p,quality).profile,quality,editor});
  if(quality==='proxy')for(const a of assets)assert.ok((await proxies.apply(p,{id:a.id,op:'prepare'},signal)).ready);
  for(let frame=0;frame<1800;frame+=180){
    const d=await run('prepare-'+frame,()=>player.describe(p,{revision:p.revision,frame,mode:'append',quality,signal}));
@@ -61,12 +62,17 @@ try{
    try{
      const {createTimelinePlayer}=await import('/timeline-player.js');
      const p=${json},quality=${JSON.stringify(quality)};
-     const panel=document.createElement('div'),video=document.createElement('video');
-     panel.style.cssText='position:fixed;inset:0;z-index:99999;background:black;display:grid;place-items:center';
-     video.muted=true;video.playsInline=true;
-     panel.append(video);document.body.append(panel);
-     let st;
-     const transport=createTimelinePlayer({project:p,video,quality,onState:s=>st=s});
+     let panel,transport,st;
+     if(${editor}){
+       ({panel,transport,state:st}=await (${editorMonitor.toString()})(quality));
+     }else{
+       panel=document.createElement('div');
+       const video=document.createElement('video');
+       panel.style.cssText='position:fixed;inset:0;z-index:99999;background:black;display:grid;place-items:center';
+       video.muted=true;video.playsInline=true;
+       panel.append(video);document.body.append(panel);
+       transport=createTimelinePlayer({project:p,video,quality,onState:s=>st=s});
+     }
      for(const v of panel.querySelectorAll('video'))v.muted=true;
      const tick=()=>new Promise(r=>requestAnimationFrame(r));
      const now=()=>performance.now();
@@ -119,8 +125,9 @@ try{
  for(let i=0;i<rounds;i++){
    // Each fresh WebView needs its own single-use service launch token.
    if(i){await server.close();server=await launch();}
-   const result=JSON.parse((await promisify(execFile)(helper,[server.url,scriptFile],{timeout:105000})).stdout);
+   const result=JSON.parse((await promisify(execFile)(helper,[server.url,scriptFile,...(editor?['1360','860']:[])],{timeout:105000})).stdout);
    log('playback-'+(i+1),result);
+   assert.ifError(result.error);
    assert.equal(result.stream,true);
    assert.equal(result.frame,1799);
    assert.equal(result.seams.length,9);

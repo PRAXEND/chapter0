@@ -661,7 +661,10 @@ function drawEdit(){
       if(state.playing)clearTrial();
       timeline?.setPlaying(state.playing);
       const play=el('monitor-play'),range=el('monitor-seek');
-      play.disabled=range.disabled=!state.length;play.textContent=state.playing?'暂停':'播放';
+      const empty=!state.length;
+      if(play.disabled!==empty)play.disabled=empty;
+      if(range.disabled!==empty)range.disabled=empty;
+      const label=state.playing?'暂停':'播放';if(play.textContent!==label)play.textContent=label;
       range.max=Math.max(0,state.length-1);range.value=state.frame;
       if(state.displayedFrame!=null)advanced?.setFrame(state.displayedFrame);
       if(state.output?.width)el('monitor-quality').title='播放 '+state.output.width+' × '+state.output.height+
@@ -1658,6 +1661,9 @@ async function refreshJobs(){
  try{
   const id=s.p.id,previous=s.jobs,next=await proj('/jobs');
   if(s.p?.id!==id||timeline?.dragging)return;
+  // Revision notifications own timeline edits. Avoid rewalking every
+  // inspector and touching its form controls when there is no job activity.
+  if(!previous.length&&!next.length)return;
   const activeChanged=activeJob(previous)?.id!==activeJob(next)?.id;
   const changed=previous.some(a=>['queued','running','pausing'].includes(a.status)&&next.some(b=>a.id===b.id&&['done','paused','failed','awaiting-plan'].includes(b.status)));
   if(changed){

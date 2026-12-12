@@ -269,3 +269,78 @@ if(process.env.VIDEO_STUDIO_TEST_PUBLIC_MEDIA==='1')test('live public pages impo
     t.diagnostic([info.videoCodec,info.width+'×'+info.height,info.duration.toFixed(3)+'s',asset.sha256.slice(0,10)].join(' · '));
   }
 });
+
+test('one isolated App Server turn observes an action, aligns an effect and title, mixes, repairs and reuses a project draft',optional,async t=>{
+  const {createDirector}=await import('../src/production.mjs');
+  const {createStore}=await import('../src/project.mjs');
+  const media=await import('../src/media.mjs');
+  const {execFileSync}=await import('node:child_process');
+  const {requiredTool,ffBase}=await import('../src/media-runtime.mjs');
+  const dir=await realpath(await mkdtemp(path.join(os.tmpdir(),'studio-offline-flow-')));
+  const store=createStore(path.join(dir,'data'),media);
+  let client;
+  t.after(async()=>{await client?.close();store.close();await rm(dir,{recursive:true,force:true});});
+  const {id}=store.create({title:'完整工具回环',mode:'script',profile:{fps:24,width:320,height:180},
+    settings:{model:'gpt-5.4',voiceMode:'original',voiceSelection:'user',sourceScope:'project',shareFrames:true,shareTranscript:true}});
+  const file=path.join(dir,'test.mp4');
+  execFileSync(await requiredTool('ffmpeg'),[...ffBase,'-f','lavfi','-i','testsrc2=s=320x180:r=24:d=3',
+    '-f','lavfi','-i','sine=f=360:r=48000:d=3','-c:v','libx264','-c:a','aac',file]);
+  const a=await store.addAsset(id,file);
+  const add=clip=>({op:'add',clip});
+  store.apply(id,store.get(id).revision,[add({id:'take',track:'video',start:0,duration:72,assetId:a.id}),
+    add({id:'title',track:'graphic',start:0,duration:18,text:'观察',style:{fontSize:17}})]);
+  const plan=[
+    ['footage.compare',{windows:[{assetId:a.id,fromFrame:6,count:8}],detect:false},'read'],
+    ['footage.note',{subject:'图案',action:'移动',angle:'全景',actionFrame:9}],
+    ['motion.align',{clipId:'take',targets:[{id:'title'}]}],
+    ['picture.fx',{clipId:'take',key:'scan',params:{strength:.18},start:3,duration:20}],
+    ['audio.bus',{bus:'ambience',changes:{gainDb:-3}}],
+    ['audio.audit',{},'read'],
+    ['timeline.patch',{fromFrame:9,toFrame:27,edits:[{clipId:'title',changes:{text:'结果'}}]}],
+    ['review.strip',{centers:[9],count:6},'read'],
+    ['library.propose',{kind:'template',ids:['title'],name:'本片标注',cue:0}],
+    ['library.apply',{start:36}],
+    ['library.search',{kind:'template'},'read'],
+  ];
+  const calls=[['studio_context',{}]],receipts=new Map(),issues=[];
+  let token,ref;
+  const origin=await endpoint(t,(_,input)=>{
+    const out=input.filter(v=>v.type==='function_call_output').at(-1);
+    if(!out)return;
+    const text=Array.isArray(out.output)?out.output.find(x=>x.type==='input_text')?.text:out.output;
+    const step=calls.length-1;
+    let data;
+    try{data=JSON.parse(text);}catch{issues.push([step,String(text).slice(0,210)]);return;}
+    if(step){
+      const action=plan[step-1][0];
+      if((!data.result&&!data.changed)||data.action!==action){issues.push([step,action,String(text).slice(0,240)]);return;}
+      const images=Array.isArray(out.output)?out.output.filter(i=>i.type==='input_image').length:0;
+      receipts.set(action,{...data.result,images});
+      if(action==='footage.compare')token=data.result.candidates?.[0]?.token;
+      if(action==='library.propose')ref=data.result.ref;
+    }
+    if(step===plan.length)return;
+    const [action,parameters,mode='apply']=plan[step];
+    const paramsJson=JSON.stringify({...parameters,
+      ...(['footage.note','motion.align'].includes(action)&&{token}),...(action==='library.apply'&&{ref})});
+    calls.push(['studio_action',{action,paramsJson,mode,baseRevision:data.revision}]);
+  },calls);
+  client=await fixtureClient(path.join(dir,'desktop'),path.join(dir,'studio'),origin);
+  const director=createDirector({store,media,client,styleLibrary:{get:async()=>({id:'test',templates:[],references:[]})}});
+  await director.run(id,{onEvent(){},jobId:'flow',kind:'revise',message:'本地合成素材测试',signal:AbortSignal.timeout(65000)});
+  assert.deepEqual(issues,[]);
+  assert.equal(receipts.size,plan.length);
+  assert.ok(token&&ref?.sha256);
+  assert.equal(receipts.get('footage.compare').images,1);
+  assert.equal(receipts.get('audio.audit').subjective,'unverified');
+  assert.equal(receipts.get('timeline.patch').images,2);
+  assert.equal(receipts.get('timeline.patch').localReview.status,'checked');
+  assert.equal(receipts.get('review.strip').images,1);
+  assert.equal(receipts.get('library.search').items[0].draft,true);
+  const {timeline}=store.get(id);
+  const label=timeline.clips.find(c=>c.id==='title');
+  assert.equal(label.start,9);assert.equal(label.text,'结果');
+  assert.equal(timeline.clips.find(c=>c.kitStamp)?.start,36);
+  assert.equal(timeline.clips.find(c=>c.id==='take').pictureEffects[0].type,'scan');
+  assert.equal(timeline.master.buses.ambience.gainDb,-3);
+});

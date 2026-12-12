@@ -134,7 +134,13 @@ export function timelineView({record,root,p,view,title,seek,select,commit,action
   const nodes=[...root.querySelectorAll('[data-clip]')],buttons=Object.fromEntries([...root.querySelectorAll('[data-tl]')].map(b=>[b.dataset.tl,b]));
   const time=root.querySelector('.tl-time'),nodeById=new Map(nodes.map(n=>[n.dataset.clip,n]));
   const crosses=c=>c.start<view.frame&&view.frame<c.start+c.duration;
-  const canSplit=c=>!locked(c)&&!c.motion&&!c.soundBinding&&crosses(c);
+  const canSplit=c=>crosses(c)&&!c.motion&&!c.soundBinding&&!locked(c);
+  // A continuous pass only changes tool availability on these edges. The
+  // timeline is rebuilt on a new revision, including any marker or lock edit.
+  const buttonEdges=new Set([0,1,end-1]);
+  for(const c of clips){buttonEdges.add(c.start+1);buttonEdges.add(c.start+c.duration);}
+  for(const n of markers.keys()){buttonEdges.add(n);buttonEdges.add(n+1);}
+  let previousHead;
   const pressed=(id,on)=>{
     if(buttons[id].getAttribute('aria-pressed')!==String(on))buttons[id].setAttribute('aria-pressed',String(on));
   };
@@ -147,13 +153,13 @@ export function timelineView({record,root,p,view,title,seek,select,commit,action
   }
   function controls() {
     const c=byId.get(selected);
-    const current=linked.get(selected),blocked=selectedClips().some(locked);
+    const current=linked.get(selected),chosen=selectedClips(),blocked=chosen.some(locked);
     buttons.keyframes.disabled=!canAnimate(c)||!!members.get(selected);
     buttons.precision.disabled=!c||ids.size!==1||blocked||!!current||!!(c.motion||c.soundBinding);
     buttons.link.disabled=!!(blocked||!current&&ids.size<2);
     buttons.compound.disabled=!!(ids.size<2&&!current||blocked&&!current);
     pressed('link',!!current);pressed('compound',current?.kind==='compound');
-    buttons.split.disabled=!c||blocked||!selectedClips().some(canSplit)||selectedClips().some(k=>crosses(k)&&!canSplit(k));
+    buttons.split.disabled=!c||blocked||!chosen.some(canSplit)||chosen.some(k=>crosses(k)&&!canSplit(k));
     buttons.splitAll.disabled=!playable.some(canSplit);
     buttons.detach.disabled=ids.size!==1||c?.track!=='video'||locked(c)||c.muted||!assets.get(c.assetId)?.hasAudio;
     buttons.cutBack.disabled=!end||view.frame<=0;
@@ -164,18 +170,21 @@ export function timelineView({record,root,p,view,title,seek,select,commit,action
     const [a,b]=limits();buttons.loop.disabled=!end||b<=a;
     pressed('loop',!!view.loop);pressed('marker',view.markers.includes(view.frame));
     pressed('markIn',view.inFrame!=null);pressed('markOut',view.outFrame!=null);
-    buttons.remove.disabled=!c||selectedClips().some(locked);
+    buttons.remove.disabled=!c||blocked;
     buttons.ripple.disabled=buttons.remove.disabled||ids.size!==1;
     buttons.copy.disabled=!c;buttons.paste.disabled=!view.clipboard;
     buttons.play.disabled=!end;buttons['step-back'].disabled=!end||view.frame<=0;buttons['step-next'].disabled=!end||view.frame>=end-1;
   }
   function frame(n,follow=false) {
     view.frame=clamp(Math.round(n)||0,0,Math.max(0,end-1));
-    const x=view.frame*scale;
-    cursor.style.transform='translateX('+x+'px)';if(document.activeElement!==time)time.value=timecode(view.frame,fps);
-    ruler.setAttribute('aria-valuenow',view.frame);ruler.setAttribute('aria-valuetext',timecode(view.frame,fps));
-    if(follow&&playing&&!gesture&&(x<scroll.scrollLeft||x>scroll.scrollLeft+scroll.clientWidth-rail-12)) scroll.scrollLeft=Math.max(0,x-40);
-    controls();
+    const x=view.frame*scale,stamp=timecode(view.frame,fps);
+    const scrollTo=follow&&playing&&!gesture&&(x<scroll.scrollLeft||x>scroll.scrollLeft+scroll.clientWidth-rail-12);
+    cursor.style.transform='translateX('+x+'px)';if(document.activeElement!==time)time.value=stamp;
+    ruler.setAttribute('aria-valuenow',view.frame);ruler.setAttribute('aria-valuetext',stamp);
+    if(scrollTo)scroll.scrollLeft=Math.max(0,x-40);
+    const steady=playing&&follow&&Math.abs(view.frame-previousHead)===1;
+    if(!steady||buttonEdges.has(Math.max(view.frame,previousHead)))controls();
+    previousHead=view.frame;
   }
   listen(time,'focus',()=>{player()?.pause();time.select();});
   listen(time,'blur',()=>{time.value=timecode(view.frame,fps);});
@@ -815,7 +824,7 @@ export function timelineView({record,root,p,view,title,seek,select,commit,action
   layout();scroll.scrollLeft=view.scroll||0;scroll.scrollTop=view.top||0;choose(selected);
   history().then(h=>{if(!dead&&h.revision===p.revision){buttons.undo.disabled=!h.canUndo;buttons.redo.disabled=!h.canRedo;
       buttons.undo.title=h.undoReason||h.undoLabel||'撤销（⌘Z）';buttons.redo.title=h.redoReason||h.redoLabel||'重做（⇧⌘Z）';}}).catch(report);
-  return {frame,choose,jump:guard(jump),command:guard(command),setPlaying(active){playing=active;buttons.play.textContent=active?'Ⅱ':'▶';},
+  return {frame,choose,jump:guard(jump),command:guard(command),setPlaying(active){if(playing!==active){playing=active;buttons.play.textContent=active?'Ⅱ':'▶';}},
     destroy(){dead=true;closeMenu();resize.disconnect();events.abort();cancelAnimationFrame(raf);cancelAnimationFrame(wheelFrame);},
     get dragging(){return !!gesture;}};
 }
