@@ -1132,3 +1132,31 @@ dialog.editor-sheet.export-room {width:890px;max-width:95vw;max-height:94dvh}
 .voice-room .voice-status,.voice-room .help {font-size:12px;line-height:1.55;color:var(--subtle)}
 .voice-room .voice-status {color:var(--glow)}
 .voice-room [hidden],.editor-sheet label[hidden] {display:none}
+
+/* Sound editing. Highlight the removal area, keep real media waveforms quiet. */
+.clip-sound-tools {display:flex;gap:6px;flex-wrap:wrap}
+.clip-sound-tools .clip-rhythm {flex:auto;display:flex;align-items:center;justify-content:center;gap:4px}
+.editor-sheet.rhythm-room {width:800px;max-width:95vw;max-height:94dvh}
+.rhythm-room form {grid-template-columns:minmax(0,1fr);gap:10px}
+.rh-mode,.rh-summary,.rh-results>div,.rh-status {display:flex;align-items:center;gap:8px}
+.rh-mode small,.rh-results small {flex:1;color:var(--muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.rh-mode small {text-align:right}
+.rh-mode [aria-pressed=true] {background:var(--selected);color:var(--glow)}
+.rhythm-room canvas {width:100%;height:clamp(48px,9vh,84px);background:#111b1f;border-radius:10px}
+.rh-fields {display:grid;grid-auto-flow:column;grid-auto-columns:minmax(0,1fr);gap:24px}
+.rhythm-room .rh-fields label {grid-template-columns:1fr auto;gap:4px}
+.rh-fields input {grid-column:1/-1;width:100%}
+.rh-fields output,.rh-summary strong {font-variant-numeric:tabular-nums;color:var(--glow)}
+.rh-summary strong {flex-grow:1;font-weight:500;font-size:12px}
+.rh-status {min-height:32px;color:var(--muted);justify-content:space-between}
+.rh-status audio {width:min(320px,42vw);height:30px}
+.rh-results {max-height:clamp(96px,25dvh,242px);overflow:auto;background:var(--well);border-radius:12px}
+.rh-results>div {padding:6px 10px;border-bottom:1px solid var(--line)}
+.rh-results>div:hover {background:var(--film)}
+.rh-results time {font:12px ui-monospace,monospace}
+.rh-results span {color:var(--muted);font-size:12px;min-width:58px}
+.rh-results small.conflict {color:var(--attention)}
+.rh-results button,.rh-summary button {padding:3px 9px;min-height:25px;font-size:12px}
+.rh-results>p {padding:14px}
+.rhythm-room [data-info] label {margin-top:6px}
+@media (max-height:690px){.rhythm-room form {gap:6px}.rhythm-room .rh-results {max-height:110px}}

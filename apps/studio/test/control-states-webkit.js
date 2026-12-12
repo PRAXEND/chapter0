@@ -547,5 +547,37 @@ try{
    await fake.close();delete navigator.mediaDevices;
    ok('合成输入、原生点击、隐藏窗口停止、试听不写入和录音提交');
  }
+ {
+   const {waveBlob}=await import('/voice-input.js');
+   const sample=new Int16Array(5*48000).map((_,i)=>i%96000<48000?20000*Math.sin(i*.05):0);
+   const res=await original('/api/projects/'+b.id+'/assets',{method:'POST',headers:{'X-File-Name':'rhythm.wav'},body:waveBlob([sample],48000)});
+   truth(res.ok,'上传带停顿的录音');
+   const asset=await res.json(),p=await projectNow(),fps=p.profile.fps;
+   const start=p.timeline.clips.reduce((n,c)=>Math.max(n,c.start+c.duration),0)+fps;
+   const added=await request('/api/projects/'+b.id+'/edits',{baseRevision:p.revision,commands:[
+     {op:'add',clip:{id:'rhythm',assetId:asset.id,track:'narration',start,duration:fps*5}}]});
+   click('open-project',b.id);await wait(()=>document.querySelector('.tl-heading small')&&version()===added.revision,'录音片段');
+   const launch=()=>{
+     document.querySelector('[data-clip=rhythm]').click();
+     document.querySelector('[data-property-mode=audio]').click();document.querySelector('.clip-rhythm').click();
+   };
+   launch();
+   const q=s=>document.querySelector('.rhythm-room '+s);
+   await wait(()=>q('[data-audition=join]'),'两处停顿');
+   truth(document.querySelectorAll('.rh-results>div').length===2,'只列出片内长停顿');
+   q('[data-audition=join]').click();await wait(()=>q('audio').readyState>=1,'接缝试听');
+   truth((await projectNow()).revision===added.revision,'试听未编辑');
+   q('[data-rh=beat]').click();
+   const marked=await committed(()=>q('.primary').click(),'添加节拍');
+   truth(marked.timeline.markers.length===(added.timeline.markers?.length||0)+2,'只加节拍点');
+   truth(JSON.stringify(marked.timeline.clips)===JSON.stringify(added.timeline.clips),'打点不剪片');
+   launch();await wait(()=>q('[data-audition=join]'),'再次分析停顿');
+   const shortened=await committed(()=>q('.primary').click(),'收拢两处');
+   truth(shortened.timeline.clips.filter(c=>c.assetId===asset.id).length===3,'三段保留');
+   await wait(()=>!tool('undo').disabled,'恢复撤销');
+   const restored=await committed(()=>tool('undo').click(),'整组撤销停顿');
+   truth(restored.timeline.clips.filter(c=>c.assetId===asset.id).length===1,'恢复整段原声');
+   ok('找停顿、试听接缝、节拍打点、联动收拢与一次撤销');
+ }
  report({passed:true,checks:checked});
 }catch(error){report({error:error.message,video:[...document.querySelectorAll('#project-monitor video')].map(v=>[v.readyState,v.networkState,v.paused,v.seeking,v.currentTime,v.duration,v.error?.code,v.style.display]),checks:checked,screen:document.getElementById('current-title')?.textContent,notice:document.getElementById('notice')?.textContent,monitor:el('monitor-status')?.textContent,frame:el('monitor-seek')?.value});}

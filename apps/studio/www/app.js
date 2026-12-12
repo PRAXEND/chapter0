@@ -392,6 +392,7 @@ document.addEventListener('click',e=>{
     }
     return;
   }
+  if(e.target.closest('.clip-rhythm'))timeline?.command('rhythm');
   if(e.target.closest('.open-recorder'))timeline?.command('voice');
   if(e.target.closest('.clip-envelope'))timeline?.command('keyframes');
   if(e.target.closest('.export-menu')&&s.p){
@@ -658,7 +659,7 @@ function inspector(c){
     ${asset?.kind==='video'?'<button type="button" data-plane="follow">跟随主体</button>'+btn('process-motion','防抖与补帧…','',c.id):''}
     </div>`+adjustmentPanel(c,asset,'picture')+viewportFields(c)+framingFields(c):'')}
   ${section('color',video||c.adjustment?`<div class="lut-pick"><span>3D 查找表</span><label class="import-pick">${icon('plus')} 导入 LUT<input type="file" id="lut-import" accept=".cube"></label></div>${adjustmentPanel(c,asset,'color').replace('<details ','<details open ')}`:'')}
-  ${section('audio',sound?btn('clip-mute',c.muted?'恢复原声':'静音片段','',c.id)+adjustmentPanel(c,asset,'audio').replace('<details>','<details open>'):'')}
+  ${section('audio',sound?'<div class="clip-sound-tools">'+btn('clip-mute',c.muted?'恢复原声':'静音片段','',c.id)+(!c.soundBinding&&!c.muted&&c.enabled!==false&&!c.hidden&&(c.gain??1)>0?shortcut('rhythm','停顿与节拍','在本机查找停顿、试听接缝或为音乐打点','sound'):'')+'</div>'+adjustmentPanel(c,asset,'audio').replace('<details>','<details open>'):'')}
   ${section('text',text?`${adjustmentPanel(c,asset,'text')}
   ${c.shape==='polygon'?field('轮廓顶点（图层内 x、y，范围 0–1）',area('clip-points',JSON.stringify(c.geometry.points),3)):''}
   ${text?`<details><summary>图层位置与关键帧</summary><div class="three">${field('水平位置 0–1',input('clip-x',c.geometry?.x??.5,'number','step=".01"'))}${field('垂直位置 0–1',input('clip-y',c.geometry?.y??(c.track==='caption'?.86:.28),'number','step=".01"'))}${field('字号（像素）',input('clip-font',c.style?.fontSize||48,'number','min="1"'))}</div>${field('关键帧（帧、位置、缩放、透明度及顺时针角度 rotation）',area('clip-keys',JSON.stringify(c.keyframes||[]),2))}</details>`:''}`:'')}

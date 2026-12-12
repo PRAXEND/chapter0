@@ -2,6 +2,7 @@ import {channels,localKeys,editEnvelope,moveAnchor} from './envelopes.js';
 import {libraryRoom,presetRoom} from './library-room.js';
 import {copyAttributes} from './library-tools.js';
 import {planeEditor} from './plane-editor.js';
+import {rhythmRoom} from './rhythm-room.js';
 import {cameraRoom} from './camera-room.js';
 import {captionRoom} from './caption-room.js';
 import {colorRoom} from './color-room.js';
@@ -376,6 +377,11 @@ export function timelineView({record,root,p,view,title,seek,select,commit,action
   function command(id,detail){
     if(buttons[id]?.disabled||dead)return;
     if(id==='voice')return record?.(events.signal);
+    if(id==='rhythm'){
+      const c=byId.get(selected);
+      if(c&&!c.soundBinding&&assets.get(c.assetId)?.hasAudio){player()?.pause();return rhythmRoom(context,c,format);}
+      return;
+    }
     if(id==='cameras'){
       player()?.pause();return cameraRoom(context,format);
     }

@@ -215,7 +215,12 @@ export function reconcileGroups(p,commands){
   const splits=commands.filter(c=>c.op==='split');
   p.timeline.groups=p.timeline.groups.flatMap(g=>{
     const members=new Set(g.members),cuts=new Set();
-    for(const cut of splits)if(members.has(cut.id)){members.add(cut.newId);cuts.add(cut.atFrame);}
+    for(const cut of splits)if(members.has(cut.id)){
+      members.add(cut.newId);
+      // Earlier ripples in the same transaction can move this entire pair.
+      const right=clips.get(cut.newId);
+      if(right)cuts.add(right.start);
+    }
     const remain=[...members].filter(id=>clips.has(id));
     if(remain.length<2)return [];
     // Cutting a linked picture and its sync sound together creates two independent
