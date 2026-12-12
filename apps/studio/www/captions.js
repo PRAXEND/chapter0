@@ -48,13 +48,17 @@ export function parseCaptions(data,fps,name='captions.srt'){
 }
 
 export const paintPresets={
+  unfold:['逐字出现',{color:'#ffffff',outlineWidth:2,outlineColor:'#101619',typeMode:'reveal',shadow:2}],
+  lyric:['跟读强调',{color:'#f4f7fa',accent:'#ffd174',typeMode:'word',bold:true,shadow:3}],
+  trace:['渐进着色',{color:'#f7faff',accent:'#9fe9d8',typeMode:'progress',bold:true,outlineWidth:3}],
+  note:['标注短句',{color:'#fff6de',accent:'#ffc154',typeMode:'highlight',bold:true,letterSpacing:2}],
   ivory:['白字描边',{color:'#ffffff',outlineWidth:2,outlineColor:'#14161a',bold:true}],
   black:['黑底高亮',{color:'#fcce78',backgroundColor:'#101316',bold:true}],
   paper:['纸白衬底',{color:'#21201d',backgroundColor:'#eeeae4',fontFamily:'Songti SC',bold:false}],
   mint:['薄荷强调',{color:'#8cead1',bold:true,outlineWidth:3,outlineColor:'#101619'}],
 };
 const protectedTiming=(p,c)=>!!(groupOf(p,c.id)||c.speechGroup||c.soundBinding||c.keyframes?.length||c.motion);
-const changes=['text','start','duration','style'];
+const changes=['text','start','duration','style','portraitPlacement'];
 export function captionTable(p){
   const originals=p.timeline.clips.filter(c=>c.track==='caption').sort((a,b)=>a.start-b.start);
   const map=new Map(originals.map(c=>[c.id,c])),rows=structuredClone(originals);
@@ -92,6 +96,7 @@ export function captionTable(p){
     if(!source)throw Error('请选择要复制的样式。');
     for(const c of items.filter(writable)){
       const size=c.style?.fontSize;
+      c.portraitPlacement='free';
       c.style=typeof source==='string'?{...(size&&{fontSize:size}),...paintPresets[source][1]}:structuredClone(source.style||{});
     }
   }

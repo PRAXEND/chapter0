@@ -1,3 +1,4 @@
+import {sliceType} from '../www/type-design.js';
 import {activePair,groupsOf,laneOf} from '../www/tracks.js';
 import {sectionAudio} from '../www/adjustments.js';
 import {canRemap,timeSection,setTimeMap,curveEdit,sourceAt,remapFocus,focusKeys,framingFor} from '../www/clip-automation.js';
@@ -52,6 +53,8 @@ function croppedEffects(effects,from,to) {
 // Local bounds may extend outside the previous trim, but only within the underlying source.
 export function section(clip,from,to,project) {
   const changes={duration:to-from};
+  const type=sliceType(clip,from);
+  if(type)changes.style=type;
   const mask=pathClock(clip.mask,from);
   if(mask)changes.mask=mask;
   if(clip.envelope)changes.envelope=sectionEnvelope(clip,from);

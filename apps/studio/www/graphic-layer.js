@@ -1,3 +1,4 @@
+import {typeKeys,validateType} from './type-design.js';
 // A title or a shape always becomes an ordinary graphic clip. Preview and
 // commit build the same object. A browser cannot supply a path or animation code.
 import {animationNames,graphicAnimation,graphicKeys} from './clip-automation.js';
@@ -84,7 +85,8 @@ export function compileGraphic(p,{id,edit=false,start,duration,laneId,values:v,a
     }
     text=v.text;
     Object.assign(style,{fontFamily:s.fontFamily,fontSize:s.fontSize,bold:s.bold!==false,italic:s.italic===true});
-    for(const k of ['letterSpacing','outlineWidth'])if(s[k]!=null)style[k]=s[k];
+    for(const k of ['letterSpacing','outlineWidth',...typeKeys])if(s[k]!=null)style[k]=s[k];
+    validateType({track:'graphic',text,style});
   }else{
     require(Object.hasOwn(shapeLooks,look)||look==='custom','图形种类无效。');
     const w=v.width,h=v.height;

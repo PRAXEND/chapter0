@@ -1,3 +1,4 @@
+import {textModes,alignments,typeKeys,plainTypeKeys} from '../www/type-design.js';
 import {lensEffects} from '../www/lens-effects.js';
 import {effectIndex} from '../www/effect-gallery.js';
 import {channels,easing} from '../www/envelopes.js';
@@ -100,6 +101,8 @@ export const actionHelp={
     {text:'画面左侧的关节正在弯曲。',start:60},'沿用工程的系统音、预设或已登记的参考录音和语速。自动测量时长并对齐，captions 默认为 true。现有句子用 studio_narrate 改词。'),
   'audio.transcribe':run('转录新导入的原声或录音','assetId',{assetId},'本机运行，已有转录自动复用。再用 studio_transcript 分页读取。'),
   'audio.restore':run('从带时间码的转录恢复原句和字幕','assetId utteranceId',{assetId,utteranceId:'utterance-id'},'按原声和转录定位，锁定与关联受保护。'),
+  'text.design':edit('字幕和文字排版、逐字和逐词动画','clipId style',{clipId,style:{typeMode:'reveal',typeFrames:22,align:'center',shadow:2}},
+    '对已有图文或字幕使用。align 指定锚点。typeFrames 是展示用时，typeCues 为可选的相对帧数组，accent 是强调色。null 恢复属性默认值。改过样式的竖屏字幕使用独立位置。',{fields:[...plainTypeKeys,...typeKeys],typeMode:textModes,align:alignments}),
   'text.captions':edit('字幕表、批量替换、断句、并句、移动、样式和导入','method ids clipId text at format laneId preset source before after offset delta',
     {method:'replace',before:'旧词',after:'新词'},'method 支持 import (text + format srt/vtt/ass/ssa)、replace、split (clipId + offset + at)、merge、style (preset 或 source)、shift (delta 帧)。ids 可限定多选。',labels(paintPresets)),
   'library.organize':edit('分箱、收藏和标签','ids folder favorite tags',{ids:[assetId],folder:'实验',favorite:true,tags:['实拍']}),

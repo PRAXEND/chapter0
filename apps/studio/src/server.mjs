@@ -1,3 +1,4 @@
+import {typePlan} from '../www/type-design.js';
 import {maxCube} from './color-grade.mjs';
 import {validateMask} from '../www/clip-automation.js';
 import {followMask} from './mask-follow.mjs';
@@ -149,7 +150,7 @@ export async function startStudio({root=defaultRoot(),port=0,legacyRoot,dependen
       }
       if(parts[0]!=='api'){
         const name=url.pathname==='/'?'index.html':url.pathname.slice(1);
-        const pageFiles=['index.html','app.js','motion-clock.js','timeline-player.js','media-stream.js','frame-clock.js','trim-monitor.js','mask-path.js','plane-track.js','layer-links.js','lens-effects.js','lens-editor.js','timeline.js','studio.css','timeline.css','workbench.css','workbench-links.js','guide.js','guide-data.js','guide-controls.js','control-state.js','retime.js','speed-room.js','clip-automation.js','advanced-inspector.js','advanced-inspector.css','adjustments.js','desk.js','splice.js','workspace.js','tracks.js','track-panel.js','precision.js','paired-cut.js','monitor-tools.js','monitor-guides.js','plane-editor.js','voice-room.js','voice-input.js','punch-processor.js','envelopes.js','envelope-editor.js','mask-editor.js','effect-plans.js','effect-gallery.js','frame-tools.js','color-grade.js','color-room.js','caption-room.js','captions.js','library-tools.js','library-room.js','export-model.js','export-room.js','audio-meter.js','clip-rhythm.js','rhythm-room.js','style-desk.js','settings-desk.js','media-page.js','version-browser.js','quick-find.js','angles.js','graphic-layer.js','graphic-room.js','canvas-tools.js','canvas-room.js','camera-room.js','glass.css'];
+        const pageFiles=['index.html','app.js','motion-clock.js','timeline-player.js','media-stream.js','frame-clock.js','trim-monitor.js','mask-path.js','plane-track.js','layer-links.js','lens-effects.js','lens-editor.js','type-design.js','type-panel.js','timeline.js','studio.css','timeline.css','workbench.css','workbench-links.js','guide.js','guide-data.js','guide-controls.js','control-state.js','retime.js','speed-room.js','clip-automation.js','advanced-inspector.js','advanced-inspector.css','adjustments.js','desk.js','splice.js','workspace.js','tracks.js','track-panel.js','precision.js','paired-cut.js','monitor-tools.js','monitor-guides.js','plane-editor.js','voice-room.js','voice-input.js','punch-processor.js','envelopes.js','envelope-editor.js','mask-editor.js','effect-plans.js','effect-gallery.js','frame-tools.js','color-grade.js','color-room.js','caption-room.js','captions.js','library-tools.js','library-room.js','export-model.js','export-room.js','audio-meter.js','clip-rhythm.js','rhythm-room.js','style-desk.js','settings-desk.js','media-page.js','version-browser.js','quick-find.js','angles.js','graphic-layer.js','graphic-room.js','canvas-tools.js','canvas-room.js','camera-room.js','glass.css'];
         const helpImage=guideTopics.some(topic=>name==='guide/'+topic.figure+'.jpg');
         if((!pageFiles.includes(name)&&!helpImage)||method!=='GET')throw fault('页面不存在。',404);
         res.setHeader('Content-Type',helpImage?'image/jpeg':name.endsWith('.css')?'text/css; charset=utf-8':name.endsWith('.js')?'text/javascript; charset=utf-8':'text/html; charset=utf-8');
@@ -358,7 +359,7 @@ export async function startStudio({root=defaultRoot(),port=0,legacyRoot,dependen
             return json(res,await playback.describe(p,{revision:integer('revision'),frame:integer('frame'),mode:url.searchParams.get('mode'),quality:url.searchParams.get('quality'),signal:cancel.signal}));
           }finally{res.off('close',aborted);}
         }
-        if(['cut-preview','derive','adjust-frame','graphic-frame','canvas-frame','plane-image','track-point','track-mask'].includes(action)&&!part&&method==='POST'){
+        if(['cut-preview','derive','adjust-frame','graphic-frame','caption-frame','canvas-frame','plane-image','track-point','track-mask'].includes(action)&&!part&&method==='POST'){
           const b=await readJson(req),controller=new AbortController(),signal=controller.signal;
           const abort=()=>{if(!res.writableEnded)controller.abort();};
           res.once('close',abort);
@@ -389,6 +390,18 @@ export async function startStudio({root=defaultRoot(),port=0,legacyRoot,dependen
                   Object.assign(layer,change.changes);validateClip(layer,p);
                 }
               }catch(e){throw fault(e.message);}
+            }else if(action==='caption-frame'){
+              try{
+                const existing=p.timeline.clips.find(c=>c.id===b.clipId);
+                const {start,duration,text,laneId,style}=b.caption;
+                if(existing&&(existing.track!=='caption'||isLocked(p,existing)))throw Error('请先选中未锁定的字幕。');
+                const c={...existing,id:b.clipId,track:'caption',text,start,duration,laneId};
+                Object.assign(c,typePlan({...c,style:{}},style)[0].changes);
+                validateClip(c,p);
+                if(!Number.isSafeInteger(b.frame)||b.frame<c.start||b.frame>=c.start+c.duration)throw Error('请在字幕内预览。');
+                if(existing)Object.assign(existing,c);else p.timeline.clips.push(c);
+                sortClips(p.timeline.clips);
+              }catch(e){throw fault(e.message,422);}
             }else if(action==='graphic-frame'){
               try{
                 const {clip}=compileGraphic(p,b.graphic);

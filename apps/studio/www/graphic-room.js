@@ -1,3 +1,4 @@
+import {typeControls,fillType,inputType} from './type-panel.js';
 import {animationNames} from './clip-automation.js';
 import {editableKeys,graphicDefaults,layerValues,compileGraphic,layerPoint,graphicStage,titleLooks,shapeLooks,faces} from './graphic-layer.js';
 import {sheet,escapeText as esc} from './track-panel.js';
@@ -40,6 +41,7 @@ function content(p,existing,lanes){
         <div class="draw-row"><label>字体<select name="face">${options(Object.fromEntries(faces.map((f,i)=>[f,['苹方','宋体','楷体','黑体','Helvetica'][i]])))}</select></label>
           ${num('font','字号',1,height,'px')}${num('spacing','字距',-5,30)}</div>
         <div class="draw-row">${check('bold','粗体')}${check('italic','斜体')}${check('boxed','衬底')}</div>
+        ${typeControls}
       </fieldset>
       <fieldset data-kind="vector">
         <div class="draw-row">${num('w','宽度',.001,200,'%')}${num('h','高度',.001,200,'%')}${num('stroke','线宽',1,4096,'px')}</div>
@@ -116,6 +118,7 @@ export function graphicRoom({p,view,commit,signal},prior,format,select,template)
         q('[data-points]').hidden=!g.points;
         at('stroke').disabled=at('stroke').parentNode.hidden=g.look!=='outline';
         set('stroke',s.strokeWidth??Math.max(1,height/240));
+        fillType(f,s);
         at('copy').value=g.text;at('face').value=s.fontFamily||faces[0];
         set('font',s.fontSize??40);set('spacing',s.letterSpacing||0);
         at('bold').checked=s.bold!==false;at('italic').checked=!!s.italic;at('boxed').checked=!!s.backgroundColor;
@@ -278,6 +281,7 @@ export function graphicRoom({p,view,commit,signal},prior,format,select,template)
         if(k==='w'||k==='h')g[k==='w'?'width':'height']=v(k)/100;
         if(k==='stroke')s.strokeWidth=v(k);
         if(k==='copy')g.text=e.target.value;
+        inputType(s,e.target);
         if(k==='font')s.fontSize=v(k);
         if(k==='spacing')s.letterSpacing=v(k);
         if(k==='face')s.fontFamily=e.target.value;

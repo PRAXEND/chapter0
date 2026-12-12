@@ -1,3 +1,4 @@
+import {validateType} from '../www/type-design.js';
 import {clockRate} from '../www/frame-clock.js';
 import {sequenceEditor} from './sequence-source.mjs';
 import {projectCard,forkData,describeRevision,portableData} from './project-versions.mjs';
@@ -80,6 +81,7 @@ export function validateClip(clip,p) {
     if(!a || (clip.track==='video' ? !['image','video'].includes(a.kind) : a.kind==='image'||a.hasAudio===false)) throw fault('轨道与所选素材不匹配。');
     if(a.kind!=='image' && (clip.sourceIn??0)+clip.duration*speed>Math.ceil(a.duration*p.profile.fps)+1) throw fault('剪辑超出原片的可用窗口。');
   } else if (!clip.motion && !clip.adjustment && (typeof clip.text!=='string'||clip.text.length>4000)) throw fault('文字图层内容无效。');
+  try{validateType(clip);}catch(e){throw fault(e.message);}
   if(clip.pictureEffects!=null){try{validatePictureEffects(clip.pictureEffects,clip);}catch(e){throw fault(e.message);}}
   if(clip.soundDesign!=null){try{validateSoundDesign(clip.soundDesign,p);}catch(e){throw fault(e.message);}}
   if(clip.motion!=null) validateMotionClip(clip,p.profile);

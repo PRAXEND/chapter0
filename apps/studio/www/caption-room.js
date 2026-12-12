@@ -1,3 +1,4 @@
+import {captionType} from './type-panel.js';
 import {sheet,escapeText as esc} from './track-panel.js';
 import {captionTable,paintPresets} from './captions.js';
 import {lanesOf,laneOf} from './tracks.js';
@@ -15,7 +16,7 @@ export function captionRoom({p,view,signal,commit},focus,format,parse,seek){
     <label>${icon('search')}<input name="query" type="search" placeholder="搜索字幕" aria-label="搜索字幕"></label>
     <input name="replacement" placeholder="替换成" aria-label="替换成">${btn('replace','全部替换','在当前轨道中替换匹配的文字，跳过锁定行')}</div>
     <div class="cue-actions"><select aria-label="统一样式" name="paint">${option('current','沿用所选行样式')}${Object.entries(paintPresets).map(([k,[name]])=>option(k,name)).join('')}</select>
-    ${btn('style','应用到匹配行')}${btn('previous','‹','上一页')}<output></output>${btn('next','›','下一页')}</div>
+    ${btn('style','应用到匹配行')}${btn('design','排版与动画')}${btn('previous','‹','上一页')}<output></output>${btn('next','›','下一页')}</div>
     <div class="cue-scroll"><table><thead><tr><th>定位</th><th>开始帧</th><th>结束帧（不含）</th><th>字幕文字</th><th>断句</th></tr></thead><tbody></tbody></table></div>
     <small data-cue-note role="status"></small>`;
   const dialog=sheet({title:'字幕编辑',content,confirm:'应用字幕修改',signal,init(form){
@@ -31,6 +32,7 @@ export function captionRoom({p,view,signal,commit},focus,format,parse,seek){
       q('output').textContent=`${page+1} / ${pages} · ${all.length} 句`;
       q('[data-cue=previous]').disabled=!page;q('[data-cue=next]').disabled=page===pages-1;
       q('[data-cue=style]').disabled=!all.length;
+      q('[data-cue=design]').disabled=!table.writable(current());
       q('[data-cue=replace]').disabled=!all.length||!field('query').value;
       const old=body.parentElement.parentElement.scrollTop;
       body.innerHTML=all.slice(page*count,(page+1)*count).map((c,i)=>{
@@ -49,6 +51,7 @@ export function captionRoom({p,view,signal,commit},focus,format,parse,seek){
       if(active===id)return;
       const old=q('[aria-selected=true]');if(old)old.setAttribute('aria-selected','false');
       tr.setAttribute('aria-selected','true');active=id;
+      q('[data-cue=design]').disabled=!table.writable(current());
     }
     body.onfocusin=e=>{const tr=e.target.closest('[data-line]');if(tr)select(tr);};
     body.oninput=e=>{
@@ -83,6 +86,10 @@ export function captionRoom({p,view,signal,commit},focus,format,parse,seek){
         if(action==='replace'){
           const n=table.replace(items,field('query').value,field('replacement').value);
           field('query').value='';page=0;draw('已替换 '+n+' 句，锁定行保持原样。');return;
+        }
+        if(action==='design'){
+          if(!table.writable(c))throw Error('请先选中一行未锁定的字幕。');
+          return captionType({p,view,signal},c,changes=>{Object.assign(c,changes);draw('已修改所选行，保存字幕表后写入工程。');});
         }
         if(action==='style'){
           table.style(items,field('paint').value==='current'?c:field('paint').value);

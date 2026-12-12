@@ -1,3 +1,4 @@
+import {typeMotion} from './type-motion.mjs';
 import {polygonPath} from './polygon.mjs';
 import {graphicKeys} from './graphic-keys.mjs';
 import {compositionOrder} from './viewport.mjs';
@@ -66,14 +67,16 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
     const bg = color(style.backgroundColor||style.outlineColor, '#12151b');
     const boxed = Boolean(style.backgroundColor);
     const outline = boxed ? Math.max(1, height / 140) : bound(number(style.outlineWidth,Math.max(1,height/380)),0,20);
-    const fontNames=['PingFang SC','Songti SC','Kaiti SC','Heiti SC','Helvetica Neue'];
+    const fontNames=['PingFang SC','Songti SC','Kaiti SC','Heiti SC','Helvetica Neue','Noto Sans SC'];
     const face=fontNames.includes(style.fontFamily)?'\\fn'+style.fontFamily:'';
-    const type=face+(style.bold===false?'\\b0':'')+(style.italic===true?'\\i1':'')+
+    const anchor=style.align==='left'?4:style.align==='right'?6:5;
+    const shadow=style.shadow>0?'\\shad'+bound(style.shadow,0,30)+'\\4c'+color(style.shadowColor,'#000000').rgb:'';
+    const type=face+shadow+(style.underline?'\\u1':'')+(style.strike?'\\s1':'')+(style.bold===false?'\\b0':'')+(style.italic===true?'\\i1':'')+
       (Number.isFinite(style.letterSpacing)?'\\fsp'+bound(style.letterSpacing,-5,30):'');
     const font = bound(number(style.fontSize, Math.round((isCaption ? 0.049 : 0.065) * Math.min(height, width * 1.5))), 1, height);
     const shape = !clip.text && clip.geometry?.width && clip.geometry?.height;
     if (!shape && !cleanText(clip.text).trim()) continue;
-    const keys = graphicKeys(clip);
+    const {keys,line}=typeMotion(clip,graphicKeys(clip),assText,color(style.accent,'#ffcd60').rgb);
     const turns = keys.some(k => k.rotation !== 0);
     let drawing = assText(clip.text);
     let anchorWidth = 0, anchorHeight = 0;
@@ -107,10 +110,10 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
       const t2 = Math.round((clip.start + b.frame) * 1000 / fps) - eventMs;
       const pos = (x(a) === x(b) && y(a) === y(b)) ? `\\pos(${x(a)},${y(a)})` : `\\move(${x(a)},${y(a)},${x(b)},${y(b)},${t1},${t2})`;
       // ASS measures positive Z rotation counterclockwise; the editor uses screen coordinates.
-      const transform = p => `\\fscx${scalePercent(p)}\\fscy${scalePercent(p)}${turns ? '\\frz' + precise(-p.rotation) : ''}\\1a${alpha(p.opacity * fg.opacity)}\\3a${alpha(p.opacity * bg.opacity)}`;
+      const transform = p => `\\fscx${scalePercent(p)}\\fscy${scalePercent(p)}${turns ? '\\frz' + precise(-p.rotation) : ''}\\1a${alpha(p.opacity * fg.opacity)}\\3a${alpha(p.opacity * bg.opacity)}${shadow?'\\4a'+alpha(p.opacity*color(style.shadowColor,'#000000').opacity):''}`;
       const motion = (a.scale !== b.scale || a.opacity !== b.opacity || a.rotation !== b.rotation) ? `\\t(${t1},${t2},${transform(b)})` : '';
-      const tags = `{\\an${anchorWidth ? 7 : 5}${pos}${shape?'':type}\\fs${font}\\1c${fg.rgb}\\3c${bg.rgb}\\bord${shape ? 0 : outline.toFixed(2)}${transform(a)}${motion}}`;
-      lines.push(`Dialogue: ${(isCaption ? 2 : 1)+(clip.laneOrder||0)*2},${clock(clip.start + a.frame, fps, true)},${clock(clip.start + b.frame, fps, true)},${boxed ? 'Box' : 'Caption'},,0,0,0,,${tags}${drawing}`);
+      const tags = `{\\an${anchorWidth ? 7 : shape ? 5 : anchor}${pos}${shape?'':type}\\fs${font}\\1c${fg.rgb}\\3c${bg.rgb}\\bord${shape ? 0 : outline.toFixed(2)}${transform(a)}${motion}}`;
+      lines.push(`Dialogue: ${(isCaption ? 2 : 1)+(clip.laneOrder||0)*2},${clock(clip.start + a.frame, fps, true)},${clock(clip.start + b.frame, fps, true)},${boxed ? 'Box' : 'Caption'},,0,0,0,,${tags}${line?line(a.frame,fg.rgb):drawing}`);
     }
   }
   return head + lines.join('\n') + '\n';
