@@ -33,7 +33,7 @@ function board(n){
     </aside>
   </div>`;
 }
-export function canvasRoom({p,view,commit,signal},selected,format){
+export function canvasRoom({p,view,commit,select,signal},selected,format){
   const frame=selected?clamp(view.frame,selected.start,selected.start+selected.duration-1):view.frame;
   const layers=canvasLayers(p,frame);
   if(selected&&!layers.some(c=>c.id===selected.id&&!c.locked))throw Error('当前镜头不可编辑，请先显示并解锁它，或明确选中其他画面。');
@@ -52,7 +52,11 @@ export function canvasRoom({p,view,commit,signal},selected,format){
   const d=sheet({title:'构图与分屏 · '+format(frame),signal,content:board(layers.length),confirm:'应用构图',extra,
     submit:async f=>{
       const changes=applyCanvas(p,frame,windows(),!!f.elements.overlap?.checked);
-      if(changes.length)await commit(changes,p.revision);
+      if(changes.length){
+        const moved=changes.find(k=>k.op==='split'&&k.id===current.id&&k.atFrame===start);
+        await commit(changes,p.revision);
+        if(moved||current.id!==selected?.id)await select?.(moved?.newId||current.id,false);
+      }
     },
     init:f=>{
       const q=s=>f.querySelector(s),key=k=>q('[data-grid="'+k+'"]');

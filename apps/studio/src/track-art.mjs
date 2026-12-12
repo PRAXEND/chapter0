@@ -14,7 +14,7 @@ export function trackArtwork() {
     if (!Number.isSafeInteger(milliseconds) || milliseconds < 0) throw fault('无效的原片时间。');
     const at = wave || asset.kind === 'image' ? 0 : Math.min(Math.round(milliseconds/100)*100, Math.max(0,Math.floor((asset.duration-.12)*1000)));
     const directory=path.join(cache,'track-art-v1');
-    const file=path.join(directory,asset.sha256+'-'+type+'-'+at+(wave?'.png':'.jpg'));
+    const file=path.join(directory,asset.sha256+'-'+(wave?'peak-v2':type)+'-'+at+(wave?'.png':'.jpg'));
     if ((await stat(file).catch(()=>null))?.size) return file;
     if (pending.has(file)) return pending.get(file);
     if (pending.size >= 160) throw fault('轨道缩略图正在载入。',503);
@@ -24,7 +24,14 @@ export function trackArtwork() {
       try {
         const ffmpeg=await requiredTool('ffmpeg');
         const rate=Math.max(32, Math.min(3000, Math.floor(3000000/Math.max(1,asset.duration))));
-        const args=wave ? [...inputArgs(asset.path),'-filter_complex','[0:a:0]aformat=channel_layouts=mono,aresample='+rate+',showwavespic=s=1200x38:colors=white:draw=full[v]','-map','[v]'] :
+        // Rectify each channel before downsampling so high-frequency or
+        // opposite-phase sounds do not appear as silence in the editor.
+        const lag=Math.round((asset.audioStart||0)*rate),samples=Math.ceil(asset.duration*rate);
+        const envelope=['aformat=channel_layouts=stereo',"aeval='max(abs(val(0)),abs(val(1)))':c=mono",'aresample='+rate,
+          ...(lag>0?['adelay='+lag+'S:all=1']:lag<0?['atrim=start_sample='+(-lag)]:[]),
+          'apad=whole_len='+samples,'atrim=end_sample='+samples,
+          'showwavespic=s=1600x64:colors=white:draw=full:scale=sqrt:filter=peak'];
+        const args=wave ? [...inputArgs(asset.path),'-filter_complex','[0:a:0]'+envelope.join(',')+'[v]','-map','[v]'] :
           [...(at?['-ss',String(at/1000)]:[]),...inputArgs(asset.path),'-map','0:v:0','-vf',poster?'scale=480:306:force_original_aspect_ratio=decrease':'scale=112:56:force_original_aspect_ratio=increase,crop=112:56','-q:v',poster?'3':'5'];
         await run(ffmpeg,[...ffBase,...args,'-frames:v','1','-threads','1',temp]);
         await rename(temp,file);return file;

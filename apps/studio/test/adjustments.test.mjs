@@ -62,15 +62,16 @@ test('color key, mask, stacking, opacity and audio envelope survive split, still
   assert.ok(gray(110)[1]>gray(50)[1]+70&&Math.max(...gray(110))-Math.min(...gray(110))<18);
 });
 
-test('SRT validates complete batches and a ramp separates into contiguous sound clips',()=>{
+test('SRT validates complete batches and a ramp separates as one phase-continuous sound clip',()=>{
   const rows=parseSrt('\uFEFF1\r\n00:00:00,500 --> 00:00:01,250\r\n你好\r\n世界\r\n\r\n2\r\n00:00:02.000 --> 00:00:03.000\r\n结束',24);
   assert.deepEqual(rows.map(x=>[x.clip.start,x.clip.duration,x.clip.text]),[[12,18,'你好\n世界'],[48,24,'结束']]);
   assert.throws(()=>parseSrt('1\n00:00:03,000 --> 00:00:00,000\nx',24));
   const clip={...c,timeMap:{points:[{frame:0,sourceFrame:0},{frame:24,sourceFrame:12},{frame:48,sourceFrame:48}]},audioAdjust:{fadeIn:2}};
-  const [mute,left,right]=separateAudio(clip,{hasAudio:true});
-  assert.equal(mute.changes.muted,true);assert.equal(right.clip.start,24);
-  assert.equal(left.clip.speed,.5);assert.equal(right.clip.speed,1.5);
-  assert.equal(right.clip.audioAdjust.offsetFrames,24);
+  const [mute,sound,...rest]=separateAudio(clip,{hasAudio:true});
+  assert.equal(mute.changes.muted,true);assert.equal(rest.length,0);
+  assert.deepEqual(sound.clip.timeMap,clip.timeMap);assert.notEqual(sound.clip.timeMap,clip.timeMap);
+  assert.deepEqual(sound.clip.audioAdjust,clip.audioAdjust);
+  assert.equal(sound.clip.duration,48);
   assert.throws(()=>separateAudio({...clip,locked:true},{hasAudio:true}));
 });
 

@@ -1,11 +1,10 @@
+import {curveRuns} from './clip-automation.js';
 import {soundEffect} from './tracks.js';
 import {meterFrame} from './audio-meter.js';
 import {filterMedia,folders} from './library-tools.js';
-import {sectionEnvelope} from './envelopes.js';
-import {blendModes,pictureRanges,audioRanges,sectionAudio} from './adjustments.js';
+import {blendModes,pictureRanges,audioRanges} from './adjustments.js';
 export {placeMedia,editRange} from './splice.js';
 import {attachDividers,changeDisplay,displayOptions} from './workspace.js';
-import {curveRuns} from './clip-automation.js';
 
 const paths={
   cameras:'M3 4H10V10H3ZM14 4H21V10H14ZM3 14H10V20H3ZM14 14H21V20H14Z',
@@ -161,15 +160,36 @@ export function resetAdjustments(kind){
   }
 }
 
+// Paint a single bitmap per strip. Never scale a full-length waveform
+// element to the size of an individual short ramp segment on the timeline.
+export function wavePainter(canvas,url,asset,fps){
+  const image=new Image(),ctx=canvas.getContext('2d');
+  let clip;
+  function draw(c){
+    clip=c;
+    if(!image.naturalWidth)return;
+    ctx.clearRect(0,0,canvas.width,canvas.height);
+    for(const run of curveRuns(c)){
+      const dest=f=>Math.round(canvas.width*(f-c.start)/c.duration);
+      const x=dest(run.start),width=dest(run.start+run.duration)-x;
+      const k=image.naturalWidth/(asset.duration*fps);
+      if(width)ctx.drawImage(image,k*(run.sourceIn||0),0,k*run.duration*(run.speed||1),image.naturalHeight,x,0,width,canvas.height);
+    }
+  }
+  image.onload=()=>{if(clip)draw(clip);};image.src=url;
+  return draw;
+}
+
 export function separateAudio(c,asset){
   if(c?.track!=='video'||!asset?.hasAudio||c.locked||c.muted)throw Error('请选中已解锁、包含原声且未静音的画面。');
-  const audio=curveRuns(c).map(run=>{
-    const {assetId,start,duration,sourceIn,speed,sampleWindow}=run;
-    return {op:'add',clip:{id:crypto.randomUUID(),track:'narration',assetId,start,duration,sourceIn,speed,sampleWindow,
-      ...c.envelope?.volume&&{envelope:{volume:c.envelope.volume,offset:sectionEnvelope(c,start-c.start).offset}},
-      gain:c.gain??1,hidden:c.hidden,enabled:c.enabled,audioAdjust:sectionAudio(c,start-c.start,duration)}};
-  });
-  return [{op:'update',id:c.id,changes:{muted:true}},...audio];
+  // One link and one source clock. Rendering independent short tempo
+  // segments here would introduce gaps at every hand-drawn speed change.
+  const {assetId,start,duration,sourceIn,speed,sampleWindow,timeMap}=c;
+  const clip={id:crypto.randomUUID(),track:'narration',assetId,start,duration,sourceIn,speed,
+    ...(sampleWindow&&{sampleWindow:structuredClone(sampleWindow)}),...(timeMap&&{timeMap:structuredClone(timeMap)}),
+    ...c.envelope?.volume&&{envelope:structuredClone({volume:c.envelope.volume,...c.envelope.offset&&{offset:c.envelope.offset}})},
+    gain:c.gain??1,hidden:c.hidden,enabled:c.enabled,...c.audioAdjust&&{audioAdjust:structuredClone(c.audioAdjust)}};
+  return [{op:'update',id:c.id,changes:{muted:true}},{op:'add',clip}];
 }
 
 export function parseSrt(text,fps){

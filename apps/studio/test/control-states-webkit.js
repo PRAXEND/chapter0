@@ -423,6 +423,21 @@ try{
  live=await committed(()=>click('detach','monitor-source'),'分离音频');
  truth(live.timeline.groups[0].members.includes('monitor-source')&&live.timeline.groups[0].kind==='link','分离后关联原画面');
  truth(live.timeline.clips.some(c=>c.track==='narration'&&c.audioAdjust.fadeIn===.45)&&live.timeline.clips.find(c=>c.id==='monitor-source').muted,'分离后静音原音轨');
+ {
+   const sound=live.timeline.clips.find(c=>c.track==='narration');
+   input('clip-picker',sound.id);
+   document.querySelector('[data-property-mode=time]').click();
+   document.querySelector('.clip-speed-graph').click();
+   const speed=()=>document.querySelector('dialog.editor-sheet[open] .ramp-frame canvas');
+   await wait(speed,'分离后变速波形');
+   const dialog=speed().closest('dialog');
+   dialog.querySelector('[data-ramp=rise]').click();
+   dialog.querySelector('[data-hear]').click();
+   await wait(()=>dialog.querySelector('[data-hearing]').textContent.includes(' – '),'局部变速试听',15000);
+   await wait(()=>speed().getContext('2d').getImageData(0,0,800,128).data.some(n=>n>0),'声音曲线波形',15000);
+   dialog.querySelector('[data-close]').click();
+   truth((await projectNow()).revision===live.revision,'取消原声试听不写入');
+ }
  await wait(()=>!tool('undo').disabled);live=await committed(()=>tool('undo').click(),'撤销分离');
  truth(live.timeline.clips.length===1&&!live.timeline.clips[0].muted,'单次撤销');
  ok('试调不改工程、画面与音频保存、分离声音一次撤销');

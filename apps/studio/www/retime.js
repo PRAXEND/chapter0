@@ -52,7 +52,22 @@ export function authoredDistance(a,b,frame){
 export function compileRamp(knots,duration,span){
   require(Number.isSafeInteger(duration)&&duration>=1&&duration<=86400*120&&Number.isFinite(span)&&span>0&&Array.isArray(knots)&&knots.length>=2&&knots.length<=10&&knots[0]?.frame===0&&knots[0]?.sourceFrame===0&&
     knots.at(-1)?.frame===duration&&Math.abs(knots.at(-1)?.sourceFrame-span)<eps*Math.max(1,span),'请保留原片范围、片长和 2–10 个控制点。');
-  const sampled=[];
+  const sampled=[],candidates=[];
+  // Prioritize bends according to the source-frame error, including
+  // S curves whose midpoint lies on the chord. Never let a long flat
+  // interval consume the only samples of a much shorter curved one.
+  function consider(start,end,a,b,mandatory=false){
+    if(b.frame-a.frame<2)return;
+    let score=-1,point;
+    for(const t of [.25,.5,.75]){
+      const frame=Math.round(lerp(a.frame,b.frame,t));
+      if(frame<=a.frame||frame>=b.frame)continue;
+      const sourceFrame=authoredDistance(start,end,frame);
+      const error=Math.abs(sourceFrame-(a.sourceFrame+rate(a,b)*(frame-a.frame)));
+      if(error>score){score=error;point={frame,sourceFrame};}
+    }
+    if(score>(mandatory?1e-8:.09))candidates.push({start,end,a,b,point,score:mandatory?Infinity:score});
+  }
   for(const [i,k] of knots.entries()){
     const next=knots[i+1];
     require(k&&Object.keys(k).every(v=>['frame','sourceFrame','curve'].includes(v))&&Number.isSafeInteger(k.frame)&&
@@ -64,14 +79,15 @@ export function compileRamp(knots,duration,span){
     const [a,b,c,e]=shape;
     require(a>0&&c<1&&c>a&&[b/a,(e-b)/(c-a),(1-e)/(1-c)].every(r=>validSlope(r*v)),'曲线速度范围为 0.125–8 倍。');
     if(Math.abs(a-b)<1e-11&&Math.abs(c-e)<1e-11)continue;
-    // Minimum duration limits the number of short audio time-stretch starts.
-    // 32 evenly distributed samples plus up to nine mandatory intervals.
-    const count=Math.max(1,Math.min(Math.floor(d/3),Math.round(32*d/duration)));
-    for(let j=1;j<count;j++){
-      const frame=k.frame+Math.round(j*d/count);
-      sampled.push({frame,sourceFrame:authoredDistance(k,next,frame)});
-    }
+    consider(k,next,k,next,true);
   }
+  while(candidates.length&&sampled.length<64){
+    candidates.sort((a,b)=>a.score-b.score);
+    const {start,end,a,b,point}=candidates.pop();
+    sampled.push(point);
+    consider(start,end,a,point);consider(start,end,point,b);
+  }
+  sampled.sort((a,b)=>a.frame-b.frame);
   return sampled;
 }
 export function moveKnot(knots,index,x,y){
@@ -93,8 +109,9 @@ export function moveKnot(knots,index,x,y){
     left.curve=[x1,lerp(x1,y1,clamp(f,0,1)),x2,lerp(x2,y2,clamp(f,0,1))];
   }
 }
-export function addKnot(knots,frame){
-  if(knots.length>=10||!Number.isInteger(frame)||frame<=0||frame>=knots.at(-1).frame||knots.some(k=>k.frame===frame))return -1;
+export function addKnot(knots,frame){return knots.length>=10?-1:subdivide(knots,frame);}
+function subdivide(knots,frame){
+  if(!Number.isInteger(frame)||frame<=0||frame>=knots.at(-1).frame||knots.some(k=>k.frame===frame))return -1;
   const i=knots.findIndex(k=>k.frame>frame);
   const a=knots[i-1],b=knots[i],x=(frame-a.frame)/(b.frame-a.frame);
   const [x1,y1,x2,y2]=a.curve;
@@ -114,4 +131,22 @@ export function addKnot(knots,frame){
   a.curve=[h[0],k[0],h[1],k[1]];
   knots.splice(i,0,{frame,sourceFrame:lerp(a.sourceFrame,b.sourceFrame,k[2]),curve:[h[3],k[3],h[4],k[4]]});
   return i;
+}
+
+// An automatic split may cut exactly between two baked samples. Keep the
+// original tangent directions and pin each retained knot to the actual
+// clock. If a sampled edge is at the speed limit, flatten only what is needed.
+export function cutKnots(original,first,duration,source){
+  const list=structuredClone(original),end=first+duration;
+  subdivide(list,end);subdivide(list,first);
+  const knots=list.filter(k=>k.frame>=first&&k.frame<=end).map(k=>({...k,frame:k.frame-first,sourceFrame:source(k.frame-first)}));
+  delete knots.at(-1).curve;
+  for(let i=0;i<knots.length-1;i++){
+    const k=knots[i],speed=rate(k,knots[i+1]),[x1,y1,x2,y2]=k.curve;
+    if(!(x1>0&&x1<x2&&x2<1)){k.curve=[...straight];continue;}
+    const slopes=[y1/x1,(y2-y1)/(x2-x1),(1-y2)/(1-x2)];
+    const blend=clamp(slopes.reduce((limit,s)=>s>1?Math.min(limit,(high/speed-1)/(s-1)):s<1?Math.min(limit,(1-low/speed)/(1-s)):limit,1),0,1);
+    k.curve=[x1,lerp(x1,y1,blend),x2,lerp(x2,y2,blend)];
+  }
+  return knots;
 }

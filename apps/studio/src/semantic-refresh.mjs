@@ -1,3 +1,4 @@
+import {sourceAt,localAtSource} from '../www/clip-automation.js';
 import { createHash } from 'node:crypto';
 import { projectSourceRegion, validRegion } from './visual-steps.mjs';
 import { sceneChange } from './motion-windows.mjs';
@@ -7,8 +8,8 @@ import { visibleWindows } from './framing.mjs';
 const active = (c) => !c.hidden && c.enabled !== false;
 const hash = (b) => createHash('sha256').update(b).digest('hex');
 const inWindow = (f, w) => w.from <= f && f <= w.to;
-const origin = (c, f, fps) => ((c.sourceIn || 0) + (f - c.start) * (c.speed || 1)) / fps;
-const atSource = (c, sec, fps) => c.start + (sec * fps - (c.sourceIn || 0)) / (c.speed || 1);
+const origin = (c, f, fps) => sourceAt(c,f-c.start) / fps;
+const atSource = (c, sec, fps) => c.start + localAtSource(c,sec*fps);
 const positive = (c) => Number.isFinite(c.speed ?? 1) && (c.speed ?? 1) > 0;
 function shots(p) {
   const assets = new Map(p.assets.map((a) => [a.id, a]));

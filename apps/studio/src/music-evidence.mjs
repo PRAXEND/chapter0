@@ -1,3 +1,4 @@
+import {sourceAt} from '../www/clip-automation.js';
 // Independent final-mix samples. Nuisance stems (speech, original sound, effects)
 // are removed from both the candidate and the expected bed before comparison.
 const sampleRate=4000;
@@ -93,7 +94,7 @@ export async function measureMusicMix(project,beds,{readPcm,verifiedHash,videoPa
     if(!asset?.path||!asset.sha256||!await verifiedHash(asset))return null;
     // Retimed audio uses pitch-preserving overlap/add. A simple dry-file seek
     // cannot reproduce that phase. Report the uncertainty when a retimed layer overlaps.
-    if((clip.speed??1)!==1)return null;
+    if(clip.timeMap||(clip.speed??1)!==1)return null;
     const at=((clip.sourceIn||0)+fromFrame-clip.start)/fps,length=(toFrame-fromFrame)/fps;
     const key=JSON.stringify([asset.path,at,length]);
     if(!matches.has(key))matches.set(key,readPcm(asset.path,at,length));
@@ -103,8 +104,8 @@ export async function measureMusicMix(project,beds,{readPcm,verifiedHash,videoPa
     if(signal?.aborted)throw signal.reason;
     const bed=target[0],hash=assets.get(bed.assetId)?.sha256;
     const record={fromFrame,toFrame,assetId:bed.assetId,clipId:bed.id,sourceHash:hash||null,
-      sourceStart:((bed.sourceIn||0)+(fromFrame-bed.start)*(bed.speed??1))/fps,
-      sourceEnd:((bed.sourceIn||0)+(toFrame-bed.start)*(bed.speed??1))/fps};
+      sourceStart:sourceAt(bed,fromFrame-bed.start)/fps,
+      sourceEnd:sourceAt(bed,toFrame-bed.start)/fps};
     try {
       if(!hasMix)Object.assign(record,{status:'absent',reason:'no-audio-stream'});
       else if(target.length!==1)Object.assign(record,{status:'unverified',reason:'overlapping-beds'});

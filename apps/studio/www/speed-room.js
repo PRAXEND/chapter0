@@ -1,6 +1,7 @@
 import {sheet} from './track-panel.js';
 import {draftSurface} from './frame-tools.js';
-import {curveEdit,sourceAt,timeKeys,validateTimeMap} from './clip-automation.js';
+import {wavePainter} from './desk.js';
+import {canRemap,curveEdit,editableRamp,sourceAt,timeKeys,validateTimeMap} from './clip-automation.js';
 import {addKnot,moveKnot,clamp,fitHandle,presetEase,eases,straight} from './retime.js';
 
 const num=n=>Number(n.toFixed(3));
@@ -9,14 +10,21 @@ const button=(key,label)=>`<button type="button" data-ramp="${key}">${label}</bu
 const x0=24,y0=16,w=592,h=275;
 export function speedRoom({p,view,commit,signal},c,format){
   const asset=p.assets.find(a=>a.id===c?.assetId);
-  if(!c||c.track!=='video'||asset?.kind!=='video'||c.duration<6||c.hidden||c.enabled===false)
-    throw Error('请先选择一段至少 6 帧的可见录像。');
+  if(!canRemap(c,asset)||c.duration<6||c.hidden||c.enabled===false)
+    throw Error('请先选择一段至少 6 帧的可用录像或声音。');
+  const video=c.track==='video',listen=asset.hasAudio&&!c.muted&&(c.gain??1)>0;
+  let playback,request,link;
+  function silence(){
+    request?.abort();request=null;
+    if(playback){playback.pause();playback.removeAttribute('src');playback.load();playback=null;}
+    if(link){URL.revokeObjectURL(link);link=null;}
+  }
   const {duration}=c,original=timeKeys(c),span=original.at(-1).sourceFrame;
   let knots,section,local=clamp(view.frame-c.start,0,duration-1),dirty=false,drag,surface;
   const replacing=original.length>10&&!c.timeMap?.ramp;
   function reset(){
     const start=replacing?[original[0],original.at(-1)]:original;
-    knots=c.timeMap?.ramp?structuredClone(c.timeMap.ramp):start.map((pt,i)=>i<start.length-1?{...pt,curve:[...straight]}:pt);
+    knots=c.timeMap?.ramp?editableRamp(c):start.map((pt,i)=>i<start.length-1?{...pt,curve:[...straight]}:pt);
     section=clamp(knots.findLastIndex(k=>k.frame<=local),0,knots.length-2);
     dirty=false;
   }
@@ -28,7 +36,7 @@ export function speedRoom({p,view,commit,signal},c,format){
       <p class="help" data-summary></p>
     </div>
     <aside class="ramp-side">
-      <div class="ramp-frame"><img alt="变速后合成帧" draggable="false"><small></small></div>
+      <div class="ramp-frame">${video?'<img alt="变速后合成帧" draggable="false">':'<canvas width="800" height="128" aria-label="变速后波形"></canvas><i></i>'}<small></small></div>
       <input type="range" min="0" max="${duration-1}" value="${local}" step="1" name="cursor" aria-label="变速预览帧">
       <div class="hrow space"><output data-time></output><small data-sample></small></div>
       <div class="draw-row"><label>调整区间<select name="section"></select></label>${button('add','在此分段')}${button('remove','合并下段')}</div>
@@ -38,14 +46,39 @@ export function speedRoom({p,view,commit,signal},c,format){
       <div class="draw-row">${button('flat','整段匀速')}${button('restore','还原')}</div>
     </aside></div>`;
   const d=sheet({title:'变速曲线',signal,content,confirm:'应用时间曲线',
+    extra:listen?'<button type="button" data-hear title="试听光标附近最多 6 秒，使用当前曲线和片段的原声效果">试听变速</button><small data-hearing role="status"></small>':'',
     submit:()=>dirty&&commit([{op:'time-map',id:c.id,ramp:knots}],p.revision),
     init:f=>{
       const q=s=>f.querySelector(s),btn=k=>q('[data-ramp="'+k+'"]'),graph=q('.ramp-graph'),entries=f.elements;
       const x=k=>x0+k.frame/duration*w,y=k=>y0+h-k.sourceFrame/span*h;
       const dot=(a,b,index=0,r=5)=>`<circle data-node="${index}" r="${r}" cx="${a}" cy="${b}"/>`;
       const from=idx=>knots[idx],length=()=>knots.length-1;
-      surface=draftSurface({p,clip:c,signal,frame:c.start,image:q('.ramp-frame img'),status:q('.ramp-frame small')});
+      const hear=q('[data-hear]'),feedback=q('[data-hearing]');
+      const waveform=!video&&wavePainter(q('.ramp-frame canvas'),'/api/projects/'+encodeURIComponent(p.id)+'/assets/'+encodeURIComponent(asset.id)+'/waveform',asset,p.profile.fps);
+      if(video)surface=draftSurface({p,clip:c,signal,frame:c.start,image:q('.ramp-frame img'),status:q('.ramp-frame small')});
+      function stop(message=''){
+        silence();if(hear){hear.textContent='试听变速';feedback.textContent=message;}
+      }
+      if(hear)hear.onclick=async()=>{
+        if(request||playback){stop();return;}
+        const req=request=new AbortController(),fps=p.profile.fps;
+        const first=clamp(local-3*fps,0,Math.max(0,duration-6*fps)),end=Math.min(duration,first+6*fps);
+        feedback.textContent='正在生成试听…';hear.textContent='停止';
+        try{
+          const response=await fetch('/api/projects/'+encodeURIComponent(p.id)+'/rhythm',{method:'POST',signal:req.signal,
+            headers:{'Content-Type':'application/json'},body:JSON.stringify({clipId:c.id,baseRevision:p.revision,
+            listen:[[first,end]],...dirty&&{ramp:knots}})});
+          if(!response.ok)throw Error((await response.json()).error||'无法试听。');
+          const blob=await response.blob();
+          if(req!==request||!f.isConnected)return;
+          playback=new Audio(link=URL.createObjectURL(blob));
+          playback.onended=()=>{if(req===request)stop();};
+          feedback.textContent=format(c.start+first)+' – '+format(c.start+end-1);
+          await playback.play();
+        }catch(e){if(req===request)stop(e.message);}
+      };
       function draw(render=true){
+        stop();
         const ramp=dirty?structuredClone(knots):null;
         const change=dirty?curveEdit(c,ramp):{};
         const draft={...c,...change};
@@ -59,7 +92,7 @@ export function speedRoom({p,view,commit,signal},c,format){
           const l=from(i),r=from(i+1),dx=x(r)-x(l),dy=y(r)-y(l);
           const [ax,ay,bx,by]=l.curve.map((t,j)=>j%2?y(l)+t*dy:x(l)+t*dx);
           lines+=`<path data-segment="${i}" class="ramp-path${i===section?' focus':''}" d="M${x(l)} ${y(l)} C${ax} ${ay} ${bx} ${by} ${x(r)} ${y(r)}"/>`;
-          if(i===section)handles=`<path class="tangent" d="M${x(l)} ${y(l)}L${ax} ${ay} M${x(r)} ${y(r)}L${bx} ${by}"/>
+          if(i===section&&r.frame-l.frame>1)handles=`<path class="tangent" d="M${x(l)} ${y(l)}L${ax} ${ay} M${x(r)} ${y(r)}L${bx} ${by}"/>
             ${dot(ax,ay,-1,7)}${dot(bx,by,-2,7)}`;
           nodes+=dot(x(l),y(l),i);
         }
@@ -86,7 +119,15 @@ export function speedRoom({p,view,commit,signal},c,format){
         btn('remove').disabled=section>=knots.length-2;
         btn('add').disabled=knots.length>=10||knots.some(k=>k.frame===local);
         q('button.primary').disabled=!dirty;
-        if(render)surface.show({frame:c.start+local,...dirty&&{ramp}},120);
+        const count=b.frame-a.frame;
+        for(const k of ['t0','t1','t2','t3'])entries[k].disabled=count<2;
+        for(const k of Object.keys(eases))btn(k).disabled=count<2||count===2&&['rush','ease'].includes(k);
+        if(count<2)q('[data-summary]').textContent='当前段只有一帧，无法放入额外的变速采样。请移动节点或合并相邻区间。';
+        if(!video){
+          waveform(draft);
+          q('.ramp-frame i').style.left=100*local/duration+'%';
+          q('.ramp-frame small').textContent=listen?'片段波形':'已静音';
+        }else if(render)surface.show({frame:c.start+local,...dirty&&{ramp}},120);
       }
       function knob(i,x,y){
         const a=from(section),b=from(section+1);
@@ -154,5 +195,5 @@ export function speedRoom({p,view,commit,signal},c,format){
       };
       draw();
     }});
-  d.addEventListener('close',()=>surface.dispose(),{once:true});
+  d.addEventListener('close',()=>{surface?.dispose();silence();},{once:true});
 }

@@ -1,6 +1,6 @@
 import {laneOf} from '../www/tracks.js';
 import {sectionAudio} from '../www/adjustments.js';
-import {timeSection,setTimeMap,curveEdit,sourceAt,remapFocus,focusKeys,framingFor} from '../www/clip-automation.js';
+import {canRemap,timeSection,setTimeMap,curveEdit,sourceAt,remapFocus,focusKeys,framingFor} from '../www/clip-automation.js';
 import {splitGraphicKeys} from './graphic-keys.mjs';
 import {transitionEnvelope,validFraming} from './framing.mjs';
 
@@ -8,7 +8,7 @@ import {sectionEnvelope,rateEnvelope} from '../www/envelopes.js';
 const fail=(message,status=422)=>{throw Object.assign(new Error(message),{status});};
 const end=c=>c.start+c.duration;
 const mediaTracks=new Set(['video','music','narration']);
-const mediaClip=(clip,project)=>mediaTracks.has(clip.track)&&project.assets.find(a=>a.id===clip.assetId&&a.kind!=='image');
+const mediaClip=(clip,project)=>mediaTracks.has(clip.track)&&project.assets?.find(a=>a.id===clip.assetId&&a.kind!=='image');
 const nearZero=n=>Math.abs(n)<1e-8?0:n;
 
 // A retained section of a retimed source must sample the same fps/atempo stream.
@@ -49,7 +49,7 @@ function croppedEffects(effects,from,to) {
 }
 
 // Local bounds may extend outside the previous trim, but only within the underlying source.
-function section(clip,from,to,project) {
+export function section(clip,from,to,project) {
   const changes={duration:to-from};
   if(clip.envelope)changes.envelope=sectionEnvelope(clip,from);
   if(clip.audioAdjust)changes.audioAdjust=sectionAudio(clip,from,to-from);
@@ -150,7 +150,7 @@ export function* timelineCommands(commands,project) {
     }
     if(clip.motion)fail('原版 JSX 组件使用独立动画时钟，出场、退场和音效都跟随完整片段。可移动整个组件，或在组件参数中调整出场帧。');
     if(cmd.op==='time-map'){
-      if(clip.track!=='video'||mediaClip(clip,project)?.kind!=='video')fail('时间曲线需要录像素材。');
+      if(!canRemap(clip,mediaClip(clip,project)))fail('时间曲线需要录像或声音素材。');
       if(cmd.ramp!==undefined){
         if(cmd.points!==undefined)fail('手柄与分段锚点只能选择一种变速输入。');
         yield {op:'update',id:clip.id,changes:curveEdit(clip,cmd.ramp)};

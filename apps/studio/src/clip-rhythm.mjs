@@ -4,6 +4,7 @@ import path from 'node:path';
 import {renderSoundFile} from './media.mjs';
 import {ffBase,run,requiredTool,scratch,inputArgs} from './media-runtime.mjs';
 import {fault} from './project.mjs';
+import {curveEdit,validateTimeMap} from '../www/clip-automation.js';
 import {audioRole} from '../www/tracks.js';
 
 // 10 ms stereo windows. Do not downmix opposite-phase channels into silence.
@@ -32,16 +33,23 @@ async function levels(file,signal){
 
 // A private audition uses clip effects and source timing, before track/master
 // processing. Only the chosen clip can contribute, even under overlapping audio.
-export async function analyzeRhythm(p,directory,{baseRevision,clipId,listen},signal){
+export async function analyzeRhythm(p,directory,{baseRevision,clipId,listen,ramp},signal){
   if(baseRevision!==p.revision)throw fault('工程已更新，请重新选择声音片段。',409);
-  const c=p.timeline.clips.find(k=>k.id===clipId);
+  let c=p.timeline.clips.find(k=>k.id===clipId);
   if(!c||!audioRole(c.track)||c.soundBinding||c.enabled===false||c.hidden||c.muted||(c.gain??1)<=0||
     !p.assets.some(a=>a.id===c.assetId&&a.hasAudio))throw fault('请选择含有可播放声音的片段。',422);
   const {fps}=p.profile;
-  if(c.duration>fps*1800)throw fault('一次可分析 30 分钟的音频，请先分割较长的片段。',422);
+  if(!listen&&c.duration>fps*1800)throw fault('一次可分析 30 分钟的音频，请先分割较长的片段。',422);
   if(listen!==undefined&&(!Array.isArray(listen)||!listen.length||listen.length>2||listen.some((v,i)=>
     !Array.isArray(v)||v.length!==2||!v.every(Number.isSafeInteger)||v[0]<(i?listen[0][1]:0)||
     v[1]<=v[0]||v[1]>c.duration||v[1]-v[0]>6*fps)))throw fault('试听区间不在片段内或过长。',422);
+  if(ramp!==undefined){
+    if(!listen)throw fault('调整速度后请指定试听区间。',422);
+    try{
+      c={...c,...curveEdit(c,ramp)};
+      validateTimeMap(c,p.assets.find(a=>a.id===c.assetId),fps);
+    }catch(error){throw fault(error.message,422);}
+  }
   const project={...p,style:null,timeline:{clips:[{...c,laneId:c.track}]}};
   return scratch(directory,async dir=>{
     const tool=await requiredTool('ffmpeg');

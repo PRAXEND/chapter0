@@ -4,13 +4,15 @@ import os from 'node:os';
 import path from 'node:path';
 import {readFile,mkdtemp,rm} from 'node:fs/promises';
 import {execFileSync} from 'node:child_process';
+import {separateAudio} from '../www/desk.js';
+import {analyzeRhythm} from '../src/clip-rhythm.mjs';
 import {retimeAudio} from '../src/retime-audio.mjs';
 import {deriveClip} from '../src/derived-media.mjs';
 import {createStore} from '../src/project.mjs';
 import {probeMedia,renderSoundFile,renderProjectFrame,renderProject} from '../src/media.mjs';
 import {requiredTool,ffBase} from '../src/media-runtime.mjs';
 import {addKnot,compileRamp,eases,presetEase,moveKnot,fitHandle,authoredDistance} from '../www/retime.js';
-import {curveEdit,localAtSource,sourceAt,validateTimeMap,timeSection} from '../www/clip-automation.js';
+import {curveEdit,localAtSource,sourceAt,validateTimeMap,timeSection,editableRamp} from '../www/clip-automation.js';
 
 const two=(mode,n,speed)=>[{frame:0,sourceFrame:0,curve:presetEase(mode,speed)},{frame:n,sourceFrame:n*speed}];
 test('cubic remapping subdivides without changing its shape and bounds all sampled and trimmed speeds',()=>{
@@ -50,12 +52,28 @@ test('time handles survive opening and undo, with sample coverage and aligned dr
   assert.throws(()=>op({op:'update',id:'a',changes:{timeMap:{...c.timeMap,ramp:two('fall',96,1)}}}),/变速手柄/);
   const pair=op({op:'split',id:'a',newId:'b',atFrame:35});
   for(const k of pair.timeline.clips)for(let t=0;t<k.duration;t++)assert.ok(Math.abs(sourceAt(k,t)-sourceAt(c,k.start+t))<1e-6);
+  for(const part of pair.timeline.clips){
+    const controls=editableRamp(part);
+    assert.ok(controls.length===2&&controls[0].curve.length===4);
+    validateTimeMap({...part,...curveEdit(part,controls)},asset,24);
+  }
   const back=store.undo(id,pair.revision);
   assert.deepEqual(back.timeline,next.timeline);
   const output=path.join(root,'test.wav');
   await renderSoundFile(back,{directory:root,output,laneId:'video'});
   const pcm=ff('-i',output,'-ac','1','-ar','48000','-f','s16le','-');
   assert.equal(pcm.length,4*48000*2);
+  const separate=op(...separateAudio(c,asset));
+  const detached=separate.timeline.clips.find(k=>k.track==='narration');
+  assert.deepEqual(detached.timeMap,c.timeMap);
+  const isolated=path.join(root,'solo.wav');
+  await renderSoundFile(separate,{directory:root,output:isolated,laneId:'narration'});
+  assert.ok(pcm.equals(ff('-i',isolated,'-ac','1','-ar','48000','-f','s16le','-')));
+  const fall=two('fall',96,1),params={clipId:detached.id,baseRevision:separate.revision,ramp:fall,listen:[[11,63]]};
+  const sample=await analyzeRhythm(separate,root,params);
+  const sound=op({op:'time-map',id:detached.id,ramp:fall});
+  assert.deepEqual(await analyzeRhythm(sound,root,{...params,baseRevision:sound.revision,ramp:undefined}),sample);
+  store.undo(id,store.undo(id,sound.revision).revision);
   const comparisons=[[pair,0,96],[pair,30,54],[back,19,40]];
   for(const [snapshot,fromFrame,toFrame] of comparisons){
     const other=path.join(root,'cut-'+fromFrame+'.wav');
@@ -128,4 +146,17 @@ test('both stereo channels, short slow tails, nonzero offsets and reverse share 
   assert.ok(peak>.45&&peak<.55);
   const controller=new AbortController();controller.abort();
   await assert.rejects(decode(clip,{signal:controller.signal}),{name:'AbortError'});
+});
+
+test('short non-linear handle intervals in long clips always contribute to the rendered clock',()=>{
+  for(const mode of ['rise','fall','rush','ease']){
+    const k=[...two(mode,60,1)];
+    k[1].curve=presetEase('linear',1);k.push({frame:1800,sourceFrame:1800});
+    const points=compileRamp(k,1800,1800);
+    assert.ok(points.length>3&&points.length<=64);
+    const c={timeMap:{points}};
+    let max=0;
+    for(let t=0;t<=60;t++)max=Math.max(max,Math.abs(sourceAt(c,t)-authoredDistance(...k.slice(0,2),t)));
+    assert.ok(max<.13,mode+' source clock error '+max);
+  }
 });

@@ -1,4 +1,4 @@
-import {compileRamp} from './retime.js';
+import {compileRamp,cutKnots} from './retime.js';
 // All positions are relative output frames. Source distances use the project's frame unit.
 const epsilon=1e-7;
 const check=(ok,message)=>{if(!ok)throw Object.assign(Error(message),{status:422});};
@@ -38,10 +38,15 @@ export function timeKeys(clip){
   const frames=[0,...clip.timeMap.points.map(p=>p.frame-offset).filter(f=>f>0&&f<clip.duration),clip.duration];
   return frames.map(frame=>({frame,sourceFrame:clean(sourceAt(clip,frame)-base)}));
 }
+export function canRemap(clip,asset){
+  if(!clip||clip.soundBinding)return false;
+  if(clip.track==='video')return asset?.kind==='video';
+  return ['music','narration'].includes(clip.track)&&!!asset?.hasAudio&&asset.kind!=='image';
+}
 export function validateTimeMap(clip,asset,fps){
   if(clip.timeMap==null)return;
   const {points,offsetFrames=0}=clip.timeMap;
-  check(Object.keys(clip.timeMap).every(k=>['points','offsetFrames','ramp'].includes(k))&&clip.track==='video'&&asset?.kind==='video'&&!clip.sampleWindow,'时间曲线适用于录像，使用独立的原片采样时钟。');
+  check(Object.keys(clip.timeMap).every(k=>['points','offsetFrames','ramp','rampOffset'].includes(k))&&canRemap(clip,asset)&&!clip.sampleWindow,'时间曲线适用于录像或声音，使用独立的原片采样时钟。');
   check(Array.isArray(points)&&points.length>=2&&points.length<=256,'曲线保存的源区间无效或超出 256 个历史锚点。');
   check(points.filter(p=>p?.frame>offsetFrames&&p.frame<offsetFrames+clip.duration).length<=62,'可见曲线最多有 64 个锚点。');
   for(const [i,p] of points.entries()){
@@ -53,11 +58,16 @@ export function validateTimeMap(clip,asset,fps){
   }
   check(Number.isSafeInteger(offsetFrames)&&offsetFrames>=0&&offsetFrames+clip.duration<=points.at(-1).frame,'片段超出时间曲线的可见区间。');
   if(clip.timeMap.ramp!==undefined){
-    const active=timeKeys(clip);
-    const projected=compileRamp(clip.timeMap.ramp,clip.duration,active.at(-1).sourceFrame);
-    check(projected.length===active.length&&projected.every((pt,i)=>pt.frame===active[i].frame&&
-      Math.abs(pt.sourceFrame-active[i].sourceFrame)<epsilon*Math.max(1,active.at(-1).sourceFrame)),'变速手柄与实际采样时钟不一致。');
-  }
+    const {ramp,rampOffset=offsetFrames}=clip.timeMap;
+    const length=Array.isArray(ramp)?ramp.at(-1)?.frame:0;
+    check(Number.isSafeInteger(rampOffset)&&rampOffset>=0&&rampOffset<=offsetFrames&&Number.isSafeInteger(length)&&
+      rampOffset+length>=offsetFrames+clip.duration&&rampOffset+length<=points.at(-1).frame,'变速手柄时钟越界。');
+    const active=points.filter(pt=>pt.frame>=rampOffset&&pt.frame<=rampOffset+length);
+    const span=active.length?active.at(-1).sourceFrame-active[0].sourceFrame:0;
+    const projected=compileRamp(ramp,length,span);
+    check(projected.length===active.length&&projected.every((pt,i)=>pt.frame+rampOffset===active[i].frame&&
+      Math.abs(pt.sourceFrame+active[0].sourceFrame-active[i].sourceFrame)<epsilon*Math.max(1,span)),'变速手柄与实际采样时钟不一致。');
+  }else check(clip.timeMap.rampOffset===undefined,'变速手柄缺失。');
   const available=Math.ceil(asset.duration*fps)+1;
   const start=(clip.sourceIn??0)-sourceDistance(points,offsetFrames);
   check(start>=-epsilon&&start+points.at(-1).sourceFrame<=available+epsilon,'曲线超出原片的可用窗口。');
@@ -88,6 +98,12 @@ export function curveEdit(clip,ramp){
   change.timeMap.ramp=structuredClone(ramp);
   return change;
 }
+export function editableRamp(c){
+  const {ramp,offsetFrames=0,rampOffset=offsetFrames}=c.timeMap;
+  const first=offsetFrames-rampOffset;
+  if(!first&&ramp.at(-1).frame===c.duration)return structuredClone(ramp);
+  return cutKnots(ramp,first,c.duration,t=>sourceAt(c,t)-(c.sourceIn||0));
+}
 export function timeSection(clip,from,to){
   const curve=clip.timeMap,oldOffset=curve.offsetFrames??0;
   const first=oldOffset+from,last=oldOffset+to;
@@ -101,8 +117,12 @@ export function timeSection(clip,from,to){
   }
   const lastFrame=offsetFrames+to-from;
   if(lastFrame>points.at(-1).frame)points=[...points.slice(0,-1),{frame:lastFrame,sourceFrame:sourceDistance(points,lastFrame)}];
+  // Retain the original editable handles. Cutting changes only the
+  // visible portion of the sampled clock, never its audible phase.
+  const {ramp,rampOffset=oldOffset}=curve;
+  const control=ramp&&first>=rampOffset&&last<=rampOffset+ramp.at(-1).frame?{ramp,rampOffset}:{};
   return {sourceIn:clean(sourceAt(clip,from)),speed:(sourceDistance(curve.points,last)-sourceDistance(curve.points,first))/(to-from),
-    timeMap:{points,...(offsetFrames&&{offsetFrames})},sampleWindow:null};
+    timeMap:{points,...(offsetFrames&&{offsetFrames}),...control},sampleWindow:null};
 }
 
 // Each visible strip retains its whole authored segment as the fps/atempo decoding anchor.

@@ -246,6 +246,7 @@ export async function startStudio({root=defaultRoot(),port=0,legacyRoot,dependen
           try{
             const fn=action==='sync-angles'?alignAngles:action==='rhythm'?analyzeRhythm:measureAudio;
             const out=await fn(p,store.paths(id).cache,await readJson(req),controller.signal);
+            if(store.get(id).revision!==p.revision)throw fault('工程已更新，请重新读取。',409);
             if(!Buffer.isBuffer(out))return json(res,out);
             res.writeHead(200,{'Content-Type':'audio/wav','Cache-Control':'no-store'});
             return res.end(out);

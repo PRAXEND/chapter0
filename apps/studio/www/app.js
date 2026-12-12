@@ -681,6 +681,7 @@ function inspector(c){
   <div class="three">${[['起点（秒）','at',c.start/fps],['长度（秒）','len',c.duration/fps],['原片入点（秒）','in',(c.sourceIn||0)/fps],[c.timeMap?'改为固定速率（当前为时间曲线）':'速率','speed',c.speed??1],['音量','gain',c.gain??1]].filter((_,i)=>i<2||(i<4?timed:asset?.hasAudio)).map(([label,id,v])=>field(label,input('clip-'+id,Number(v.toFixed(4)),'number','step="any" min="0"'))).join('')}</div>
   ${c.cameraAngles&&video&&!c.timeMap&&(c.speed??1)===1?field('切换机位 · 保留同期声',select('clip-camera',c.cameraAngles.map((a,i)=>[a.id,(i+1)+' · '+assetName(a.id)]),c.assetId)):''}
   ${choices.length>1&&!c.soundBinding?field(canSwitchAudioTrack?'音频轨道':'所在轨道',select('clip-audio-track',choices.map(l=>[l.id,l.name+(l.locked?' · 已锁定':'')]),laneOf(c))):''}
+  ${['music','narration'].includes(c.track)&&!c.soundBinding&&asset?.hasAudio?`<div class="actions clip-special"><button type="button" class="clip-speed-graph">变速曲线与试听</button></div>`:''}
   ${c.track==='video'&&asset?.kind==='video'?`<div class="actions clip-special"><button type="button" class="clip-speed-graph">变速曲线</button>${btn('freeze','定格…','',c.id)}${btn('reverse','片段倒放','',c.id)}${asset.hasAudio?btn('detach','分离音频','',c.id):''}</div>`:''}
   <div class="actions">${!c.motion?btn('split-clip','在播放头处分割','',c.id):''}${c.assetId?btn('clip-source','查看原片区间','',c.id):''}${btn('remove','移除片段','',c.id)}${c.motion?btn('save-preview-cue','保存并预览落点','',c.id):''}</div>`)}
   ${section('picture',video?`<div class="plane-entry">
@@ -1304,7 +1305,14 @@ async function runAction(act,id){
     const v=el('source-preview');if(!v)throw Error('请打开视频素材。');await proj('/anchor',{baseRevision:p.revision,assetId:id,sourceFrame:Math.round(Math.max(0,v.currentTime-Number(v.dataset.origin||0))*frameRate()),label:val('event-label')});if(stillHere()&&dialogEpoch===nonce){dismiss();notice('已在原片登记动作帧');}return again();}
  case 'audition':{await runAction('settings-save');if(!stillHere())return;notice('正在本地生成试听');const a=await proj('/audition',{});if(!stillHere())return;display('音色试听',`<audio controls autoplay src="${aid(a.id)}"></audio>`);return;}
  case 'compose-music':{const prompt=val('music-prompt'),seconds=Number(val('music-length'));const reason=musicOrderReason(p,document,s.system,drafts);if(reason)throw Error(reason);const key=JSON.stringify([p.id,prompt,seconds]),requestId=paidRequests.get(key)||crypto.randomUUID();paidRequests.set(key,requestId);
-   try{await proj('/cloud-music',{requestId,prompt,seconds,expectedBudget:p.settings.cloudBudget});paidRequests.delete(key);}catch(e){if(e.status===400)paidRequests.delete(key);throw e;}notice('配乐已加入项目素材');return go(p.id,'assets');}
+   try{await proj('/cloud-music',{requestId,prompt,seconds,expectedBudget:p.settings.cloudBudget});paidRequests.delete(key);}catch(e){
+     // Discard an idempotency key only after a definitive provider refusal.
+     // A lost response, provider timeout or pending bill must keep its ID.
+     const receipt=await proj('/music-receipt/'+urlPart(requestId)).catch(()=>null);
+     if(receipt?.status==='rejected'||receipt?.status==='done')paidRequests.delete(key);
+     else if(!receipt&&e.status===400)paidRequests.delete(key);
+     throw e;
+   }notice('配乐已加入项目素材');return go(p.id,'assets');}
  case 'reconcile':{
     const receipt=await proj('/music-receipt/'+urlPart(id));
     if(receipt.status==='done'){notice('已按文件指纹找回这次生成的配乐。');return again();}

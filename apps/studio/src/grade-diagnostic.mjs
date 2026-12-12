@@ -31,7 +31,8 @@ export function gradeDiagnostic(project,id,frame,mode){
   }else{
     const {width,height}=viewportRect(c.viewport,profile);
     // Keep viewport and pixel aspect correction at the same input resolution.
-    profile.width=width;profile.height=height;
+    const scale=Math.min(Math.ceil(16/Math.min(width,height)),Math.floor(8192/Math.max(width,height)));
+    profile.width=Math.max(16,width*scale);profile.height=Math.max(16,height*scale);
     if(target.viewport)target.viewport={x:0,y:0,width:1,height:1};
     clips=[target];
   }

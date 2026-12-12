@@ -15,7 +15,7 @@ import {canvasRoom} from './canvas-room.js';
 import {graphicRoom} from './graphic-room.js';
 import {lanesOf,laneOf,groupsOf,activeClips,isLocked,targetLane,linkedIds,groupSelection,timelineRows,dropLane} from './tracks.js';
 import {laneHead,laneEditor,markerEditor,groupEditor} from './track-panel.js';
-import {icon,assetMime,editRange} from './desk.js';
+import {icon,assetMime,editRange,wavePainter} from './desk.js';
 import {sourceAt,localAtSource} from './clip-automation.js';
 // Project frames are the only timeline unit. Pixel geometry is local to the current gesture.
 const clamp=(value,min,max)=>Math.max(min,Math.min(max,value));
@@ -77,7 +77,7 @@ export function timelineView({record,root,p,view,title,seek,select,commit,action
   const selectedClips=()=>[...ids].map(id=>byId.get(id));
   const events=new AbortController(), listen=(node,type,fn,options={})=>node.addEventListener(type,fn,{...options,signal:events.signal});
   const guard=fn=>(...args)=>Promise.resolve().then(()=>fn(...args)).catch(report);
-  const context={p,view,commit,signal:events.signal};
+  const context={p,view,commit,select,signal:events.signal};
   const canAnimate=c=>!!(c&&!locked(c)&&!c.folded&&!c.motion&&!c.soundBinding&&(c.track==='video'||assets.get(c.assetId)?.hasAudio));
   function keypoints(c){
     if(!c.envelope||!canAnimate(c))return '';
@@ -198,9 +198,10 @@ export function timelineView({record,root,p,view,title,seek,select,commit,action
       }
     }else if(asset.hasAudio&&['music','narration'].includes(c.track)){
       if(box.firstChild)return;
-      const pic=document.createElement('img'),sourceLength=asset.duration*fps,window=c.duration*(c.speed||1);
-      pic.alt='';pic.loading='lazy';pic.draggable=false;pic.className='tl-wave';pic.src=endpoint+'/waveform';
-      pic.style.width=100*sourceLength/window+'%';pic.style.left=-100*(c.sourceIn||0)/window+'%';box.append(pic);
+      const pic=document.createElement('canvas');
+      pic.width=Math.min(2400,Math.max(160,Math.ceil(width*2)));pic.height=64;
+      pic.className='tl-wave';box.append(pic);
+      wavePainter(pic,endpoint+'/waveform',asset,fps)(c);
     }
   }
   function geometry(n,start,duration) {
@@ -461,7 +462,7 @@ export function timelineView({record,root,p,view,title,seek,select,commit,action
     if(buttons[id]?.disabled||dead)return;
     if(id==='speed-graph'){
       const c=byId.get(selected);
-      if(!c||locked(c))throw Error('请选择未锁定的录像。');
+      if(!c||locked(c))throw Error('请选择未锁定的录像或声音。');
       player()?.pause();return speedRoom(context,c,format);
     }
     if(id==='canvas'){

@@ -456,9 +456,8 @@ export async function prepareVisuals(deps, p, stage, extra, signal, policy) {
       const group = voice.speechGroup || voice.id;
       if (onsets.has(group)) continue;
       const bounds = p.speechAlignments?.[assets.get(voice.assetId)?.sha256]?.audible;
-      const sourceIn = voice.sourceIn || 0, speed = voice.speed || 1;
-      const first = Math.max(0, Math.ceil(((bounds?.start ?? 0) * fps - sourceIn) / speed));
-      const end = bounds ? Math.min(voice.duration, Math.ceil((bounds.end * fps - sourceIn) / speed)) : voice.duration;
+      const first = Math.max(0, Math.ceil(localAtSource(voice,(bounds?.start ?? 0)*fps)));
+      const end = bounds ? Math.min(voice.duration, Math.ceil(localAtSource(voice,bounds.end*fps))) : voice.duration;
       if (first < end) onsets.set(group, voice.start + Math.min(end - 1, first + Math.floor(fps * .25)));
     }
     const frames = [...onsets.values()];

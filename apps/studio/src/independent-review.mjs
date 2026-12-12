@@ -1,3 +1,4 @@
+import {sourceAt} from '../www/clip-automation.js';
 import { createHash } from 'node:crypto';
 import { mkdir, mkdtemp, readFile, rm } from 'node:fs/promises';
 import path from 'node:path';
@@ -126,7 +127,7 @@ export function finalSamplePlan(p, qa, style, duration) {
       if (!a?.sha256 || !c) continue;
       const len = m.toFrame - m.fromFrame,
         frames = [Math.round(m.fromFrame + len * 0.22), Math.round(m.fromFrame + len * 0.72)];
-      const times = frames.map((f) => ((c.sourceIn || 0) + (f - c.start) * (c.speed || 1)) / fps);
+      const times = frames.map((f) => sourceAt(c,f-c.start) / fps);
       if (frames[0] === frames[1] || times.some((t) => t < 0 || t >= a.duration)) continue;
       const candidateIds = frames.map(cut),
         sourceIds = times.map((t) => add('source', t, { assetId: a.id, assetHash: a.sha256 }));

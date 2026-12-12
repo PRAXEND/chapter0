@@ -1,3 +1,4 @@
+import {sourceAt} from '../www/clip-automation.js';
 import path from 'node:path';
 import {writeFile} from 'node:fs/promises';
 import {execFile} from 'node:child_process';
@@ -35,7 +36,7 @@ export async function makePublicationPackage(p,{videoPath,directory,media,signal
   for(const name of ['cover34','cover43']){
     const {frame,shot,ass,filter}=coverComposition(p,name);
     const asset=shot&&p.assets.find(a=>a.id===shot.assetId);
-    const cue=asset?.kind==='image'?0:shot?((shot.sourceIn||0)+(frame-shot.start)*(shot.speed||1))/p.profile.fps:frame/p.profile.fps;
+    const cue=asset?.kind==='image'?0:shot?sourceAt(shot,frame-shot.start)/p.profile.fps:frame/p.profile.fps;
     const stem=path.join(directory,name+'-frame.png');
     await media.frameAt(asset?.path||videoPath,cue,stem,{signal});
     await writeFile(path.join(directory,name+'.ass'),ass);
