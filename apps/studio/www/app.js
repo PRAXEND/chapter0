@@ -24,7 +24,7 @@ function clearTrial(){
 function previewChanges(){
   clearTrial();
   const p=s.p,c=p?.timeline.clips.find(c=>c.id===s.clip),frame=playhead();
-  if(c?.track!=='video'||isLocked(p,c)||frame<c.start||frame>=c.start+c.duration||transport?.playing)return;
+  if(c?.track!=='video'&&!c?.adjustment||isLocked(p,c)||frame<c.start||frame>=c.start+c.duration||transport?.playing)return;
   const diff=readAdjustments(c,k=>drafts.changed(el(k)));
   if(!diff.pictureAdjust&&diff.layer==null)return;
   const screen=el('player').closest('.screen');
@@ -294,7 +294,7 @@ function draw(){
   showPendingCreation();mounted();
 }
 const componentById=id=>s.components?.find(c=>c.id===id);
-function clipTitle(c){const a=s.p?.assets.find(a=>a.id===c.assetId);return componentById(c.motion?.componentId)?.name||c.text||(c.track==='narration'&&a?.source?.text)||(c.shape==='outline'?'证据指示框':c.shape==='polygon'?'矢量轮廓':'')||assetName(c.assetId)||tracks[c.track];}
+function clipTitle(c){if(c.adjustment)return c.mask?'局部调节层':'画面调节层';const a=s.p?.assets.find(a=>a.id===c.assetId);return componentById(c.motion?.componentId)?.name||c.text||(c.track==='narration'&&a?.source?.text)||(c.shape==='outline'?'证据指示框':c.shape==='polygon'?'矢量轮廓':'')||assetName(c.assetId)||tracks[c.track];}
 function cutLabel(job) {
   if(job?.cutRole==='first')return 'Codex 首版';
   if(job?.cutRole==='self-review')return job.creativeResult?.changed===false?'Codex 回看版（保留原剪）':'Codex 回看版';
@@ -364,7 +364,7 @@ function viewportFields(c){
 }
 function mountAdvanced(p,clip){
   advanced?.dispose();advanced=null;
-  if(!clip||isLocked(p,clip))return;
+  if(!clip||clip.adjustment||isLocked(p,clip))return;
   advanced=mountClipInspector({element:el('clip-automation'),project:p,clip,frame:playhead(),
     commit:commands=>{if(s.p?.id!==p.id||s.clip!==clip.id)throw Error('选区已改变，请重新选择要编辑的片段。');return edit(commands,JSON.stringify(s.p.timeline.clips.find(c=>c.id===clip.id))===JSON.stringify(clip)?s.p.revision:p.revision);},
     seek:frame=>transport?.seek(frame),getFrameSurface:f=>transport?.currentImage(f)});
@@ -442,7 +442,7 @@ function monitorPreferences(p){
   unbindMonitor=bindMonitorTools(el('project-monitor'),p,api,e=>notice(e.message),()=>{
     if(s.p?.id!==p.id||s.tab!=='edit')return;
     if(displayOptions().preview!=='proxy')changeDisplay({preview:'proxy'});else draw();
-  });
+  },editorView,()=>transport);
 }
 function bindMonitor(){
   monitorPreferences(s.p);
@@ -452,6 +452,7 @@ function bindMonitor(){
   range.oninput=safeAction(()=>transport.seek(Number(range.value),{scrub:true}));
   range.onchange=safeAction(()=>transport.seek(Number(range.value)));
   monitor.onkeydown=e=>{
+    if(el('viewer-menu')?.matches(':popover-open')){e.stopPropagation();return;}
     if(!monitor.classList.contains('expanded'))return;
     e.stopPropagation();
     if(e.key==='Escape'){e.preventDefault();expandMonitor(false);}
@@ -476,11 +477,11 @@ function drawEdit(){
   editorView.selected=s.clip;
   el('view').innerHTML=`<div class="edit-layout workspace">
   <aside class="media-bin glass" aria-label="工程素材">
-  <div class="bin-head"><h2>素材 <small id="media-count"></small></h2><button type="button" id="camera-switch" aria-label="多机位剪辑">${icon("cameras")}</button><button type="button" class="open-library" title="分箱、收藏与素材重连" aria-label="素材管理">${icon('assets')}</button><label class="import-pick">${icon('plus')}导入${fileInput('asset-upload')}</label></div>
+  <div class="bin-head"><h2>素材 <small id="media-count"></small></h2><button type="button" id="camera-switch" aria-label="多机位剪辑">${icon("cameras")}</button><button type="button" class="open-library" title="分箱、收藏与素材重连" aria-label="素材管理">${icon('assets')}</button><label class="import-pick" title="导入素材">${icon('plus')}<span>导入</span>${fileInput('asset-upload')}</label></div>
   <div class="bin-search">${icon('search')}<input type="search" id="media-query" placeholder="搜索素材" aria-label="搜索工程素材">
   ${select('media-filter',[['','全部'],['video','视频'],['image','图片'],['audio','音频']],'','筛选素材类型')}</div>
   <div id="media-list"></div>
-  <div class="add-row">${btn('insert-caption','字幕')}<button type="button" class="open-captions" title="批量编辑字幕、查找替换、合并与断句">字幕表</button><label class="import-pick" title="导入 SRT、VTT、ASS 或 SSA">导入字幕<input id="subtitle-import" type="file" accept=".srt,.vtt,.ass,.ssa"></label></div>
+  <div class="add-row">${btn('insert-caption','字幕')}<button type="button" class="open-captions" title="批量编辑字幕、查找替换、合并与断句">字幕表</button><label class="import-pick" title="导入 SRT、VTT、ASS 或 SSA">导入<span>字幕</span><input id="subtitle-import" type="file" accept=".srt,.vtt,.ass,.ssa"></label>${btn('insert-adjustment','调节层')}</div>
   <div class="placement"><label for="placement">放入方式</label>${select('placement',[['overlay','叠加'],['insert','插入并后移同轨'],['insertAll','插入并后移全轨'],['overwrite','覆盖同轨']],editorView.placement||'overlay')}</div>
   <div class="insert-tools">${insertTools(p)}</div></aside>
   <div class="monitor" id="project-monitor" role="region" aria-label="工程预览"><div class="monitor-viewport"><div class="screen"><video id="player" playsinline preload="metadata"></video>
@@ -615,30 +616,32 @@ function inspector(c){
   const fps=frameRate(),asset=s.p.assets.find(a=>a.id===c.assetId),timed=asset&&asset.kind!=='image';
   const canSwitchAudioTrack=['narration','music'].includes(c.track)&&!c.soundBinding&&!c.speechGroup;
   const choices=lanesOf(s.p).filter(l=>l.role===c.track||canSwitchAudioTrack&&['music','narration'].includes(l.role));
-  const video=c.track==='video',text=!c.motion&&['caption','graphic'].includes(c.track),sound=asset?.hasAudio;
-  const modes=[['time','基础'],...(video?[['picture','画面'],['color','调色']]:[]),...(sound?[['audio','声音']]:[]),...(text?[['text','样式']]:[]),
+  const video=c.track==='video',text=!c.motion&&!c.adjustment&&['caption','graphic'].includes(c.track),sound=asset?.hasAudio;
+  const modes=[['time','基础'],...(video?[['picture','画面'],['color','调色']]:c.adjustment?[['color','调色']]:[]),...(sound?[['audio','声音']]:[]),...(text?[['text','样式']]:[]),
     ...(video||text&&!(c.track==='caption'&&s.p.settings?.captionDisplay==='sidecar')?[['motion','动画']]:[])];
   const active=modes.some(([key])=>editorView?.propertyPages?.[c.track]===key)?editorView.propertyPages[c.track]:'time';
   const section=(key,content)=>content?`<div data-property-section="${key}" ${active===key?'':'hidden'}>${content}</div>`:'';
   const shortcut=(type,label,title,svg)=>`<button type="button" title="${title}" class="clip-${type}">${icon(svg)}${label}</button>`;
   return `<section class="card inspector" data-property-role="${c.track}"><div class="hrow space"><h3 title="${esc(clipTitle(c))}">${icon(({video:'picture',narration:'sound',music:'music',caption:'caption',graphic:'fx'})[c.track])}${esc(clipTitle(c))}</h3>${btn('lock',c.locked?'解锁片段':'锁定片段','',c.id)}</div>
   ${modes.length>1?`<nav class="property-tabs" aria-label="片段属性分类">${modes.map(([k,v])=>`<button type="button" data-property-mode="${k}" aria-pressed="${k===active}">${v}</button>`).join('')}</nav>`:''}
+  ${c.adjustment?`<div class="clip-launch">${shortcut('grade','调色台','色轮、分色和曲线','grade')+shortcut('mask','局部蒙版','指定调节区域','layers')}</div>
+    <p class="help">对时间范围内的合成画面生效，保留上方字幕和图文原色。用蒙版限制作用区域。</p>`:''}
   ${(video||sound)&&!c.soundBinding?`<div class="clip-launch">
     ${shortcut('envelope','关键帧',video?'画面与声音关键帧':'音量关键帧','keyframes')}
     ${video?shortcut('mask','蒙版','蒙版与钢笔','layers')+shortcut('grade','调色台','调色与示波器','grade'):''}</div>`:''}
   ${section('time',`
-  ${c.motion?componentFields(c):['caption','graphic'].includes(c.track)?field('文字',area('clip-text',c.text,2)):''}
+  ${c.motion?componentFields(c):text?field('文字',area('clip-text',c.text,2)):''}
   <div class="three">${[['起点（秒）','at',c.start/fps],['长度（秒）','len',c.duration/fps],['原片入点（秒）','in',(c.sourceIn||0)/fps],[c.timeMap?'改为固定速率（当前为时间曲线）':'速率','speed',c.speed??1],['音量','gain',c.gain??1]].filter((_,i)=>i<2||(i<4?timed:asset?.hasAudio)).map(([label,id,v])=>field(label,input('clip-'+id,Number(v.toFixed(4)),'number','step="any" min="0"'))).join('')}</div>
   ${c.cameraAngles&&video&&!c.timeMap&&(c.speed??1)===1?field('切换机位 · 保留同期声',select('clip-camera',c.cameraAngles.map((a,i)=>[a.id,(i+1)+' · '+assetName(a.id)]),c.assetId)):''}
   ${choices.length>1&&!c.soundBinding?field(canSwitchAudioTrack?'音频轨道':'所在轨道',select('clip-audio-track',choices.map(l=>[l.id,l.name+(l.locked?' · 已锁定':'')]),laneOf(c))):''}
   ${c.track==='video'&&asset?.kind==='video'?`<div class="actions clip-special">${btn('freeze','定格…','',c.id)}${btn('reverse','片段倒放','',c.id)}${asset.hasAudio?btn('detach','分离音频','',c.id):''}</div>`:''}
   <div class="actions">${!c.motion?btn('split-clip','在播放头处分割','',c.id):''}${c.assetId?btn('clip-source','查看原片区间','',c.id):''}${btn('remove','移除片段','',c.id)}${c.motion?btn('save-preview-cue','保存并预览落点','',c.id):''}</div>`)}
   ${section('picture',adjustmentPanel(c,asset,'picture')+(video?viewportFields(c)+framingFields(c):''))}
-  ${section('color',video?`<div class="lut-pick"><span>3D 查找表</span><label class="import-pick">${icon('plus')} 导入 LUT<input type="file" id="lut-import" accept=".cube"></label></div>${adjustmentPanel(c,asset,'color').replace('<details ','<details open ')}`:'')}
+  ${section('color',video||c.adjustment?`<div class="lut-pick"><span>3D 查找表</span><label class="import-pick">${icon('plus')} 导入 LUT<input type="file" id="lut-import" accept=".cube"></label></div>${adjustmentPanel(c,asset,'color').replace('<details ','<details open ')}`:'')}
   ${section('audio',sound?btn('clip-mute',c.muted?'恢复原声':'静音片段','',c.id)+adjustmentPanel(c,asset,'audio').replace('<details>','<details open>'):'')}
   ${section('text',text?`${adjustmentPanel(c,asset,'text')}
   ${c.shape==='polygon'?field('轮廓顶点（图层内 x、y，范围 0–1）',area('clip-points',JSON.stringify(c.geometry.points),3)):''}
-  ${!c.motion&&['caption','graphic'].includes(c.track)?`<details><summary>图层位置与关键帧</summary><div class="three">${field('水平位置 0–1',input('clip-x',c.geometry?.x??.5,'number','step=".01"'))}${field('垂直位置 0–1',input('clip-y',c.geometry?.y??(c.track==='caption'?.86:.28),'number','step=".01"'))}${field('字号（像素）',input('clip-font',c.style?.fontSize||48,'number','min="1"'))}</div>${field('关键帧（帧、位置、缩放、透明度及顺时针角度 rotation）',area('clip-keys',JSON.stringify(c.keyframes||[]),2))}</details>`:''}`:'')}
+  ${text?`<details><summary>图层位置与关键帧</summary><div class="three">${field('水平位置 0–1',input('clip-x',c.geometry?.x??.5,'number','step=".01"'))}${field('垂直位置 0–1',input('clip-y',c.geometry?.y??(c.track==='caption'?.86:.28),'number','step=".01"'))}${field('字号（像素）',input('clip-font',c.style?.fontSize||48,'number','min="1"'))}</div>${field('关键帧（帧、位置、缩放、透明度及顺时针角度 rotation）',area('clip-keys',JSON.stringify(c.keyframes||[]),2))}</details>`:''}`:'')}
   ${section('motion',`<div id="clip-automation"></div>
   ${c.track==='video'?`<div class="form-grid">${field('替换画面素材',select('replace-asset',s.p.assets.filter(a=>['image','video'].includes(a.kind)).map(a=>[a.id,a.name]),c.assetId))}${field('入场方式',select('clip-transition',[['fade','叠化'],['wipe-right','向右擦除'],['wipe-left','向左擦除'],['wipe-up','向上擦除'],['wipe-down','向下擦除'],['iris','圆形展开'],['curtain','中间开幕'],['whip-pan','热点 · 甩镜'],['organic-dissolve','热点 · 纹理溶解']],['wipe-right','wipe-left','wipe-up','wipe-down','iris','curtain','whip-pan','organic-dissolve'].includes(c.transition?.type)?c.transition.type:'fade'))}${field('转场时长（帧）',input('clip-fade',c.transition?.duration||0,'number','min="0"'))}</div>${shakeInspector(c)}`:''}`)}
   <div class="clip-apply">${presetType(c)?`<button type="button" class="open-presets" title="新建或应用本工程预设">预设</button>`:''}${btn('save-clip','保存片段','primary',c.id)}</div></section>`;
@@ -1129,6 +1132,18 @@ async function runAction(act,id){
     const c=p.timeline.clips.find(c=>c.id===id),asset=p.assets.find(a=>a.id===c?.assetId);
     if(!asset)throw Error('找不到此片段的原素材。');
     return previewOriginal(asset,{fromFrame:sourceAt(c,0),toFrame:sourceAt(c,c.duration)});
+ }
+ case 'insert-adjustment':{
+   const shots=p.timeline.clips.filter(c=>c.track==='video');
+   if(!shots.length)throw Error('请先把画面放入时间线。');
+   const start=editorView.inFrame??Math.min(...shots.map(c=>c.start));
+   const stop=editorView.outFrame!=null?editorView.outFrame+1:Math.max(...shots.map(c=>c.start+c.duration));
+   if(stop<=start||!shots.some(c=>c.start<stop&&c.start+c.duration>start))throw Error('请在有画面的区域设置入出点。');
+   const id=crypto.randomUUID(),lane={id:crypto.randomUUID(),role:'graphic',name:'调节层',color:'#aebba0'};
+   const clip={id,adjustment:true,track:'graphic',laneId:lane.id,start,duration:stop-start};
+   editorView.propertyPages??={};editorView.propertyPages.graphic='color';
+   await edit([{op:'lane-add',lane,index:0},{op:'add',clip}]);await pickClip(id,true);
+   notice('已添加调节层，可调色、指定局部蒙版或拖动边缘。');return;
  }
  case 'insert-caption':{
    const clip={id:crypto.randomUUID(),track:'caption',start:playhead(),duration:frameRate()*2,text:'新字幕'};

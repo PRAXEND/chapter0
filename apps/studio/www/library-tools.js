@@ -1,6 +1,6 @@
 export const types={video:'画面',sound:'声音',text:'文字'};
 export function presetType(c){
-  if(!c||c.motion||c.shape||c.soundBinding)return null;
+  if(!c||c.adjustment||c.motion||c.shape||c.soundBinding)return null;
   return c.track==='video'?'video':['narration','music'].includes(c.track)?'sound':'text';
 }
 export function copyAttributes(c){

@@ -125,6 +125,7 @@ export function timelineView({root,p,view,title,seek,select,commit,action,player
   function canPasteStyle(c){
     if(!c||locked(c)||c.motion||!view.attributes)return false;
     const {kind}=view.attributes;
+    if(c.adjustment||kind==='adjustment')return c.adjustment&&kind==='adjustment';
     return kind==='video'?c.track==='video':kind==='sound'?assets.get(c.assetId)?.hasAudio:
       ['caption','graphic'].includes(c.track)&&!c.shape;
   }
@@ -387,7 +388,7 @@ export function timelineView({root,p,view,title,seek,select,commit,action,player
     }
     if(id==='mask'||id==='grade'){
       const c=byId.get(selected);
-      if(c?.track==='video'&&!locked(c)){player()?.pause();return (id==='mask'?maskEditor:colorRoom)(context,c);}
+      if((c?.track==='video'||c?.adjustment)&&!locked(c)){player()?.pause();return (id==='mask'?maskEditor:colorRoom)(context,c);}
       return;
     }
     if(id==='keyframes'){
@@ -435,7 +436,7 @@ export function timelineView({root,p,view,title,seek,select,commit,action,player
     }
     if(id==='styleCopy'){
       const c=byId.get(selected);if(!c||c.motion||c.shape)return;
-      view.attributes=copyAttributes(c);
+      view.attributes=c.adjustment?{kind:'adjustment',changes:{pictureAdjust:structuredClone(c.pictureAdjust||null)}}:copyAttributes(c);
       return;
     }
     if(id==='stylePaste'){

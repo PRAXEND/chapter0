@@ -103,7 +103,7 @@ function validate(project) {
     validateAdjustments(c,project.assets.find(a=>a.id===c.assetId));
     validateSampleWindow(c,project);
     if(c.timeMap!=null)validateTimeMap(c,project.assets.find(a=>a.id===c.assetId),fps);
-    if(c.mask!=null){if(c.track!=='video')throw Error('蒙版只能用于视频轨道。');validateMask(c.mask);}
+    if(c.mask!=null){if(c.track!=='video'&&!c.adjustment)throw Error('蒙版只能用于视频轨道。');validateMask(c.mask);}
     if (c.viewport != null) {
       if (c.track !== 'video') throw Error('只有视频轨道使用分屏窗口。');
       viewportRect(c.viewport, project.profile);
@@ -118,7 +118,9 @@ function validate(project) {
 
 function pictureSpans(clips, length, fromFrame, toFrame, profile) {
   const video = compositionOrder(clips.filter(c => c.track === 'video'));
+  const adjustments=compositionOrder(clips.filter(c=>c.adjustment&&grade(c.pictureAdjust||{}).length&&c.pictureAdjust.opacity!==0));
   const cuts = new Set([0, length]);
+  for(const c of adjustments){cuts.add(c.start);cuts.add(c.start+c.duration);}
   for (const c of video) {
     cuts.add(c.start); cuts.add(c.start + c.duration);
     if(c.timeMap)for(const part of curveRuns(c))cuts.add(part.start);
@@ -137,8 +139,9 @@ function pictureSpans(clips, length, fromFrame, toFrame, profile) {
       return !hasAlpha(c) && rect.width === profile.width && rect.height === profile.height && start - c.start >= transitionEnvelope(c).duration;
     });
     const layers = active.slice(Math.max(0, opaqueBase));
+    const grades=layers.length?adjustments.filter(c=>c.start<=start&&c.start+c.duration>start):[];
     return [{ origin, start, duration: end - start, top: active.at(-1), under: active.at(-2),
-      ...(layers.some(c => c.viewport || hasAlpha(c)) && { layers }) }];
+      ...((grades.length||layers.some(c => c.viewport || hasAlpha(c))) && { layers,grades }) }];
   });
 }
 
@@ -249,6 +252,26 @@ async function composePanes(span, media, profile,work,signal) {
           `[main${i}][paint${i}]overlay=shortest=1[stage${i}]`);
       }else chains.push(`[${picture}][${placement.source}]${over}[stage${i}]`);
       picture = 'stage' + i;
+    }
+  }
+  // Global grading operates on the fully composited footage. Title cards,
+  // text tracks and the v8 portrait surround are applied later.
+  for(const [j,c] of (span.grades||[]).entries()){
+    const i=span.layers.length+j,base='ungraded'+j,amount=c.pictureAdjust.opacity??100;
+    const local=!!c.mask||amount<100;
+    if(local)chains.push(`[${picture}]split[${base}][forGrade${j}]`);
+    const filters=grade(c.pictureAdjust);
+    chains.push(`[${local?'forGrade'+j:picture}]${filters.join(',')},format=yuv420p[global${j}]`);
+    picture='global'+j;
+    if(local){
+      const matte=matteChain(chains,c,i,span.layers.length+maskCount);
+      if(c.mask){
+        const mask=await writeMask(c.mask,profile.width,profile.height,work,signal);
+        mattes.push(...inputArgs(mask));maskCount++;
+      }
+      const source=matte.apply(picture);
+      chains.push(`[${base}][${source}]overlay=shortest=1[adjusted${j}]`);
+      picture='adjusted'+j;
     }
   }
   return [...args,...mattes, '-filter_complex', chains.join(';'), '-map', `[${picture}]`];
@@ -390,7 +413,7 @@ async function readSources(project,relevant,directory,fps,signal){
 
 async function pictureLayers(project,{work,directory,profile,layout,fromFrame,toFrame,projectLength,clips,signal,firstInput=2}){
   const fps=profile.fps;
-  const layers = clips.filter(c => ['caption', 'graphic'].includes(c.track) && c.start < toFrame && c.start + c.duration > fromFrame);
+  const layers = clips.filter(c => !c.adjustment && ['caption', 'graphic'].includes(c.track) && c.start < toFrame && c.start + c.duration > fromFrame);
   const stageLayers=layout||project.settings?.captionDisplay==='sidecar'?layers.filter(c=>c.track!=='caption'):layers;
   const freeCaptions=layout&&project.settings?.captionDisplay!=='sidecar'&&layers.filter(c=>c.track==='caption'&&c.portraitPlacement==='free');
   if(freeCaptions?.length)await writeFile(path.join(work,'placed-captions.ass'),createAss(freeCaptions,project.profile));
@@ -435,7 +458,7 @@ export async function renderProjectFrame(project,{directory,output,frame,signal,
   await mkdir(path.dirname(output),{recursive:true});
   await scratch(path.dirname(output),async work=>{
     const base=path.join(work,'base.png'),final=path.join(work,'frame.jpg');
-    await prepareGrades(project,span.layers||[span.top,span.under].filter(Boolean),work,signal);
+    await prepareGrades(project,[...(span.layers||[span.top,span.under].filter(Boolean)),...span.grades||[]],work,signal);
     await renderSpan(span,pictureSources(sources,proxies),profile,ffmpeg,base,signal,true);
     const {motion,filters,map}=await pictureLayers(project,{work,directory,profile,layout,fromFrame:frame,toFrame:frame+1,projectLength,clips,signal,firstInput:1});
     const w=Math.max(2,Math.min(width,2*Math.floor(maxWidth/2))),h=Math.max(2,2*Math.round(height*w/width/2));
@@ -478,7 +501,7 @@ async function render(project, { directory, output, preview = false, format='h26
   const srtPath = output.slice(0, -4) + '.srt';
   await mkdir(path.dirname(output), { recursive: true });
   const result = await scratch(path.dirname(output), async work => {
-    await prepareGrades(project,spans.flatMap(s=>s.layers||[s.top,s.under].filter(Boolean)),work,signal);
+    await prepareGrades(project,spans.flatMap(s=>[...(s.layers||[s.top,s.under].filter(Boolean)),...s.grades||[]]),work,signal);
     for (const [i, span] of spans.entries()) {
       onProgress((i / spans.length) * 0.45);
       await renderSpan(span, pictures, profile, ffmpeg, path.join(work, `span-${i}.mp4`), signal);
@@ -571,7 +594,7 @@ export function renderOverlay(project,{directory,output,window,signal}){
     const p=outputView(project),{clips,length,fps,width,height}=validate(p);
     const {fromFrame=0,toFrame=length}=window||{};
     if(![fromFrame,toFrame].every(Number.isSafeInteger)||fromFrame<0||toFrame>length||toFrame<=fromFrame)throw Error('透明图层区间无效。');
-    const layers=clips.filter(c=>['caption','graphic'].includes(c.track)&&c.start<toFrame&&c.start+c.duration>fromFrame);
+    const layers=clips.filter(c=>!c.adjustment&&['caption','graphic'].includes(c.track)&&c.start<toFrame&&c.start+c.duration>fromFrame);
     const ffmpeg=await requiredTool('ffmpeg');
     await mkdir(path.dirname(output),{recursive:true});
     return scratch(path.dirname(output),async work=>{

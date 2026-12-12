@@ -64,3 +64,42 @@ test('an imported LUT survives a portable project round trip and changes exporte
   const restored=receiving.addLut(copy.id,repaired.revision,'restore.cube',swap);
   assert.deepEqual(await readFile(restored.luts[0].path),swap);
 });
+
+test('a masked adjustment spans shots, grades the underlying picture before titles and matches paused frames',async t=>{
+  const dir=await mkdtemp(path.join(os.tmpdir(),'adjustment-layer-')),store=createStore(dir,{probeMedia});
+  t.after(async()=>{store.close();await rm(dir,{recursive:true,force:true});});
+  const tool=await requiredTool('ffmpeg'),run=(...args)=>execFileSync(tool,[...ffBase,...args]);
+  const src=path.join(dir,'red.png');
+  run('-f','lavfi','-i','color=red:s=160x90:d=1','-frames:v','1',src);
+  const {id}=store.create({mode:'script',profile:{width:160,height:90,fps:24}});
+  const original=await store.addAsset(id,src),p=store.addLut(id,store.get(id).revision,'invert.cube',swap);
+  const clip={id:'a',track:'video',assetId:original.id,start:0,duration:8};
+  const adjust={id:'look',track:'graphic',laneId:'adj',adjustment:true,start:4,duration:8,pictureAdjust:{look:{lut:p.luts[0].sha256}},
+    mask:{shape:'rectangle',x:.25,y:.5,width:.5,height:1,feather:0}};
+  const title={id:'mark',track:'graphic',text:'',start:0,duration:16,geometry:{x:.22,y:.2,width:.2,height:.2},style:{color:'#ff0000'}};
+  const ops=[{op:'lane-add',lane:{id:'adj',name:'调节层',role:'graphic',color:'#aebba0'},index:0},
+    ...[clip,{...clip,id:'b',start:8},adjust,title].map(clip=>({op:'add',clip}))];
+  const edit=store.apply(id,p.revision,ops);
+  for(const changes of [{pictureAdjust:{mirrorX:true}},{text:'unexpected'},{adjustment:false}])
+    assert.throws(()=>store.apply(id,edit.revision,[{op:'update',id:'look',changes}]));
+  const movie=path.join(dir,'range.mp4'),still=path.join(dir,'s.jpg');
+  const pixels=file=>run('-i',file,'-an','-f','rawvideo','-pix_fmt','rgb24','-');
+  function check(data,frame,on){
+    const at=(x,y)=>(frame*160*90+y*160+x)*3;
+    for(const [x,y,blue] of [[38,62,on],[122,62,false],[36,18,false]]){
+      const i=at(x,y),rgb=[...data.subarray(i,i+3)];
+      assert.ok(rgb[blue?2:0]>200&&rgb[blue?0:2]<45,JSON.stringify({frame,x,y,rgb,blue}));
+    }
+  }
+  await renderProject(edit,{directory:dir,output:movie});
+  const frames=pixels(movie);
+  assert.equal(frames.length,16*160*90*3);
+  for(let i=0;i<16;i++)check(frames,i,i>=4&&i<12);
+  await renderProjectFrame(edit,{directory:dir,output:still,frame:8});check(pixels(still),0,true);
+  const half=store.apply(id,edit.revision,[{op:'update',id:'look',changes:{pictureAdjust:{...adjust.pictureAdjust,opacity:50}}}]);
+  await renderProjectFrame(half,{directory:dir,output:still,frame:7});
+  const v=pixels(still),at=(62*160+40)*3;
+  assert.ok(v[at]>100&&v[at+2]>100);
+  const hidden=store.apply(id,half.revision,[{op:'lane-update',id:'adj',changes:{hidden:true}}]);
+  await renderProjectFrame(hidden,{directory:dir,output:still,frame:7});check(pixels(still),0,false);
+});

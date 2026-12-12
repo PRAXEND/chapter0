@@ -71,7 +71,8 @@ const reset=kind=>`<button type="button" data-reset="${kind}">还原${kind==='so
 
 export function adjustmentPanel(c,asset,section){
   const a=c.audioAdjust||{},p=c.pictureAdjust||{},st=c.style||{};
-  const image=c.track==='video'?`<details id="picture-controls"><summary>调色与质感</summary>
+  const image=c.track==='video'||c.adjustment?`<details id="picture-controls"><summary>调色与质感</summary>
+    ${c.adjustment?sliders(pictureRanges,p,['opacity']):''}
     ${sliders(pictureRanges,p,['brightness','contrast','saturation','temperature','hue','sharpness','blur'])}
     ${reset('picture')}</details>
     <details><summary>裁剪、旋转与镜像</summary>
@@ -103,7 +104,7 @@ export function adjustmentPanel(c,asset,section){
     <small>启用背景色时改用文字底板。</small></details>`}`:'';
   if(!section)return image+audio+text;
   const split=image.indexOf('</details>')+'</details>'.length;
-  return {color:image.slice(0,split),picture:image.slice(split),audio,text}[section]||'';
+  return {color:image.slice(0,split),picture:c.adjustment?'':image.slice(split),audio,text}[section]||'';
 }
 export function readAdjustments(c,changed){
   const changes={},value=k=>by('fx-'+k).value,on=k=>by('fx-'+k).checked;

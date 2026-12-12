@@ -64,7 +64,7 @@ export function validateClip(clip,p) {
   validateSampleWindow(clip,p);
   if(clip.timeMap!=null)validateTimeMap(clip,p.assets.find(a=>a.id===clip.assetId),p.profile.fps);
   if(clip.portraitPlacement!=null&&(clip.track!=='caption'||clip.portraitPlacement!=='free'))throw fault('竖版独立字幕位置只适用于字幕轨。');
-  if(clip.mask!=null){if(clip.track!=='video')throw fault('蒙版只能用于视频轨道。');validateMask(clip.mask);}
+  if(clip.mask!=null){if(clip.track!=='video'&&!clip.adjustment)throw fault('蒙版只能用于视频轨道。');validateMask(clip.mask);}
   if(clip.start+clip.duration>p.profile.fps*86400)throw fault('时间线超出一天。');
   const speed=clip.speed??1, gain=clip.gain??1;
   if(!Number.isFinite(speed)||speed<0.125||speed>8||!Number.isFinite(gain)||gain<0||gain>16)throw fault('速率或音量无效。');
@@ -72,7 +72,7 @@ export function validateClip(clip,p) {
     const a=p.assets.find(x=>x.id===clip.assetId);
     if(!a || (clip.track==='video' ? !['image','video'].includes(a.kind) : a.kind==='image'||a.hasAudio===false)) throw fault('轨道与所选素材不匹配。');
     if(a.kind!=='image' && (clip.sourceIn??0)+clip.duration*speed>Math.ceil(a.duration*p.profile.fps)+1) throw fault('剪辑超出原片的可用窗口。');
-  } else if (!clip.motion && (typeof clip.text!=='string'||clip.text.length>4000)) throw fault('文字图层内容无效。');
+  } else if (!clip.motion && !clip.adjustment && (typeof clip.text!=='string'||clip.text.length>4000)) throw fault('文字图层内容无效。');
   if(clip.pictureEffects!=null){try{validatePictureEffects(clip.pictureEffects,clip);}catch(e){throw fault(e.message);}}
   if(clip.soundDesign!=null){try{validateSoundDesign(clip.soundDesign,p);}catch(e){throw fault(e.message);}}
   if(clip.motion!=null) validateMotionClip(clip,p.profile);

@@ -8,7 +8,7 @@ export function busyGroup(action,id=''){
   if(['mode','tab','open-project','drop-file','keep-draft','use-current','add-cue','drop-cue','add-shake','remove-shake','fix-issue'].includes(action))return null;
   if(['create','create-run','continue-create'].includes(action))return 'create';
   if(['direct','local','render','preview','pause','resume','approve-plan','replan'].includes(action))return 'jobs';
-  if(['src-add','reverse','freeze','detach','insert-here','save-clip','save-preview-cue','clip-mute','split-clip','remove','lock','add-asset-clip','insert-asset','insert-caption','add-component','pair-shots','restore-line','add-scene'].includes(action))return 'timeline';
+  if(['src-add','reverse','freeze','detach','insert-here','save-clip','save-preview-cue','clip-mute','split-clip','remove','lock','add-asset-clip','insert-asset','insert-caption','insert-adjustment','add-component','pair-shots','restore-line','add-scene'].includes(action))return 'timeline';
   if(['settings-save','use-voice','enroll-voice','audition','pin-style'].includes(action))return 'settings';
   if(['install','login','cloud-key','cloud-disconnect'].includes(action))return 'device';
   if(['charged','not-charged','compose-music','reconcile'].includes(action))return 'cloud-music';
@@ -195,6 +195,7 @@ export function syncControls({doc,project:p,jobs=[],selected,gate,scope,files=[]
     'pick-assets':!by('source-choices')?.querySelector('input[id^="pick-"]:checked')?'先勾选要导入的素材。':'',
     'pin-style':p?.style?.id===style?.id&&p?.style?.version===style?.version?'工程已采用此版本。':'',
     'add-scene':!style||style.id!==p?.style?.id||style.version!==p.style.version?'先将这个风格版本用于工程。':!v('scene-template')?'该风格没有可加入的场景模板。':!(Number(v('scene-duration'))>0)||Number(v('scene-action'))<0||Number(v('scene-action'))>=Number(v('scene-duration'))?'事件落点须在场景时长内。':'',
+    'insert-adjustment':!p?.timeline?.clips?.some(c=>c.track==='video')?'先把画面放入时间线。':'',
     'insert-asset':!v('insert-asset')?'先导入或选择一份素材。':'',
     'add-component':!v('new-component')?'先选择动效组件。':'',
     'cloud-key':!v('cloud-key')?'输入本次连接的密钥。':''

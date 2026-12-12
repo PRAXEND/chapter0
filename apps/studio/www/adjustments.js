@@ -33,8 +33,14 @@ export function validateAdjustments(c,asset){
   validateEnvelopes(c,asset);
   if(c.layer!=null&&(c.track!=='video'||!Number.isSafeInteger(c.layer)||Math.abs(c.layer)>10000))throw Error('画面层级须为 -10000 到 10000 之间的整数。');
   const p=c.pictureAdjust,a=c.audioAdjust;
+  if(c.adjustment!=null){
+    if(c.adjustment!==true||c.track!=='graphic'||c.text||c.motion||c.geometry||c.keyframes?.length||c.assetId||c.shape||c.style||c.transition||c.soundDesign)
+      throw Error('请将调节层单独放在图形轨道，勿带入素材、样式或文字。');
+    if(p&&Object.keys(p).some(k=>!['brightness','contrast','saturation','temperature','hue','sharpness','blur','opacity','look'].includes(k)))
+      throw Error('调节层仅支持调色、质感和强度。');
+  }
   if(p!=null){
-    if(c.track!=='video')throw Error('画面参数只适用于画面轨。');
+    if(c.track!=='video'&&!c.adjustment)throw Error('画面参数只适用于画面轨。');
     fields(p,pictureRanges,{look:validLook,blend:v=>typeof v==='string'&&Object.hasOwn(blendModes,v),mirrorX:bool,mirrorY:bool,rotate:v=>[0,90,180,270].includes(v),keyColor:v=>typeof v==='string'&&/^#[0-9a-f]{6}$/i.test(v)});
     if((p.left||0)+(p.right||0)>95||(p.top||0)+(p.bottom||0)>95)throw Error('裁剪后每边至少保留 5%。');
   }

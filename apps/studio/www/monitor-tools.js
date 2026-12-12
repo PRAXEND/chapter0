@@ -1,3 +1,4 @@
+import {guideControls,bindGuides} from './monitor-guides.js';
 import {displayOptions,changeDisplay} from './workspace.js';
 import {sheet,escapeText} from './track-panel.js';
 const levels={auto:'自动',source:'原画',half:'1/2',quarter:'1/4',proxy:'代理'};
@@ -5,10 +6,10 @@ const values=(map,current)=>Object.entries(map).map(([key,label])=>`<option valu
 export function monitorTools(){
   const {preview,fit}=displayOptions();
   return `<select id="monitor-quality" title="播放精度 · 不影响成片" aria-label="播放精度">${values(levels,preview)}</select>
-    <select id="monitor-fit" aria-label="预览缩放" title="放大后拖动平移，双击还原">${values({fit:'适应',100:'100%',150:'150%',200:'200%'},fit)}</select>`;
+    <select id="monitor-fit" aria-label="预览缩放" title="放大后拖动平移，双击还原">${values({fit:'适应',100:'100%',150:'150%',200:'200%'},fit)}</select>${guideControls()}`;
 }
 
-export function bindMonitorTools(monitor,p,api,report,refresh){
+export function bindMonitorTools(monitor,p,api,report,refresh,view,player){
   const screen=monitor.querySelector('.screen'),viewport=screen.parentElement;
   const zoom=monitor.querySelector('#monitor-fit'),quality=monitor.querySelector('#monitor-quality');
   let dx=0,dy=0,origin=null;
@@ -36,7 +37,8 @@ export function bindMonitorTools(monitor,p,api,report,refresh){
     button.hidden=false;
     button.onclick=()=>{document.getElementById('layout-popup')?.hidePopover?.();manageProxies(p,api,report,refresh);};
   }
-  return ()=>{observer.disconnect();if(button){button.onclick=null;button.hidden=true;}};
+  const release=bindGuides({monitor,screen,view,player,p,quality,zoom});
+  return ()=>{release();observer.disconnect();if(button){button.onclick=null;button.hidden=true;}};
 }
 
 export function manageProxies(p,api,report,refresh){
