@@ -10,7 +10,7 @@ const codec='h264-cfr-960-v1';
 const even=n=>Math.max(2,2*Math.round(n/2));
 const fingerprint=a=>createHash('sha256').update(codec+'.'+a.sha256).digest('hex');
 const eligible=a=>a.kind==='video'&&/^[a-f0-9]{64}$/.test(a.sha256)&&Math.max(a.width,a.height)>960&&
-  Math.min(a.width,a.height)>=16&&a.frames>0&&a.frameRate>0&&a.frameRate<=120&&(!a.pixelAspect||a.pixelAspect===1)&&
+  Math.min(a.width,a.height)>=16&&Number.isSafeInteger(a.frames)&&a.frames>0&&a.frames<=86400*120&&a.frameRate>0&&a.frameRate<=120&&(!a.pixelAspect||a.pixelAspect===1)&&
   Math.abs(a.duration*a.frameRate-a.frames)<.01;
 const counts=a=>({id:a.id,name:a.name,eligible:eligible(a)});
 export function previewQuality(value){
@@ -83,6 +83,7 @@ export function createProxyStore(store,media){
   async function prepare(p,a,signal){
     const {dir,file,label}=paths(p,a);
     await mkdir(dir,{recursive:true});
+    const generation=await media.verifyOriginal(a,signal);
     if(await lookup(p,a,signal))return;
     await verifyClock(a,signal);
     const factor=960/Math.max(a.width,a.height);
@@ -97,7 +98,9 @@ export function createProxyStore(store,media){
         throw fault('代理的时间码校验未通过，已保留原片。',422);
       const hash=await media.fileHash(output,{signal});
       await writeFile(tag,JSON.stringify({source:a.sha256,codec,hash}),{mode:0o600});
-      signal?.throwIfAborted();verified.delete(file);
+      signal?.throwIfAborted();
+      if(await media.verifyOriginal(a,signal)!==generation)throw fault('生成代理期间原片被替换，请重试。',409);
+      verified.delete(file);
       await rename(output,file);await rename(tag,label);
     });
   }
@@ -136,6 +139,7 @@ export function createProxyStore(store,media){
     }
     for(const a of p.assets){
       if(!usable.has(a.id)||skip.has(a.id)||a.frameRate!==p.profile.fps)continue;
+      await media.verifyOriginal(a,signal);
       const cached=await lookup(p,a,signal);
       if(cached)proxies.set(a.id,cached);
     }

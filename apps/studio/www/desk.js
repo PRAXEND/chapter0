@@ -1,3 +1,4 @@
+import {filterMedia,folders} from './library-tools.js';
 import {sectionEnvelope} from './envelopes.js';
 import {blendModes,pictureRanges,audioRanges,sectionAudio} from './adjustments.js';
 import {laneFor,laneOf,groupsOf} from './tracks.js';
@@ -66,7 +67,7 @@ const toggle=(key,title,on)=>`<label class="check"><input type="checkbox" id="fx
 const color=(key,title,v)=>`<label class="swatch">${title}<input type="color" id="fx-${key}" value="${v}"></label>`;
 const reset=kind=>`<button type="button" data-reset="${kind}">还原${kind==='sound'?'声音':'画面'}参数</button>`;
 
-export function adjustmentPanel(c,asset){
+export function adjustmentPanel(c,asset,section){
   const a=c.audioAdjust||{},p=c.pictureAdjust||{},st=c.style||{};
   const image=c.track==='video'?`<details id="picture-controls"><summary>调色与质感</summary>
     ${sliders(pictureRanges,p,['brightness','contrast','saturation','temperature','hue','sharpness','blur'])}
@@ -93,7 +94,9 @@ export function adjustmentPanel(c,asset){
     <div class="actions">${toggle('bold','粗体',st.bold!==false)}${toggle('italic','斜体',st.italic)}${color('outline','描边色',safeColor(st.outlineColor,'#12151b'))}</div>
     ${sliders({edge:['描边宽度',0,20,2,.5],spacing:['字距',-5,30,0,.5]}, {edge:st.outlineWidth,spacing:st.letterSpacing})}
     <small>启用背景色时改用文字底板。</small></details>`}`:'';
-  return image+audio+text;
+  if(!section)return image+audio+text;
+  const split=image.indexOf('</details>')+'</details>'.length;
+  return {color:image.slice(0,split),picture:image.slice(split),audio,text}[section]||'';
 }
 export function readAdjustments(c,changed){
   const changes={},value=k=>by('fx-'+k).value,on=k=>by('fx-'+k).checked;
@@ -229,7 +232,10 @@ export const assetMime='application/x-studio-asset';
 export function mediaShelf(p,view,esc){
   const holder=by('media-list');
   const kind={audio:'音频',video:'视频',image:'图片'},all=p.assets;
-  const matches=all.filter(a=>(!view.kind||a.kind===view.kind)&&a.name.toLocaleLowerCase().includes((view.query||'').trim().toLocaleLowerCase()));
+  const options=[['','全部'],['video','视频'],['image','图片'],['audio','音频'],['starred','收藏'],['unused','未用'],...folders(p).map(name=>['folder:'+name,name])];
+  if(!options.some(([key])=>key===view.kind))view.kind='';
+  by('media-filter').innerHTML=options.map(([key,name])=>`<option value="${esc(key)}">${esc(name)}</option>`).join('');
+  const {matches,index}=filterMedia(p,view);
   by('media-count').textContent=all.length;
   by('media-filter').value=view.kind||'';by('media-query').value=view.query||'';
   const time=n=>Math.floor(n/60)+':'+String(Math.floor(n%60)).padStart(2,'0');
@@ -242,7 +248,7 @@ export function mediaShelf(p,view,esc){
         <img class="media-${a.kind}" src="${esc(src)}" loading="lazy" draggable="false" alt="">
         <small>${a.kind==='image'?kind[a.kind]:time(a.duration)}</small></button>
       <button class="media-add" data-act="insert-here" data-id="${esc(a.id)}" title="在播放头加入 ${esc(a.name)}" aria-label="在播放头加入 ${esc(a.name)}">${icon('plus')}</button>
-      <span>${esc(a.name)}</span></article>`;
+      <span>${index.get(a.id)?.favorite?'<b title="已收藏">★</b> ':''}${esc(a.name)}</span></article>`;
   }).join('')||`<p class="help">${all.length?'没有匹配的素材。':'导入视频、音频或图片，拖到下方时间线开始剪辑。'}</p>`;
   holder.scrollTop=before;
   holder.ondragstart=e=>{

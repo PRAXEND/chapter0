@@ -1,4 +1,7 @@
 import {channels,localKeys,editEnvelope,moveAnchor} from './envelopes.js';
+import {libraryRoom,presetRoom} from './library-room.js';
+import {copyAttributes} from './library-tools.js';
+import {captionRoom} from './caption-room.js';
 import {colorRoom} from './color-room.js';
 import {maskEditor} from './mask-editor.js';
 import {envelopeEditor} from './envelope-editor.js';
@@ -367,8 +370,17 @@ export function timelineView({root,p,view,title,seek,select,commit,action,player
     view.ids=view.isolated?[selected]:group.members;
     return action('expand',selected);
   }
-  function command(id){
+  function command(id,detail){
     if(buttons[id]?.disabled||dead)return;
+    if(id==='library'){
+      player()?.pause();return libraryRoom(context,detail?.id,detail?.reload);
+    }
+    if(id==='presets'){
+      player()?.pause();return presetRoom(context,byId.get(selected),selectedClips());
+    }
+    if(id==='captions'){
+      player()?.pause();return captionRoom(context,byId.get(selected),format,parseTimecode,jump);
+    }
     if(id==='mask'||id==='grade'){
       const c=byId.get(selected);
       if(c?.track==='video'&&!locked(c)){player()?.pause();return (id==='mask'?maskEditor:colorRoom)(context,c);}
@@ -419,11 +431,7 @@ export function timelineView({root,p,view,title,seek,select,commit,action,player
     }
     if(id==='styleCopy'){
       const c=byId.get(selected);if(!c||c.motion||c.shape)return;
-      if(c.track==='video')view.attributes={kind:'video',changes:{pictureAdjust:c.pictureAdjust||null}};
-      else if(['music','narration'].includes(c.track)){
-        const sound={...c.audioAdjust};delete sound.offsetFrames;delete sound.totalFrames;
-        view.attributes={kind:'sound',changes:{audioAdjust:sound,gain:c.gain??1}};
-      }else view.attributes={kind:'text',changes:{style:c.style||{}}};
+      view.attributes=copyAttributes(c);
       return;
     }
     if(id==='stylePaste'){

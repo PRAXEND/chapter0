@@ -1,3 +1,5 @@
+import {copyAttributes} from '../www/library-tools.js';
+import {validateAdjustments} from '../www/adjustments.js';
 import {randomUUID} from 'node:crypto';
 import {isDeepStrictEqual as same} from 'node:util';
 import {lanesOf,roles,laneOf,laneFor,groupsOf,audioRole,stockLanes,activeClips} from '../www/tracks.js';
@@ -13,8 +15,8 @@ const laneFields=['id','role','name','locked','hidden','muted','solo','gainDb','
 const groupFields=['id','name','kind','members','hidden','muted','gainDb'];
 const markers=['id','frame','label','color'];
 const validColor=s=>s===undefined||/^#[0-9a-f]{6}$/i.test(s);
-export const metaKeys=['lanes','groups','markers','master'];
-export const structureOps=new Set(['lane-add','lane-update','lane-remove','lane-move','marker','marker-remove','group','ungroup','group-update','master']);
+export const metaKeys=['lanes','groups','markers','master','catalog','presets'];
+export const structureOps=new Set(['catalog','preset','preset-remove','lane-add','lane-update','lane-remove','lane-move','marker','marker-remove','group','ungroup','group-update','master']);
 
 function checkLane(l){
   check(exact(l,laneFields)&&validId(l.id)&&Object.hasOwn(roles,l.role)&&title(l.name),'轨道名称、编号或用途无效。');
@@ -39,7 +41,28 @@ function entries(list,limit){
   check(new Set(list.map(l=>l?.id)).size===list.length,'时间线有重复编号。');
   return list;
 }
+function checkCatalog(p){
+  const ids=new Set(p.assets?.map(a=>a.id));
+  for(const item of entries(p.timeline.catalog??[],10000)){
+    check(exact(item,['id','favorite','folder','tags'])&&ids.has(item.id)&&typeof item.favorite==='boolean','素材或收藏状态无效。');
+    check((item.folder===''||title(item.folder,48))&&Array.isArray(item.tags)&&item.tags.length<=16&&
+      item.tags.every(t=>title(t,30))&&new Set(item.tags).size===item.tags.length,'分箱名称至多 48 字，可设置 16 个不重复标签。');
+  }
+  const props={video:['pictureAdjust'],sound:['audioAdjust','gain'],text:['style']};
+  for(const item of entries(p.timeline.presets??[],128)){
+    const {id,name,kind,changes}=item;
+    check(exact(item,['id','name','kind','changes'])&&validId(id)&&title(name)&&Object.hasOwn(props,kind)&&
+      exact(changes,props[kind])&&props[kind].every(k=>Object.hasOwn(changes,k))&&JSON.stringify(changes).length<=32768,'片段预设无效。');
+    if(kind==='text')check(changes.style&&typeof changes.style==='object'&&!Array.isArray(changes.style),'文字样式无效。');
+    if(kind==='sound')check(finite(changes.gain,0,8),'预设音量无效。');
+    const lut=changes.pictureAdjust?.look?.lut;
+    if(lut)check(p.luts?.some(a=>a.sha256===lut),'预设引用的调色表不属于工程。');
+    validateAdjustments({track:kind==='sound'?'music':kind==='text'?'caption':'video',...changes},{hasAudio:true});
+  }
+}
+
 export function checkLayout(p){
+  checkCatalog(p);
   const {timeline:t}=p;
   const lanes=entries(lanesOf(p),128);
   for(const l of lanes)checkLane(l);
@@ -73,6 +96,31 @@ function unlockedGroup(p,group){
 
 export function changeLayout(p,cmd,actor){
   const t=p.timeline,{op,id}=cmd,user=actor==='user';
+  if(op==='catalog'){
+    if(!user||!Array.isArray(cmd.items)||!cmd.items.length||cmd.items.length>10000)fail('请提交素材整理项目。');
+    const index=new Map((t.catalog||[]).map(item=>[item.id,item]));
+    for(const item of cmd.items){
+      if(!item||!validId(item.id))fail('素材编号无效。');
+      index.set(item.id,structuredClone(item));
+    }
+    t.catalog=[...index.values()];
+    return;
+  }
+  if(op==='preset'||op==='preset-remove'){
+    if(!user)fail('仅限用户管理片段预设。',409);
+    const items=t.presets??=[];
+    const i=items.findIndex(item=>item.id===id);
+    if(op==='preset-remove'){
+      if(i<0)fail('预设不存在。');
+      items.splice(i,1);
+    }else{
+      if(i>=0)fail('预设编号冲突。');
+      const reference=t.clips.find(c=>c.id===cmd.source);
+      if(!reference)fail('请选择有效片段。');
+      items.push({id:id??randomUUID(),name:cmd.name,...copyAttributes(reference)});
+    }
+    return;
+  }
   if(op.startsWith('lane-')){
     const lanes=t.lanes??=structuredClone(stockLanes);
     const pos=lanes.findIndex(l=>l.id===id),lane=lanes[pos];

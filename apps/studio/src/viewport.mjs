@@ -1,3 +1,4 @@
+import {localKeys,hasMotion} from '../www/envelopes.js';
 import {hasAlpha} from '../www/adjustments.js';
 import {exposedMaskRegions} from './clip-mask.mjs';
 // Normalized stage coordinates use a top-left origin. Snap adjoining boundaries
@@ -61,8 +62,25 @@ function uncovered(area, mask) {
 
 // Work down through the stack. Keep the actual exposed parts of a backdrop
 // so movement or a source in a different pane cannot be credited to this shot.
-export function visiblePanes(shots, profile) {
-  if(shots.some(s=>hasAlpha(s.clip)))return exposedMaskRegions(shots,profile,normalizedViewport);
+// Evaluate small camera moves frame by frame. Long ramps use bounded
+// samples and every explicit key. This is an estimate, never pixel evidence.
+export function motionEdges(clip){
+  if(!hasMotion(clip))return [];
+  const edges=new Set(),stop=clip.start+clip.duration;
+  for(const key of ['rotation','offsetX','offsetY','opacity']){
+    const keys=localKeys(clip,key);
+    for(const [i,k] of keys.entries()){
+      const at=clip.start+k.frame,next=keys[i+1];
+      if(at>clip.start&&at<stop)edges.add(at);
+      if(!next||next.value===k.value||k.ease==='hold')continue;
+      const right=Math.min(stop,clip.start+next.frame);
+      for(let j=Math.max(clip.start,at)+Math.max(1,Math.ceil(clip.duration/96));j<right;j+=Math.max(1,Math.ceil(clip.duration/96)))edges.add(j);
+    }
+  }
+  return [...edges];
+}
+export function visiblePanes(shots, profile, at) {
+  if(shots.some(s=>hasAlpha(s.clip)))return exposedMaskRegions(shots,profile,normalizedViewport,at);
   const result=[], covered=[];
   for (const shot of [...shots].reverse()) {
     const rect=normalizedViewport(shot.clip.viewport,profile);

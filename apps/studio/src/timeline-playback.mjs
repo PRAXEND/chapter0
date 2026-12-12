@@ -23,9 +23,11 @@ export function timelinePlayback(store,media,drafts,proxyStore){
     const key=quality==='proxy'?quality+':'+[...(proxies?.keys()||[])].sort().join(','):quality;
     return {proxies,key,quality};
   }
-  const verified=new Map();
+  const verified=new Map(),issued=new Set();
+  const receipt=(p,identity,name,quality)=>[p.id,p.revision,identity,name,quality].join('/');
+
   async function matchingCut(p,job,identity,signal){
-    if(!job||job.projectId!==p.id||job.status!=='done'||!job.files?.video||job.qa?.candidatePlayable===false)return null;
+    if(!job||job.kind==='manual-export'||job.projectId!==p.id||job.status!=='done'||!job.files?.video||job.qa?.candidatePlayable===false)return null;
     const expectedHash=job.qa?.artifactSha256||job.renderedSha256;
     if(!/^[a-f0-9]{64}$/.test(expectedHash||''))return null;
     const snapshot=job.snapshot||store.revision(p.id,job.revision);
@@ -71,9 +73,24 @@ export function timelinePlayback(store,media,drafts,proxyStore){
       }catch{signal?.throwIfAborted();}
     }
     if(!descriptor){
-      const still=mode==='still',existing=still&&await drafts.cachedSegment(p,frame,1,Boolean(frozenPicture),options);
-      const file=existing||await (still?drafts.still:drafts.segment)(p,frame,signal,frozenPicture,options);
-      descriptor={source:still&&!existing?'frame':'window',...file};
+      const build=async ()=>{
+        const still=mode==='still',existing=still&&await drafts.cachedSegment(p,frame,1,Boolean(frozenPicture),options);
+        const file=existing||await (still?drafts.still:drafts.segment)(p,frame,signal,frozenPicture,options);
+        return {source:still&&!existing?'frame':'window',...file};
+      };
+      try{descriptor=await build();}
+      catch(error){
+        signal?.throwIfAborted();
+        if(!options.proxies?.size)throw error;
+        options.proxies=new Map();options.key='proxy:';
+        descriptor=await build();
+      }
+      // Prepared segments are independent files. A proxy being deleted or
+      // created between metadata and a WebKit range request must not revoke one.
+      if(options.quality==='proxy'){
+        issued.add(receipt(p,identity,descriptor.name,options.quality));
+        if(issued.size>512)issued.delete(issued.values().next().value);
+      }
     }
     current(store,p,revision);signal?.throwIfAborted();
     const url='/api/projects/'+encodeURIComponent(p.id)+'/playback/'+descriptor.name+'?revision='+revision+'&identity='+identity+'&quality='+options.quality;
@@ -87,7 +104,7 @@ export function timelinePlayback(store,media,drafts,proxyStore){
     let file;
     if(cut){
       file=await matchingCut(p,store.getJob(cut[1]),identity,signal);
-    }else if(draft&&Number(draft[2])===revision&&(name.startsWith(await draftPrefix(p,false,options))||name.startsWith(await draftPrefix(p,true,options)))){
+    }else if(draft&&Number(draft[2])===revision&&(issued.has(receipt(p,identity,name,options.quality))||name.startsWith(await draftPrefix(p,false,options))||name.startsWith(await draftPrefix(p,true,options)))){
       const folder=path.join(store.paths(p.id).cache,'drafts');
       file=await inside(path.join(folder,name),folder).catch(()=>null);
     }

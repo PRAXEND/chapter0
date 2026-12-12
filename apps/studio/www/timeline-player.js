@@ -41,7 +41,7 @@ export function createTimelinePlayer({project:initial,jobs=[],video,onFrame=()=>
     return epoch;
   }
   const alive=(n)=>!dead&&n===epoch;
-  function handle(e,n){if(!alive(n)||e?.name==='AbortError')return;playing=false;notify('error',source,e?.message||'预览读取失败。');}
+  function handle(e,n){if(!alive(n)||e?.name==='AbortError')return;playing=false;known.clear();full=null;notify('error',source,e?.message||'预览读取失败。');}
   async function describe(f,mode,signal){
     if(matches(full,f))return full;
     const cached=[...known.values()].find(d=>matches(d,f)&&(mode==='still'||d.toFrame-f>=Math.min(2*d.fps,length-f)));if(cached)return cached;

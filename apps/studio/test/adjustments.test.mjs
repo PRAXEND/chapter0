@@ -216,11 +216,12 @@ test('silent replacement drops obsolete sound and time data, one undo restores b
   const add=async name=>{const f=path.join(dir,name);await writeFile(f,name);return store.addAsset(p.id,f);};
   const a=await add('clip.mov'),b=await add('still.png'),silent=await add('silent.mp4');
   const curve=setTimeMap(c,[{frame:0,sourceFrame:0},{frame:24,sourceFrame:12},{frame:48,sourceFrame:48}]);
-  p=store.apply(p.id,store.get(p.id).revision,[{op:'add',clip:{...c,...curve,assetId:a.id,audioAdjust:{fadeIn:.5}}}]);
+  p=store.apply(p.id,store.get(p.id).revision,[{op:'add',clip:{...c,...curve,assetId:a.id,audioAdjust:{fadeIn:.5},envelope:{volume:[{frame:0,value:-4}],rotation:[{frame:0,value:23}]}}}]);
   p=store.apply(p.id,p.revision,[{op:'update',id:c.id,changes:{assetId:b.id}}]);
+  assert.deepEqual(p.timeline.clips[0].envelope,{rotation:[{frame:0,value:23}]});
   assert.equal(p.timeline.clips[0].audioAdjust,undefined);assert.equal(p.timeline.clips[0].timeMap,undefined);
   p=store.undo(p.id,p.revision);
-  assert.equal(p.timeline.clips[0].audioAdjust.fadeIn,.5);assert.deepEqual(p.timeline.clips[0].timeMap,curve.timeMap);
+  assert.equal(p.timeline.clips[0].envelope.volume[0].value,-4);assert.equal(p.timeline.clips[0].audioAdjust.fadeIn,.5);assert.deepEqual(p.timeline.clips[0].timeMap,curve.timeMap);
   p=store.apply(p.id,p.revision,[{op:'split',id:c.id,newId:'tail',atFrame:10}]);
   const tail=()=>p.timeline.clips.find(x=>x.id==='tail'),original=tail();
   assert.equal(original.timeMap.offsetFrames,10);

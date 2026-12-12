@@ -1,3 +1,4 @@
+import {readCube} from './color-grade.mjs';
 import os from 'node:os';
 import path from 'node:path';
 import {readFile,readdir,stat,copyFile,mkdir,rename,rm,realpath} from 'node:fs/promises';
@@ -15,6 +16,11 @@ export async function portableProject(project,target,styles) {
       const name=a.sha256+path.extname(a.path);
       await copyFile(a.path,path.join(temp,'assets',name),constants.COPYFILE_FICLONE);
       a.path='assets/'+name;
+    }
+    for(const lut of out.luts||[]){
+      const bytes=await readCube(lut.path,lut.sha256);
+      lut.path='assets/'+lut.sha256+'.cube';
+      await writeFile(path.join(temp,lut.path),bytes,{mode:0o600,flag:'wx'});
     }
     delete out.threadId;delete out.directorThreadStore;delete out.previousDirectorThreads;delete out.directorState;
     if(styles&&out.style){

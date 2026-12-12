@@ -8,7 +8,7 @@ import { mkdir, mkdtemp, readFile, rm } from 'node:fs/promises';
 import path from 'node:path';
 import { scanMotionWindows } from './motion-windows.mjs';
 import { dedicatedVoiceReference } from './style-audio.mjs';
-import {visiblePanes,compositionOrder} from './viewport.mjs';
+import {motionEdges,visiblePanes,compositionOrder} from './viewport.mjs';
 
 export const stages = ['problem', 'detail', 'mechanism', 'verification'];
 export function requiresFourStages(project) {
@@ -113,15 +113,15 @@ export function motionCoverage(p, sourceFrames, policy, queries = [], reason = '
   let videoFrames = 0,
     stillFrames = 0,
     witnessedFrames = 0;
-  const edges = [...new Set(clips.flatMap((c) => [c.start, c.start + c.duration]))].sort((a, b) => a - b);
+  const edges = [...new Set(clips.flatMap((c) => [c.start, ...motionEdges(c), c.start + c.duration]))].sort((a, b) => a - b);
   for (let i = 0; i < edges.length - 1; i++) {
     const active = clips.filter((c) => c.start <= edges[i] && c.start + c.duration > edges[i]);
     if (!active.length) continue;
     const visible = active.some(c=>c.viewport||hasAlpha(c))
-      ? visiblePanes(active.map(clip=>({clip})),p.profile).map(pane=>pane.shot.clip) : [active.at(-1)];
+      ? visiblePanes(active.map(clip=>({clip})),p.profile,edges[i]).map(pane=>pane.shot.clip) : [active.at(-1)];
     const n = edges[i + 1] - edges[i];
     if (visible.some(c=>assets.get(c.assetId)?.kind==='video')) videoFrames += n;
-    else stillFrames += n;
+    else if(visible.length) stillFrames += n;
     if (visible.some(c=>proven.has(c.id))) witnessedFrames += n;
   }
   const totalFrames = videoFrames + stillFrames;

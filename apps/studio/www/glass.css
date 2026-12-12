@@ -769,3 +769,87 @@ dialog.grade-sheet {width:1030px;max-width:96vw;max-height:95vh}
   box-shadow:inset 0 0 1px 1px #fff5,0 0 0 4px var(--well);margin:7px}
 .color-wheel i {position:absolute;width:11px;height:11px;border-radius:50%;border:2px solid #fff;box-shadow:0 0 2px 2px #0004;transform:translate(-50%,-50%)}
 @media(max-height:670px){dialog.grade-sheet{padding:13px 17px}.grade-sheet form{gap:9px}.color-split>*{gap:6px}.grade-tools .curve-graph{max-height:24vh}.scope-desk img{height:160px}}
+
+/* The inspector's tool strip stays in the same place across categories.
+   The larger controls below it only change visibility, retaining pending inputs. */
+.workspace .inspector h3 {display:flex;gap:6px;align-items:center;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.workspace .inspector h3 .glyph {width:15px;height:15px;flex-shrink:0;color:var(--muted)}
+.workspace .inspector [data-act=lock] {flex-shrink:0;font-size:11px}
+.property-tabs {display:flex;gap:1px;align-items:center;margin:10px 0 12px;border-bottom:1px solid var(--edge)}
+.workspace .property-tabs button {flex:1 1 auto;position:relative;border:none;border-radius:8px 8px 0 0;box-shadow:none;background:transparent;color:var(--muted);padding:5px 1px 9px;font-size:12px;line-height:1.25;white-space:nowrap}
+.workspace .property-tabs button[aria-pressed=true] {color:var(--ink);font-weight:600}
+.property-tabs button[aria-pressed=true]::after {content:"";position:absolute;bottom:-1px;height:2px;left:17%;right:17%;border-radius:4px;background:var(--glow);box-shadow:0 -3px 11px #9de4ce66}
+.clip-launch {display:flex;gap:6px;margin:7px 0 10px}
+.workspace .clip-launch button {display:flex;flex:1 1 auto;align-items:center;justify-content:center;white-space:nowrap;gap:6px;padding:7px 2px;font-size:12px;margin:0;line-height:1.15;min-height:36px;border-radius:10px;font-weight:520;background:linear-gradient(155deg,var(--film),transparent),var(--well)}
+.workspace .clip-launch button:hover {background-color:var(--highlight)}
+.workspace .clip-launch .glyph {width:16px;height:16px;color:var(--glow)}
+.workspace .clip-launch .clip-mask .glyph {color:inherit}
+.workspace .clip-launch .clip-grade .glyph {stroke:#e4b678}
+:root[data-theme=light] .workspace .clip-launch .clip-grade .glyph {stroke:#905826}
+.workspace .inspector [data-property-section][hidden] {display:none!important}
+.workspace .inspector [data-property-section] .actions {gap:5px}
+.workspace .inspector [data-property-section] .actions button {flex:auto;font-size:11.5px;padding:5px}
+.lut-pick {display:flex;align-items:center;justify-content:space-between;margin:12px 0 4px;font-size:12px}
+.lut-pick .import-pick {font-weight:500;padding:5px 10px;font-size:12px}
+.lut-pick .glyph {width:14px}
+@container (max-width:275px){.workspace .clip-launch button {flex-direction:column;gap:4px;font-size:11px}.clip-launch {gap:4px}}
+
+
+.workspace .add-row {gap:4px}
+.workspace .add-row :is(button,.import-pick){line-height:1.2;font-weight:510;font-size:11.5px;padding:4px 3px;white-space:nowrap;gap:3px;border-radius:9px}
+.workspace .add-row button .glyph {width:14px}
+@media(max-width:1080px){.workspace .add-row button .glyph {display:none}}
+.editor-sheet.cue-room {width:min(965px,96vw)}
+.cue-room .cue-filters,.cue-room .cue-actions {display:flex;gap:8px;align-items:center}
+.cue-filters label {flex:1;display:flex;position:relative}
+.cue-filters label .glyph {position:absolute;left:10px;top:9px;width:15px;height:15px;color:var(--muted)}
+.cue-filters label input {padding-left:30px}
+.cue-room select,.cue-filters>input {width:22%;min-width:105px}
+.cue-filters button,.cue-actions button {font-size:12px;font-weight:510;white-space:nowrap}
+.cue-actions [data-cue=previous] {margin-left:auto}
+.cue-actions output {font-size:12px;color:var(--muted);font-variant-numeric:tabular-nums}
+.cue-scroll {height:min(48vh,530px);overflow:auto;background:var(--well);border:1px solid var(--edge);border-radius:12px;scroll-padding-top:34px}
+.cue-room table {width:100%;table-layout:fixed;border-collapse:collapse;min-width:604px}
+.cue-room th {font-size:11.5px;color:var(--muted);font-weight:550;position:sticky;top:0;text-align:left;background:var(--solid);z-index:1;padding:9px 8px}
+.cue-room th:first-child {width:60px}
+.cue-room th:nth-child(2),.cue-room th:nth-child(3){width:117px}
+.cue-room th:last-child {width:85px}
+.cue-room td {padding:4px;border-bottom:1px solid var(--edge)}
+.cue-room td :is(input,textarea) {font-size:12px;background:transparent;padding:6px;border-color:transparent;border-radius:7px;box-shadow:none;line-height:1.4}
+.cue-room td textarea {resize:vertical;min-height:35px;display:block;font-size:13px}
+.cue-room :is(td input,td textarea):is(:focus,:hover){background:var(--well);border-color:var(--edge)}
+.cue-room td button {font-size:11px;padding:5px 7px;min-width:30px;margin-left:3px}
+.cue-room [data-cue=seek] {background:none;box-shadow:none;border:none;font-variant-numeric:tabular-nums;color:var(--muted);font-size:12px}
+.cue-room [aria-selected=true] {background:var(--highlight);box-shadow:inset 2px 0 var(--glow)}
+.cue-room [aria-selected=true] [data-cue=seek] {color:var(--glow)}
+.cue-room tr.cue-invalid input {border-color:#e07273}
+.cue-room small {font-size:12px;font-weight:450;color:var(--muted)}
+
+
+.bin-head h2 {flex:1}
+.workspace .bin-head .open-library {display:grid;place-items:center;min-height:27px;width:29px;padding:4px;background:transparent;box-shadow:none;border:0;color:var(--muted)}
+.workspace .bin-head .open-library:hover {color:var(--glow);background:var(--film)}
+.media-bin article span b {color:#e5b575;font-weight:500}
+:root[data-theme=light] .media-bin article span b {color:#905826}
+.inspector .clip-apply {display:flex;gap:6px}
+.workspace .inspector .clip-apply .open-presets {width:fit-content;min-width:60px;padding:5px 9px;white-space:nowrap}
+.editor-sheet.shelf-room {width:min(810px,94vw)}
+.shelf-query {display:flex;gap:6px}
+.shelf-query button {white-space:nowrap;font-size:12px}
+.shelf-main {display:grid;grid-template-columns:minmax(0,1.3fr) minmax(0,1fr);gap:15px;min-height:0}
+.shelf-rows {height:min(52vh,510px);overflow:auto;min-height:0;border:1px solid var(--edge);padding:6px;border-radius:14px;background:var(--well)}
+.shelf-room label.shelf-file {display:flex;align-items:center;gap:10px;padding:10px 12px;margin:1px 0;border-radius:10px;cursor:pointer;color:var(--ink);font-weight:500}
+.shelf-file[data-picked=true] {background:var(--highlight)}
+.shelf-file:hover {background-color:var(--film)}
+.shelf-file :is(input[type=checkbox],.glyph) {width:15px;flex:none}
+.shelf-file :is(span,small) {display:block;min-width:0;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+.shelf-file span {flex:auto}
+.shelf-file b {font-size:11px;color:#ef9f78;white-space:nowrap}
+.shelf-room small,.shelf-info {font-weight:450;font-size:11.5px;color:var(--muted);word-break:break-word}
+.shelf-file small {margin-top:3px}
+.shelf-admin {display:flex;flex-direction:column;gap:10px;overflow:auto;max-height:min(52vh,510px);padding:2px 8px}
+.shelf-admin h3 {margin:0}
+.shelf-info {padding:12px 0 0;border-top:1px solid var(--edge)}
+.shelf-room .shelf-admin .import-pick {display:flex;flex-direction:row;justify-content:center;min-height:34px;align-items:center;color:var(--ink);position:relative}
+.shelf-room .import-pick:has(input:disabled) {opacity:.5}
+.shelf-note:empty {display:none}

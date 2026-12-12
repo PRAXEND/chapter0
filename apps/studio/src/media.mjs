@@ -47,6 +47,27 @@ export async function probeMedia(file, { signal } = {}) {
   return { kind: image ? 'image' : video ? 'video' : 'audio', duration, width, height, ...(pixelAspect !== 1 && {pixelAspect}), hasAudio: Boolean(audio), videoCodec: video?.codec_name, audioCodec: audio?.codec_name, frames: Number(video?.nb_frames) || undefined, sampleRate: Number(audio?.sample_rate) || undefined, frameRate };
 }
 
+// Verify managed originals once per immutable filesystem generation. Comparing
+// just dimensions and timestamps is insufficient for proxy and export parity.
+const sourceProofs=new Map();
+export async function verifyOriginal(asset,signal){
+  if(!/^[a-f0-9]{64}$/.test(asset.sha256||''))return;
+  const file=asset.path;
+  const stamp=async()=>{
+    const s=await stat(file,{bigint:true});
+    if(!s.isFile())throw Error('请选择普通素材文件');
+    return [s.dev,s.ino,s.ctimeNs,s.mtimeNs,s.size,asset.sha256].join('/');
+  };
+  signal?.throwIfAborted();
+  const generation=await stamp();
+  if(sourceProofs.get(file)===generation)return generation;
+  if(await fileHash(file,{signal})!==asset.sha256||await stamp()!==generation)
+    throw Error('素材「'+(asset.name||asset.id)+'」指纹已改变，请在素材管理中重新链接原文件。');
+  sourceProofs.set(file,generation);
+  if(sourceProofs.size>2048)sourceProofs.delete(sourceProofs.keys().next().value);
+  return generation;
+}
+
 export async function fileHash(file,{signal}={}) {
   const hash = createHash('sha256');
   for await (const chunk of createReadStream(file,{signal})) hash.update(chunk);
@@ -172,14 +193,16 @@ async function composePanes(span, media, profile,work,signal) {
       picture = 'canvas';
     }
     const blend=clip.pictureAdjust?.blend;
-    if(blend&&blend!=='normal'){
+    const spatial=['rotation','offsetX','offsetY'].some(k=>clip.envelope?.[k]);
+    const positioned=spatial&&(fade||blend&&blend!=='normal');
+    if(blend&&blend!=='normal'&&!positioned){
       chains.push(`[${picture}]split[base${i}][over${i}]`,
         `[over${i}]crop=${rect.width}:${rect.height}:${rect.x}:${rect.y},format=gbrp[below${i}]`,
         `[${source}]format=gbrp[above${i}]`,
         `[below${i}][above${i}]blend=all_mode=${blend}:shortest=1,format=yuv420p[result${i}]`);
       source='result'+i;picture='base'+i;
     }
-    if (fade) {
+    if (fade&&!positioned) {
       let under = picture;
       if (!full || hasAlpha(clip)) {
         chains.push(`[${picture}]split[back${i}][part${i}]`,
@@ -199,7 +222,28 @@ async function composePanes(span, media, profile,work,signal) {
     if (full && !hasAlpha(clip)) picture = source;
     else {
       const placement=animatedLayer(chains,clip,i,source,rect,span,profile.fps);
-      chains.push(`[${picture}][${placement.source}]overlay=x=${placement.x}:y=${placement.y}:shortest=1[stage${i}]`);
+      const over=`overlay=x=${placement.x}:y=${placement.y}:shortest=1`;
+      if(positioned){
+        // Resolve both the color and the alpha in canvas space. Blending a crop
+        // before the transform drags the old background along with the layer.
+        const mix=blend&&blend!=='normal';
+        chains.push(`color=c=black@0:s=${profile.width}x${profile.height}:r=${profile.fps},format=yuva420p[clear${i}]`,
+          `[clear${i}][${placement.source}]${over}:format=auto,format=yuva420p,split[placed${i}][maskplane${i}]`,
+          `[maskplane${i}]alphaextract[coverage${i}]`,
+          `[${picture}]split=${1+Number(!!mix)+Number(fade)}[main${i}]`+(mix?`[underMix${i}]`:'')+(fade?`[underFade${i}]`:''));
+        let front='placed'+i;
+        if(mix){
+          chains.push(`[underMix${i}]format=gbrp[below${i}]`,`[${front}]format=gbrp[above${i}]`,
+            `[below${i}][above${i}]blend=all_mode=${blend}:shortest=1,format=yuv420p[result${i}]`);
+          front='result'+i;
+        }
+        if(fade){
+          chains.push(`[${front}]format=yuv420p[transition${i}]`,`[transition${i}][underFade${i}]${blendFilter(clip,span.start)}[fade${i}]`);
+          front='fade'+i;
+        }
+        chains.push(`[${front}][coverage${i}]alphamerge=shortest=1[paint${i}]`,
+          `[main${i}][paint${i}]overlay=shortest=1[stage${i}]`);
+      }else chains.push(`[${picture}][${placement.source}]${over}[stage${i}]`);
       picture = 'stage' + i;
     }
   }
@@ -340,6 +384,7 @@ async function readSources(project,relevant,directory,fps,signal){
     if (!asset?.path) throw new Error(`片段 ${c.id} 缺少素材`);
     if (!media.has(asset.id)) {
       const file = path.resolve(directory, asset.path);
+      await verifyOriginal({...asset,path:file},signal);
       media.set(asset.id, { ...asset, ...await probeMedia(file, { signal }), path: file });
     }
     const info = media.get(asset.id);

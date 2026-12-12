@@ -96,3 +96,34 @@ test('custom mask paths and layer operations use identical math for QA and rende
   assert.ok(at(32)[0]>220&&at(32)[2]>220,'screen');
   assert.ok(at(2)[0]<18&&at(2)[2]>220,'outside');
 });
+
+import {visiblePanes,motionEdges} from '../src/viewport.mjs';
+test('visibility follows motion and never credits unproven blended action',()=>{
+  const base={clip:{start:0,duration:25}},top={clip:{start:0,duration:25,envelope:{opacity:keys(0,100,'linear')}}};
+  const visible=i=>visiblePanes([base,top],{width:160,height:90},i).map(p=>p.shot);
+  assert.deepEqual(visible(0),[base]);assert.deepEqual(visible(24),[top]);
+  assert.ok(motionEdges(top.clip).includes(3));
+  top.clip.envelope.offsetX=keys(0,100,'linear');
+  assert.deepEqual(visible(24),[base]);assert.deepEqual(visible(12),[base,top]);
+  top.clip.pictureAdjust={blend:'multiply'};assert.deepEqual(visible(12),[base]);
+});
+test('moving multiply blends with the destination, never the background it left behind',async t=>{
+  const dir=await mkdtemp(path.join(os.tmpdir(),'vs-positions-'));t.after(()=>rm(dir,{recursive:true,force:true}));
+  const tool=await requiredTool('ffmpeg');
+  const run=(...args)=>execFileSync(tool,[...ffBase,...args]);
+  const assets=[];
+  for(const [id,source] of [['base','color=red:s=160x90,drawbox=x=80:w=80:h=90:y=0:t=fill:color=blue'],['top','color=gray:s=160x90']]){
+    const file=path.join(dir,id+'.png');
+    run('-f','lavfi','-i',source,'-frames:v','1',file);
+    assets.push({...await probeMedia(file),path:file,id});
+  }
+  const clips=assets.map(a=>({id:a.id,assetId:a.id,track:'video',start:0,duration:25}));
+  Object.assign(clips[1],{viewport:{x:0,y:0,width:.5,height:1},pictureAdjust:{blend:'multiply'},envelope:{offsetX:keys(0,50)}});
+  const p={profile:{width:160,height:90,fps:24},assets,timeline:{clips}},output=path.join(dir,'test.mp4');
+  await renderProject(p,{directory:dir,output});
+  const data=run('-i',output,'-vf','select=eq(n\\,24)','-frames:v','1','-f','rawvideo','-pix_fmt','rgb24','-');
+  const at=x=>[...data.slice((160*45+x)*3,(160*45+x+1)*3)];
+  assert.ok(at(40)[0]>225,String(at(40)));
+  const right=at(112);
+  assert.ok(right[2]>105&&right[2]<155&&right[0]<20,String(right));
+});

@@ -15,7 +15,7 @@ import {validateSoundDesign} from './style-sounds.mjs';
 import {dedicatedVoiceReference,henryV8,audioSelection} from './style-audio.mjs';
 import { DatabaseSync } from 'node:sqlite';
 import { randomUUID, createHash } from 'node:crypto';
-import { createReadStream, mkdirSync, writeFileSync, renameSync, rmSync } from 'node:fs';
+import { createReadStream, mkdirSync, readFileSync, lstatSync, writeFileSync, renameSync, rmSync } from 'node:fs';
 import { copyFile, link, mkdir, realpath, stat, unlink } from 'node:fs/promises';
 import { constants } from 'node:fs';
 import path from 'node:path';
@@ -183,11 +183,16 @@ export function createStore(root=defaultRoot(),{probeMedia,onRevision}={}) {
     const {size}=parseCube(bytes),sha256=digest(bytes),file=path.join(paths(id).assets,sha256+'.cube');
     return mutate(id,base,p=>{
       const list=p.luts??=[];
-      if(list.some(a=>a.sha256===sha256))return false;
-      if(list.length>=64)throw fault('每个工程最多保存 64 份调色表。');
+      const existing=list.find(a=>a.sha256===sha256);
+      if(existing)try{
+        const info=lstatSync(file);
+        if(info.isFile()&&info.size===bytes.length&&digest(readFileSync(file))===sha256)return false;
+      }catch(e){if(e.code!=='ENOENT')throw e;}
+      if(!existing&&list.length>=64)throw fault('每个工程最多保存 64 份调色表。');
       const tmp=file+'.'+randomUUID()+'.tmp';
       try{writeFileSync(tmp,bytes,{mode:0o600,flag:'wx'});renameSync(tmp,file);}
       finally{rmSync(tmp,{force:true});}
+      if(existing){existing.path=file;return;}
       list.push({name:text(path.basename(name||'调色表.cube'),128),sha256,path:file,size});
     });
   }
@@ -207,7 +212,27 @@ export function createStore(root=defaultRoot(),{probeMedia,onRevision}={}) {
       const sha256=hash.digest('hex');
       const existing=get(id);
       if(guard&&existing.revision!==guard.baseRevision)throw conflicts();
-      if(existing.assets.some(a=>a.sha256===sha256))return registered(existing,sha256);
+      const match=existing.assets.find(a=>a.sha256===sha256);
+      if(guard?.relink&&match?.id!==guard.relink)throw fault('所选文件与原素材指纹不同，未替换素材。',422);
+      if(match){
+        // Only the exact registered content can repair a missing or changed
+        // original. Publish by same-directory rename so no reader sees half a file.
+        if(path.dirname(path.resolve(match.path))!==path.resolve(dirs.assets)||!path.basename(match.path).startsWith(sha256))
+          throw fault('该文件不属于本工程的素材目录。',422);
+        let valid=false;
+        try{
+          const old=lstatSync(match.path);
+          if(old.isFile()&&old.size===info.size){
+            const digest=createHash('sha256');for await(const block of createReadStream(match.path))digest.update(block);
+            valid=digest.digest('hex')===sha256;
+          }
+        }catch(e){if(e.code!=='ENOENT')throw e;}
+        guard?.signal?.throwIfAborted();
+        if(valid)return registered(existing,sha256);
+        return registered(mutate(id,guard?.baseRevision,()=>{
+          renameSync(temp,match.path);
+        }),sha256);
+      }
       const probe=await probeMedia(temp);
       const ext=path.extname(file).toLowerCase().replace(/[^a-z0-9.]/g,'').slice(0,10);
       const target=path.join(dirs.assets,sha256+ext);
@@ -253,7 +278,13 @@ export function createStore(root=defaultRoot(),{probeMedia,onRevision}={}) {
         // Keep normalization inside the edit transaction so Undo restores the old ramp and mix.
         if(before&&candidate.assetId!==before.assetId&&candidate.track==='video'){
           const asset=p.assets.find(a=>a.id===candidate.assetId);
-          if(asset&&!asset.hasAudio)delete candidate.audioAdjust;
+          if(asset&&!asset.hasAudio){
+            delete candidate.audioAdjust;
+            if(candidate.envelope?.volume){
+              const {volume,...picture}=candidate.envelope;
+              if(Object.keys(picture).length)candidate.envelope=picture;else delete candidate.envelope;
+            }
+          }
           if(asset?.kind==='image'){
             delete candidate.sampleWindow;delete candidate.timeMap;candidate.sourceIn=0;candidate.speed=1;
           }

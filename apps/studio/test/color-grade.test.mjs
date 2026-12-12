@@ -24,6 +24,7 @@ test('cube parser accepts numeric grids only, validates framing and bounds trans
     assert.equal(validLook(value),false);
   assert.match(grade({look:{lut:'2'.repeat(64)}})[0],/grade-[0-9a-f]{32}\.cube/);
 });
+import {portableProject} from '../src/library.mjs';
 test('an imported LUT survives a portable project round trip and changes exported pixels',async t=>{
   const dir=await mkdtemp(path.join(os.tmpdir(),"grade-test's project ")),store=createStore(dir,{probeMedia});
   t.after(async()=>{store.close();await rm(dir,{recursive:true,force:true});});
@@ -39,7 +40,12 @@ test('an imported LUT survives a portable project round trip and changes exporte
   const manifest=path.join(store.paths(id).directory,'project.vstudio.json');
   store.snapshot(edited,manifest);
   const raw=JSON.parse(await readFile(manifest));assert.equal(raw.luts[0].path,'assets/'+look.lut+'.cube');
-  const copy=await store.importSnapshot(manifest);
+  const portable=await portableProject(edited,path.join(dir,'delivery'));
+  const bundle=JSON.parse(await readFile(portable));
+  assert.equal(bundle.luts[0].path,raw.luts[0].path);
+  const receiving=createStore(path.join(dir,'recipient'),{probeMedia});
+  t.after(()=>receiving.close());
+  const copy=await receiving.importSnapshot(portable);
   assert.notEqual(copy.luts[0].path,edited.luts[0].path);
   const output=path.join(dir,'check.mp4'),still=path.join(dir,'check.jpg');
   await renderProject(copy,{directory:dir,output});
@@ -50,4 +56,11 @@ test('an imported LUT survives a portable project round trip and changes exporte
   }
   await writeFile(copy.luts[0].path,'corrupted');
   await assert.rejects(renderProjectFrame(copy,{directory:dir,output:still,frame:6}),/指纹/);
+  await assert.rejects(portableProject(copy,path.join(dir,'broken')),/指纹/);
+  const repaired=receiving.addLut(copy.id,copy.revision,'fixed.cube',swap);
+  assert.equal(repaired.luts.length,1);assert.deepEqual(repaired.luts,copy.luts);
+  await renderProjectFrame(repaired,{directory:dir,output:still,frame:6});
+  await rm(repaired.luts[0].path);
+  const restored=receiving.addLut(copy.id,repaired.revision,'restore.cube',swap);
+  assert.deepEqual(await readFile(restored.luts[0].path),swap);
 });

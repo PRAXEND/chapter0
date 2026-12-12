@@ -263,6 +263,25 @@ try{
  truth(adjusted.pictureAdjust.rotate===90&&adjusted.pictureAdjust.brightness===35&&adjusted.audioAdjust.fadeIn===.45,'画面声音同时保存');
  truth(!el('trial-frame'),'旧试调清理');
  seekDesk(10);
+ {
+   const sheet=()=>document.querySelector('dialog.editor-sheet[open]');
+   const setField=(f,v)=>{f.value=v;f.dispatchEvent(new Event('input',{bubbles:true}));};
+   input('clip-picker','monitor-source');
+   document.querySelector('.open-presets').click();await wait(sheet,'打开预设');
+   setField(sheet().querySelector('[name=titleText]'),'日光');
+   live=await committed(()=>sheet().querySelector('[name=remember]').click(),'保存画面预设');
+   truth(live.timeline.presets.some(x=>x.name==='日光'&&x.kind==='video'&&x.changes.pictureAdjust.brightness===35),'保存当前画面参数');
+   document.querySelector('.open-library').click();await wait(sheet,'打开分箱');
+   const q=sel=>sheet().querySelector(sel);
+   q('[data-asset="'+film.id+'"]').click();setField(q('[name=folder]'),'现场');setField(q('[name=tags]'),'动作，入场');setField(q('[name=star]'),'yes');
+   q('[data-library=scan]').click();await wait(()=>q('.shelf-note').textContent.includes('全部可用'),'核对原片指纹');
+   live=await committed(()=>q('[type=submit]').click(),'保存素材分箱');
+   truth(live.timeline.catalog.some(x=>x.folder==='现场'&&x.favorite&&x.tags.length===2),'分箱、标签与收藏');
+   input('media-filter','folder:现场');input('media-query','入场');
+   truth(document.querySelectorAll('[data-media]').length===1,'筛选分箱中的标签');
+   input('media-filter','');input('media-query','');input('clip-picker','monitor-source');
+   ok('本机核对、素材分箱、收藏、标签与画面预设');
+ }
  live=await committed(()=>click('detach','monitor-source'),'分离音频');
  truth(live.timeline.groups[0].members.includes('monitor-source')&&live.timeline.groups[0].kind==='link','分离后关联原画面');
  truth(live.timeline.clips.some(c=>c.track==='narration'&&c.audioAdjust.fadeIn===.45)&&live.timeline.clips.find(c=>c.id==='monitor-source').muted,'分离后静音原音轨');
@@ -278,6 +297,19 @@ try{
  live=await committed(()=>click('save-clip',caption.id),'字幕样式');
  const styled=live.timeline.clips.find(c=>c.id===caption.id);
  truth(styled.style.color==='#336699'&&styled.style.backgroundColor==='#333333'&&styled.portraitPlacement==='free','竖屏独立字幕');
+ {
+   document.querySelector('.open-captions').click();
+   const dialog=()=>document.querySelector('.cue-room[open]');await wait(dialog,'打开字幕表');
+   const q=sel=>dialog().querySelector(sel),cue=a=>q('[data-cue="'+a+'"]').click();
+   q('[name=query]').value='一句';q('[name=query]').dispatchEvent(new Event('input',{bubbles:true}));
+   q('[name=replacement]').value='一段';cue('replace');q('textarea').setSelectionRange(2,2);cue('split');
+   truth(dialog().querySelectorAll('tbody tr').length===2,'光标处分句');cue('seek');cue('merge');
+   q('[name=paint]').value='mint';cue('style');
+   live=await committed(()=>q('button[type=submit]').click(),'保存整批字幕');
+   const updated=live.timeline.clips.find(c=>c.id===caption.id);
+   truth(updated.text==='一段\n话'&&updated.style.color==='#8cead1'&&updated.start===3&&updated.duration===30,'批量替换与合并');
+   ok('字幕表定位、查找替换、拆分、合并、预设与时码');
+ }
  click('asset-play',film.id);await wait(()=>el('source-out'));
  input('source-in',6);input('source-out',21);
  live=await committed(()=>click('src-add',film.id),'原片入出点');

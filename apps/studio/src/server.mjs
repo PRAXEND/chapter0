@@ -129,7 +129,7 @@ export async function startStudio({root=defaultRoot(),port=0,legacyRoot,dependen
       }
       if(parts[0]!=='api'){
         const name=url.pathname==='/'?'index.html':url.pathname.slice(1);
-        const pageFiles=['index.html','app.js','motion-clock.js','timeline-player.js','timeline.js','studio.css','timeline.css','workbench.css','guide.js','guide-data.js','guide-controls.js','control-state.js','clip-automation.js','advanced-inspector.js','advanced-inspector.css','adjustments.js','desk.js','workspace.js','tracks.js','track-panel.js','precision.js','monitor-tools.js','envelopes.js','envelope-editor.js','mask-editor.js','frame-tools.js','color-grade.js','color-room.js','glass.css'];
+        const pageFiles=['index.html','app.js','motion-clock.js','timeline-player.js','timeline.js','studio.css','timeline.css','workbench.css','guide.js','guide-data.js','guide-controls.js','control-state.js','clip-automation.js','advanced-inspector.js','advanced-inspector.css','adjustments.js','desk.js','workspace.js','tracks.js','track-panel.js','precision.js','monitor-tools.js','envelopes.js','envelope-editor.js','mask-editor.js','frame-tools.js','color-grade.js','color-room.js','caption-room.js','captions.js','library-tools.js','library-room.js','glass.css'];
         const helpImage=/^guide\/(new|edit|inspector|advanced|assets|style|settings|deliver|tools|blind)\.jpg$/.test(name);
         if((!pageFiles.includes(name)&&!helpImage)||method!=='GET')throw fault('页面不存在。',404);
         res.setHeader('Content-Type',helpImage?'image/jpeg':name.endsWith('.css')?'text/css; charset=utf-8':name.endsWith('.js')?'text/javascript; charset=utf-8':'text/html; charset=utf-8');
@@ -218,6 +218,19 @@ export async function startStudio({root=defaultRoot(),port=0,legacyRoot,dependen
         if((action==='undo'||action==='redo')&&!part&&method==='POST'){
           const b=await readJson(req);
           return json(res,disclose(store[action](id,b.baseRevision)));
+        }
+        if(action==='media-status'&&!part&&method==='GET'){
+          const controller=new AbortController(),abort=()=>{if(!res.writableEnded)controller.abort();};
+          res.once('close',abort);
+          try{
+            const missing=[];
+            for(const a of p.assets){
+              controller.signal.throwIfAborted();
+              try{await media.verifyOriginal(a,controller.signal);}
+              catch(e){controller.signal.throwIfAborted();missing.push({id:a.id,reason:e.code==='ENOENT'?'文件离线':'指纹或读取异常'});}
+            }
+            return json(res,{missing,revision:p.revision});
+          }finally{res.off('close',abort);}
         }
         if(action==='luts'&&!part&&method==='POST'){
           const blocks=[];let size=0;
@@ -327,6 +340,12 @@ export async function startStudio({root=defaultRoot(),port=0,legacyRoot,dependen
           name=path.basename(name||'media').slice(0,180);
           const tmp=path.join(store.paths(id).cache,'import-'+randomUUID()+path.extname(name).replace(/[^.a-zA-Z0-9]/g,'').slice(0,10));
           try{if(remote)await downloadPublic(remote,tmp);else await saveUpload(req,tmp,12*1024**3);
+            if(action==='assets'&&req.headers['x-relink-asset']){
+              const relink=decodeURIComponent(req.headers['x-relink-asset']),baseRevision=Number(req.headers['x-project-revision']);
+              if(!p.assets.some(a=>a.id===relink)||!Number.isInteger(baseRevision))throw fault('请指定要重连的素材和工程版本。');
+              const {revision}=await store.addAsset(id,tmp,{name},{relink,baseRevision});
+              return json(res,{revision});
+            }
             const a=await store.addAsset(id,tmp,{name,...source});return json(res,{...a,path:undefined},201);
           }finally{await rm(tmp,{force:true});}
         }

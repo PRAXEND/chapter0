@@ -59,6 +59,12 @@ test('proxies are preview-only, preserve original sound, have verified clocks, f
   const review=path.join(store.paths(p.id).cache,'drafts',exact.name);
   assert.equal((await media.probeMedia(review)).width,1280);
   const mp4=path.join(dir,'full.mp4');
+  const signed={...options,identity:new URL(proxy.url,'http://local').searchParams.get('identity')};
+  const backup=await readFile(a.path);
+  await writeFile(a.path,'wrong-file');
+  await assert.rejects(player.file(p,proxy.name,signed),/指纹/);
+  await assert.rejects(media.renderProject(p,{directory:dir,output:mp4}),/指纹/);
+  await writeFile(a.path,backup);
   await writeFile(used.get(a.id).path,'truncated');
   assert.equal((await proxies.sources(p,'proxy',signal)).size,0);
   await media.renderProject(p,{directory:dir,output:mp4,proxies:used});
@@ -66,4 +72,7 @@ test('proxies are preview-only, preserve original sound, have verified clocks, f
   assert.deepEqual(p,store.get(p.id));assert.deepEqual(await readFile(a.path),await readFile(file));
   await proxies.apply(p,{op:'clear',id:a.id},signal);
   assert.equal((await proxies.list(p,signal))[0].ready,false);
+  assert.equal(await player.file(p,proxy.name,signed),video);
+  const rebuilt=await player.describe(p,options);
+  assert.equal(rebuilt.proxyCount,0);assert.notEqual(rebuilt.name,proxy.name);
 });
