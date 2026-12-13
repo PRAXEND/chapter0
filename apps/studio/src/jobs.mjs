@@ -1,3 +1,6 @@
+import {panels} from '../www/workbench-links.js';
+import {publicField,publicText} from './source-privacy.mjs';
+import {editTarget,refreshTarget} from './edit-target.mjs';
 import {intentHash,validRequestId} from './request-key.mjs';
 import {currentStyle} from './style-catalog.mjs';
 import {activeStyleMusicCredit} from './style-audio.mjs';
@@ -20,7 +23,8 @@ export function createQueue({store, director, media, reviewProject, finalReviewe
     const j=store.getJob(id);
     const msg=typeof message==='string'?message:message?.message||message?.text||message?.type;
     if(!msg)return;
-    change(id,{events:[...(j.events||[]),{at:stamp(),message:String(msg).slice(0,1400)}].slice(-120)});
+    const panel=message?.type==='studio-panel'&&typeof message.panel==='string'&&Object.hasOwn(panels,message.panel)?message.panel:null;
+    change(id,{events:[...(j.events||[]),{at:stamp(),message:String(msg).slice(0,1400),...(panel&&{panel})}].slice(-120)});
   }
   function kick(){
     if(stopping||scheduled)return;
@@ -52,6 +56,7 @@ export function createQueue({store, director, media, reviewProject, finalReviewe
       const engine=input.engine??(p.settings.engine==='local'?'local':'codex');
       if(!['local','codex'].includes(engine))throw fault('创作引擎无效。');
       input={...input,engine};
+      if(input.selection!=null)input.selection=editTarget(p,input.selection);
     }
     const previous=jobs.find(j=>activeStates.includes(j.status));
     if(previous)throw fault('此工程正在处理任务，可先暂停或等待完成。',409);
@@ -89,7 +94,9 @@ export function createQueue({store, director, media, reviewProject, finalReviewe
         }
         if(prepare)await prepare(store.get(projectId),{signal,onProgress:note,kind:j.kind,message:j.input?.message});
         note(reviewCandidate?'Codex 正在回看已导出的首版':'正在组织素材和剪辑');
-        const outcome=await director.run(projectId,{...j.input,reviewCandidate,jobId:id,kind:j.kind,signal,onEvent:note});
+        signal.throwIfAborted();
+        const selection=refreshTarget(store.get(projectId),j.input.selection);
+        const outcome=await director.run(projectId,{...j.input,...(selection&&{selection}),reviewCandidate,jobId:id,kind:j.kind,signal,onEvent:note});
         if(signal.aborted)throw signal.reason;
         if(outcome?.awaitingSequenceApproval){
           change(id,{status:'awaiting-plan',approval:outcome.awaitingSequenceApproval,input:{...j.input,approvedSequenceHash:undefined}});
@@ -151,12 +158,12 @@ export function createQueue({store, director, media, reviewProject, finalReviewe
         files.credits=path.join(directory,'素材与事实来源.txt');
         const lines=sources.filter(a=>a.id!==musicCredit?.assetId).map(a=>[a.name,a.source.credit||a.source.author,a.source.license||a.source.rights,a.source.url,a.source.licenseUrl].filter(Boolean).join(' · '));
         if(musicCredit)lines.push(musicCredit.line);
-        const factsText=facts.map(f=>[f.text,f.url].filter(Boolean).join(' · '));
-        await writeFile(files.credits,[...lines,...factsText].join('\n')+'\n');
+        const factsText=facts.map(f=>[f.text,f.sourceTitle,f.url,f.sourceId].filter(Boolean).join(' · '));
+        await writeFile(files.credits,publicText([...lines,...factsText].join('\n')+'\n'));
       }
       files.project=await portableProject(p,path.join(directory,'工程'),styles);
       files.review=path.join(directory,'review.json');const temp=files.review+'.tmp';
-      await writeFile(temp,JSON.stringify(qa,null,2));await rename(temp,files.review);
+      await writeFile(temp,JSON.stringify(qa,publicField,2));await rename(temp,files.review);
       const latest=store.get(projectId);
       if(latest.revision===p.revision)store.snapshot(latest);
       let published,publicationWarning;
@@ -195,26 +202,38 @@ export function createQueue({store, director, media, reviewProject, finalReviewe
     if(j.firstCutId && input.engine!==undefined && input.engine!=='codex')throw fault('自动回看须使用 Codex 续作。');
     if(store.listJobs(j.projectId).some(other=>other.id!==j.id&&activeStates.includes(other.status)))throw fault('该工程另有任务正在运行。',409);
     if(j.phase==='creative'&&j.input.engine!=='local'&&input.engine!=='local'&&!input.confirmRetry)throw fault('上次 Codex 回合可能已完成。请检查当前时间线后选择续作，或直接渲染已有剪辑。',409);
-    change(id,{status:'queued',error:null,input:{...j.input,...input}});kick();return store.getJob(id);
+    const latest=store.get(j.projectId);
+    const selection=input.selection==null?refreshTarget(latest,j.input.selection):editTarget(latest,input.selection);
+    change(id,{status:'queued',error:null,input:{...j.input,...input,...(selection&&{selection})}});kick();return store.getJob(id);
   }
   function pause(id){
     const j=store.getJob(id);if(j.status==='queued'){change(id,{status:'paused'});return store.getJob(id);}
     const ctrl=running.get(id);if(ctrl){change(id,{status:'pausing'});ctrl.abort(new Error('用户已暂停'));}
     return store.getJob(id);
   }
-  async function redirect(id,{message,selection,engine}){
+  async function redirect(id,{message,selection,engine,baseRevision}){
     if(typeof message!=='string'||!message.trim()||message.length>10000)throw fault('请输入本次新的制作要求。');
     const j=store.getJob(id);
     if(engine!==undefined&&!['local','codex'].includes(engine))throw fault('创作引擎无效。');
     if(j.firstCutId && engine==='local')throw fault('自动回看须使用 Codex。');
+    const project=store.get(j.projectId);
+    if(baseRevision!==undefined&&baseRevision!==project.revision)throw fault('工程已更新，请确认最新选区后重新发送。',409);
+    selection=editTarget(project,selection);
     const requested=engine||(j.phase==='creative'?j.input.engine:'codex')||'codex';
     if(j.status==='queued'&&j.phase==='creative'){
       change(id,{input:{...j.input,engine:requested,message:[j.input.message,message].filter(Boolean).join('\n'),selection:selection||j.input.selection}});
       event(id,'已更新本轮制作要求');return store.getJob(id);
     }
     if(j.status==='running'&&j.phase==='creative'&&j.input.engine!=='local'&&requested==='codex'&&director.steer){
-      try{await director.steer(j.projectId,{jobId:id,message});event(id,'已把新要求传入当前 Codex 回合');return store.getJob(id);}
-      catch(e){if(e.status!==409)throw e;}
+      // A failed steer can have an unknown receipt. Keep the original turn
+      // alive; restarting it here could bill and apply the same request twice.
+      await director.steer(j.projectId,{jobId:id,message,selection});
+      const latest=store.getJob(id);
+      if(latest.phase==='creative'){
+        change(id,{input:{...latest.input,message:[latest.input.message,message].filter(Boolean).join('\n'),
+          selection:selection??latest.input.selection}});
+      }
+      event(id,'已把新要求传入当前 Codex 回合');return store.getJob(id);
     }
     if(!activeStates.includes(j.status))throw fault('任务已结束，请从当前工程发起改稿。',409);
     pause(id);
@@ -233,5 +252,10 @@ export function createQueue({store, director, media, reviewProject, finalReviewe
     }kick();
   }
   async function close(){stopping=true;for(const ctrl of running.values())ctrl.abort(new Error('工作台已关闭'));while(running.size)await new Promise(r=>setTimeout(r,40));}
-  return {enqueue,resume,pause,redirect,recover,close};
+  async function stopPublicSearch(projectId){
+    const ids=store.listJobs(projectId).filter(j=>j.phase==='creative'&&running.has(j.id)).map(j=>j.id);
+    for(const id of ids)pause(id);
+    while(ids.some(id=>running.has(id)))await new Promise(resolve=>setTimeout(resolve,15));
+  }
+  return {enqueue,resume,pause,redirect,recover,close,stopPublicSearch};
 }

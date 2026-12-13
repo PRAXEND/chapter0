@@ -1,3 +1,4 @@
+import {baseText,rateText} from '../www/frame-clock.js';
 import {contentStage} from '../www/motion-clock.js';
 import {assText,assClock,createAss} from './text-tracks.mjs';
 
@@ -77,8 +78,9 @@ function backgroundPaths(width,height) {
     return 'm 0 0 l 0 0 '+paths.join(' ');
   });
 }
-export function portraitScript(project,layout,from,to,total) {
-  const {width,height,fps}=project.profile, s=width/1080, lines=[createAss([],project.profile)];
+export function portraitSheets(project,layout,from,to,total) {
+  const {width,height,fps}=project.profile,s=width/1080,lines=[];
+  const header=createAss([],project.profile)+'\n';
   const paths=backgroundPaths(width,height);
   const step=Math.max(1,Math.round(fps/2));
   for(let a=Math.floor(from/step)*step;a<to;a+=step) {
@@ -93,6 +95,8 @@ export function portraitScript(project,layout,from,to,total) {
       lines.push(event(0,a,b,fps,'{\\an7\\move('+[...pos(a),...pos(b)].join(',')+')\\org('+width/2+','+height/2+')\\frz'+angle(a)+'\\t(\\frz'+angle(b)+')\\bord0\\shad0\\1c&HADA59C&\\1a&H'+alpha+'&\\p3}'+paths[g]));
     }
   }
+  const pattern=lines.join('\n')+'\n';
+  lines.length=0;
   const {title,emphasis}=headline(project);
   const rows=balancedRows(title,10.55);
   lines.push(event(3,0,total,fps,typeLine({text:coloredTitle(rows,emphasis),x:width/2,y:layout.titleBottom,size:layout.titleSize})));
@@ -100,30 +104,40 @@ export function portraitScript(project,layout,from,to,total) {
     const rows=balancedRows(c.text,18);
     lines.push(event(4,c.start,c.start+c.duration,fps,typeLine({text:rows.map(assText).join('\\N'),align:5,x:width/2,y:layout.captionTop+(rows.length===1?34:67.5)*s,size:layout.captionSize,weight:600})));
   }
-  return lines.join('\n')+'\n';
+  return {header,pattern,copy:lines.join('\n')+'\n'};
+}
+export function portraitScript(project,layout,from,to,total){
+  const {header,pattern,copy}=portraitSheets(project,layout,from,to,total);
+  return header+pattern+copy;
 }
 export function portraitEnding(total,fps) {
   const black=Math.max(0,total-Math.round(.6*fps)),fade=Math.max(0,black-Math.round(1.2*fps));
   return {black,fade,musicFade:Math.max(0,black-Math.round(1.4*fps))};
 }
-export function portraitGraph(project,layout,base,from,total,to=total,freeCaptions=false) {
+export function portraitGraph(project,layout,base,from,total,to=total,freeCaptions=false,master10=false,preparedInput=null) {
   const {width,height,fps}=project.profile,{black,fade}=portraitEnding(total,fps);
-  const clock='settb=1/'+fps+',setpts=N+'+from;
-  let stage='color=c=0x030405:s='+width+'x'+height+':r='+fps+','+clock+
-    ',ass=portrait.ass:fontsdir=fonts,setpts=N[paper];[paper]'+base+'overlay=x=0:y='+layout.top+':shortest=1';
+  const clock='settb='+baseText(fps)+',setpts=N+'+from;
+  const paper=preparedInput!=null?'['+preparedInput+':v]'+clock+',ass=paper-type.ass:fontsdir=fonts,setpts=N':
+    'color=c=0x030405:s='+width+'x'+height+':r='+rateText(fps)+','+clock+',ass=portrait.ass:fontsdir=fonts,setpts=N';
+  let stage=paper+'[paper];[paper]'+base+'overlay=x=0:y='+layout.top+':shortest=1'+(master10?':format=yuv422p10':'');
   if(freeCaptions)stage+=','+clock+',ass=placed-captions.ass:fontsdir=fonts,setpts=N';
   const duration=Math.max(1,black-fade), firstTint=fade+1, fullBlack=fade+duration;
-  const fill='drawbox=c=black:t=fill';
   if(to<=firstTint)return stage+'[outportrait]';
+  // Keep ten-bit masters on an explicit ten-bit luma/chroma ramp.
+  const scale=master10?4:1;
+  const fill=master10?'lutyuv=y=64:u=512:v=512':'drawbox=c=black:t=fill';
   if(from>=fullBlack)return stage+','+fill+'[outportrait]';
-  const tail=to>fullBlack?','+fill+":enable='gte(n,"+(fullBlack-from)+")'":'';
-  if(duration===1)return stage+tail+'[outportrait]';
-  // blend's N starts at 1. The timeline gate's n is zero-based on this window.
-  const gate=from<firstTint||to>fullBlack?
-    ":enable='between(n,"+Math.max(0,firstTint-from)+','+(fullBlack-from-1)+")'":'';
-  const t='clip((N-1+'+from+'-'+fade+')/'+duration+',0,1)';
-  const curve='('+t+')*('+t+')*(3-2*('+t+'))';
-  return stage+',split[f][b];[b]'+fill+gate+'[black];[f][black]blend=all_expr=\'A*(1-'+curve+')+B*'+curve+'\':shortest=1'+gate+tail+'[outportrait]';
+  // Smoothstep is constant within one frame. Compile a table for each
+  // tinted frame that intersects this window instead of evaluating a blend
+  // expression for every pixel. The ramps use legal-range YUV black.
+  for(let frame=Math.max(from,firstTint);frame<Math.min(to,fullBlack);frame++){
+    const t=(frame-fade)/duration,weight=t*t*(3-2*t);
+    const tint=black=>'val*'+(1-weight)+'+'+(black*scale*weight);
+    const chroma=tint(128);
+    stage+=",lutyuv=y='"+tint(16)+"':u='"+chroma+"':v='"+chroma+"':enable='eq(n,"+(frame-from)+")'";
+  }
+  if(to>fullBlack)stage+=','+fill+":enable='gte(n,"+(fullBlack-from)+")'";
+  return stage+'[outportrait]';
 }
 
 export function portraitTitleProblem(title) {

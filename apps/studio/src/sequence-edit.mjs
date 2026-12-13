@@ -1,3 +1,4 @@
+import {section as clipSection} from './clip-edit.mjs';
 import {randomUUID} from 'node:crypto';
 
 const end=c=>c.start+c.duration;
@@ -48,11 +49,14 @@ export function compileSequenceEdit(project, range, block) {
     if((c.track!=='music'&&!importRecording)||['scene-sound','sfx'].includes(c.role))
       throw Error('区间边界穿过片段 '+c.id+'（'+c.start+'–'+end(c)+' 帧），请对齐完整镜头或语句。需要局部画面时可先用 studio_edit 分割镜头。');
     const left=Math.max(0,from-c.start),right=Math.max(0,end(c)-to);
-    if(left){commands.push({op:'update',id:c.id,changes:{duration:left}});kept.push({...c,duration:left});}
+    if(left){
+      const changes=clipSection(c,0,left,project);
+      commands.push({op:'update',id:c.id,changes});kept.push({...c,...changes});
+    }
     else commands.push({op:'remove',id:c.id});
     if(right){
-      const tail={...c,id:prefix+'tail-'+randomUUID().slice(0,12),start:to+delta,duration:right,
-        sourceIn:(c.sourceIn||0)+Math.round((to-c.start)*(c.speed||1))};
+      const tail={...c,sourceIn:(c.sourceIn||0)+(to-c.start)*(c.speed||1),
+        ...clipSection(c,to-c.start,c.duration,project),id:prefix+'tail-'+randomUUID().slice(0,12),start:to+delta};
       added.push(tail);
     }
   }

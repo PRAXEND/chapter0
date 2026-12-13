@@ -10,10 +10,16 @@ function run(argv) {
   text.recognitionLanguages = $(['zh-Hans', 'en-US']);
   text.usesLanguageCorrection = false;
   const labels = $.VNClassifyImageRequest.alloc.init;
+  const humans = $.VNDetectHumanRectanglesRequest.alloc.init;
   const handler = $.VNImageRequestHandler.alloc.initWithURLOptions(url, $.NSDictionary.dictionary);
   const error = Ref();
-  if (!handler.performRequestsError($([text, labels]), error)) throw Error('本机 Vision 无法分析该帧。');
-  const words = [], objects = [];
+  if (!handler.performRequestsError($([text, labels, humans]), error)) throw Error('本机 Vision 无法分析该帧。');
+  const words = [], objects = [], people = [];
+  for(let i=0;i<Math.min(12,humans.results.count);i++){
+    const obs=humans.results.objectAtIndex(i),box=obs.boundingBox;
+    if(obs.confidence>=.4)people.push({x:box.origin.x,y:1-box.origin.y-box.size.height,width:box.size.width,height:box.size.height,
+      confidence:Number(obs.confidence.toFixed(2))});
+  }
   for (let i=0; i<Math.min(10,text.results.count); i++) {
     const observation=text.results.objectAtIndex(i);
     const candidate=observation.topCandidates(1).firstObject;
@@ -33,5 +39,5 @@ function run(argv) {
       cells.push(Math.round((.2126*v[0]+.7152*v[1]+.0722*v[2])*255));
     }
   }
-  return JSON.stringify({words,objects,averageRGB:rgb.map(Math.round),cells});
+  return JSON.stringify({words,objects,people,averageRGB:rgb.map(Math.round),cells});
 }

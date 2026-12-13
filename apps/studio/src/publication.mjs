@@ -1,3 +1,4 @@
+import {sourceAt} from '../www/clip-automation.js';
 import path from 'node:path';
 import {writeFile} from 'node:fs/promises';
 import {execFile} from 'node:child_process';
@@ -12,7 +13,7 @@ export function coverComposition(project,key) {
   const portrait=key==='cover34';
   const [width,height]=portrait?[1440,1920]:[1920,1440];
   const shots=project.timeline.clips.filter(c=>c.track==='video'&&c.enabled!==false&&!c.hidden).sort((a,b)=>a.start-b.start);
-  const total=project.timeline.clips.filter(c=>c.enabled!==false&&!c.hidden).reduce((t,c)=>Math.max(t,c.start+c.duration),1);
+  const total=project.timeline.clips.filter(c=>!c.adjustment&&c.enabled!==false&&!c.hidden).reduce((t,c)=>Math.max(t,c.start+c.duration),1);
   const selected=project.publication?.[key];
   if(selected && selected.frame>=total)throw Error('发布封面所选帧已超出本版工程。');
   const anchor=portrait?shots.find(c=>Number.isInteger(c.actionFrame)):shots.findLast(c=>Number.isInteger(c.actionFrame));
@@ -35,7 +36,7 @@ export async function makePublicationPackage(p,{videoPath,directory,media,signal
   for(const name of ['cover34','cover43']){
     const {frame,shot,ass,filter}=coverComposition(p,name);
     const asset=shot&&p.assets.find(a=>a.id===shot.assetId);
-    const cue=asset?.kind==='image'?0:shot?((shot.sourceIn||0)+(frame-shot.start)*(shot.speed||1))/p.profile.fps:frame/p.profile.fps;
+    const cue=asset?.kind==='image'?0:shot?sourceAt(shot,frame-shot.start)/p.profile.fps:frame/p.profile.fps;
     const stem=path.join(directory,name+'-frame.png');
     await media.frameAt(asset?.path||videoPath,cue,stem,{signal});
     await writeFile(path.join(directory,name+'.ass'),ass);

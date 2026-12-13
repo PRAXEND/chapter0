@@ -1,3 +1,6 @@
+import {portableData} from './project-versions.mjs';
+import {publicField} from './source-privacy.mjs';
+import {readCube} from './color-grade.mjs';
 import os from 'node:os';
 import path from 'node:path';
 import {readFile,readdir,stat,copyFile,mkdir,rename,rm,realpath} from 'node:fs/promises';
@@ -10,18 +13,22 @@ export async function portableProject(project,target,styles) {
   await mkdir(path.join(temp,'assets'),{recursive:true,mode:0o700});
   try{
     const {writeFile}=await import('node:fs/promises');
-    const out=structuredClone(project);
+    const out=portableData(project);
     for(const a of out.assets){
       const name=a.sha256+path.extname(a.path);
       await copyFile(a.path,path.join(temp,'assets',name),constants.COPYFILE_FICLONE);
       a.path='assets/'+name;
     }
-    delete out.threadId;delete out.directorThreadStore;delete out.previousDirectorThreads;delete out.directorState;
+    for(const lut of out.luts||[]){
+      const bytes=await readCube(lut.path,lut.sha256);
+      lut.path='assets/'+lut.sha256+'.cube';
+      await writeFile(path.join(temp,lut.path),bytes,{mode:0o600,flag:'wx'});
+    }
     if(styles&&out.style){
       const {manifest:oldManifest,...pin}=out.style;
       out.style={...pin,...await styles.exportPortable(out.style,temp,{projectId:project.id})};
     }
-    await writeFile(path.join(temp,'project.vstudio.json'),JSON.stringify(out,null,2),{mode:0o600});
+    await writeFile(path.join(temp,'project.vstudio.json'),JSON.stringify(out,publicField,2),{mode:0o600});
     try{await rename(temp,target);}catch(error){if(!['ENOTEMPTY','EEXIST'].includes(error.code))throw error;}
     return path.join(target,'project.vstudio.json');
   }finally{await rm(temp,{recursive:true,force:true});}

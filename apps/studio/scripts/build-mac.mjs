@@ -47,6 +47,10 @@ try{
   exec('/usr/bin/xcrun',['swiftc','-parse-as-library','-O',path.join(base,'scripts','motion-webkit.swift'),'-o',helper],
     {env:{...toolEnv,MACOSX_DEPLOYMENT_TARGET:'13.5'}});
   exec('/usr/bin/codesign',['--force','--sign',process.env.STUDIO_SIGN_IDENTITY||'-',helper]);
+  const gpu=path.join(binDir,'metal-preview');
+  exec('/usr/bin/xcrun',['swiftc','-O',path.join(base,'scripts','metal-preview.swift'),'-o',gpu],
+    {env:{...toolEnv,MACOSX_DEPLOYMENT_TARGET:'13.5'}});
+  exec('/usr/bin/codesign',['--force','--sign',process.env.STUDIO_SIGN_IDENTITY||'-',gpu]);
   const githubMedia=path.join(binDir,'github-media');
   exec('/usr/bin/xcrun',['swiftc','-O',path.join(base,'scripts','github-media.swift'),'-o',githubMedia],
     {env:{...toolEnv,MACOSX_DEPLOYMENT_TARGET:'13.5'}});
@@ -75,13 +79,14 @@ try{
   if(quality)await writeFile(path.join(resources,'quality-channel'),'quality\n');
   const plist=`<?xml version="1.0" encoding="UTF-8"?><!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd"><plist version="1.0"><dict>
 <key>CFBundleIdentifier</key><string>${bundleId}</string><key>CFBundleName</key><string>${displayName}</string><key>CFBundleDisplayName</key><string>${displayName}</string>
+<key>NSMicrophoneUsageDescription</key><string>仅在你点击录音时采集旁白，确认放入后保存到本机工程。</string>
 <key>CFBundleExecutable</key><string>video-studio</string><key>CFBundleIconFile</key><string>VideoStudio</string><key>CFBundleShortVersionString</key><string>0.1.0</string><key>CFBundleVersion</key><string>1</string><key>CFBundlePackageType</key><string>APPL</string><key>LSMinimumSystemVersion</key><string>13.5</string><key>NSHighResolutionCapable</key><true/><key>NSAppTransportSecurity</key><dict><key>NSAllowsLocalNetworking</key><true/></dict></dict></plist>`;
   await writeFile(path.join(contents,'Info.plist'),plist);
   // macOS refuses to sign Finder metadata copied from a File Provider checkout.
   for(const name of ['com.apple.FinderInfo','com.apple.ResourceFork']){
     try{execFileSync('/usr/bin/xattr',['-r','-d',name,app],{stdio:'pipe'});}catch(e){if(!String(e.stderr||'').includes('No such xattr'))throw e;}
   }
-  exec('/usr/bin/codesign',['--force','--sign',process.env.STUDIO_SIGN_IDENTITY||'-',app]);
+  exec('/usr/bin/codesign',['--force','--entitlements',path.join(base,'src-tauri/audio-input.plist'),'--sign',process.env.STUDIO_SIGN_IDENTITY||'-',app]);
   exec('/usr/bin/codesign',['--verify','--deep','--strict',app]);
   const final=path.join(dist,'Video Studio.app');
   try{await access(final);const id=execFileSync('/usr/libexec/PlistBuddy',['-c','Print CFBundleIdentifier',path.join(final,'Contents/Info.plist')],{encoding:'utf8'}).trim();if(id!==bundleId)throw Error('构建目录已有其他应用。');await rm(final,{recursive:true});}catch(e){if(e.code!=='ENOENT')throw e;}

@@ -94,3 +94,71 @@ test('a spoken change during local export starts an actual creative revision on 
   assert.equal(actual.engine,'codex');assert.equal(actual.message,'保留原声，改成特写');
   assert.equal(store.getJob(job.id).status,'paused');assert.equal(newJob.revision,2);
 });
+
+test('a live direction keeps its scoped target and an uncertain receipt never starts another creative task',async t=>{
+  const root=await mkdtemp(path.join(os.tmpdir(),'vs-steering-'));
+  const store=createStore(root);
+  const base=store.create({mode:'script',title:'剪点'});
+  const p=store.apply(base.id,base.revision,[{op:'add',clip:{id:'line',track:'caption',text:'测试',start:0,duration:30}}]);
+  const ready=Promise.withResolvers(),calls=[];
+  let runs=0;
+  const director={async run(id,{signal}){
+    runs++;ready.resolve();
+    await new Promise((_,reject)=>signal.addEventListener('abort',()=>reject(signal.reason),{once:true}));
+  },async steer(id,args){
+    calls.push(args);
+    if(calls.length===1)throw Object.assign(Error('未确认'),{status:409});
+  }};
+  const queue=createQueue({store,director,media:{},reviewProject(){}});
+  t.after(async()=>{await queue.close();store.close();await rm(root,{force:true,recursive:true});});
+  const original=queue.enqueue(p.id,'revise',{message:'初稿',engine:'codex',baseRevision:p.revision,selection:{scope:'clip',clipId:'line'}});
+  await ready.promise;
+  const selected={scope:'range',fromFrame:11,toFrame:22,revision:p.revision};
+  const direction={message:'修改这一段',selection:selected,baseRevision:p.revision};
+  await assert.rejects(queue.redirect(original.id,{...direction,baseRevision:1}),e=>e.status===409);
+  await assert.rejects(queue.redirect(original.id,direction),/未确认/);
+  const before=store.getJob(original.id);
+  assert.equal(before.status,'running');assert.equal(before.input.selection.clipId,'line');assert.equal(before.input.message,'初稿');
+  const confirmed=await queue.redirect(original.id,direction);
+  assert.equal(confirmed.status,'running');assert.equal(confirmed.id,original.id);assert.match(confirmed.input.message,/修改这一段/);
+  assert.deepEqual(confirmed.input.selection,{...selected,fps:p.profile.fps});
+  assert.equal(runs,1);assert.equal(calls.length,2);assert.equal(store.listJobs(p.id).length,1);
+});
+
+test('switching an active project to local sources interrupts its search and pauses just that creative job',async t=>{
+  const root=await mkdtemp(path.join(os.tmpdir(),'vs-scope-'));
+  const ready=Promise.withResolvers(),searched=Promise.withResolvers();
+  const until=async(start,signal)=>{start.resolve();await new Promise((_,reject)=>signal.addEventListener('abort',()=>reject(signal.reason),{once:true}));};
+  const service=await startStudio({root,dependencies:{
+    director:{async run(id,{signal}){await until(ready,signal);},close(){}},
+    sourceSelection:{search:async(q,{signal})=>until(searched,signal)}
+  }});
+  t.after(async()=>{await service.close();await rm(root,{recursive:true,force:true});});
+  const origin=new URL(service.url).origin,first=await fetch(service.url,{redirect:'manual'});
+  const headers={cookie:first.headers.get('set-cookie').split(';')[0],'Content-Type':'application/json'};
+  const p=service.store.create({mode:'script',settings:{sourceScope:'search',voiceMode:'original',voiceSelection:'user'}});
+  const job=service.queue.enqueue(p.id,'revise',{engine:'codex',message:'整理片段'});
+  const post=(route,data)=>fetch(origin+'/api/projects/'+p.id+'/'+route,{method:'POST',headers,body:JSON.stringify(data)});
+  const task=post('source-options',{query:'turtle'});
+  const timer=Promise.withResolvers();
+  const guard=setTimeout(()=>timer.reject(Error('creative task did not start '+service.store.getJob(job.id)?.error)),5000);
+  try{await Promise.race([Promise.all([ready.promise,searched.promise]),task.then(async response=>{throw Error('catalog returned early '+await response.text());}),timer.promise]);}
+  finally{clearTimeout(guard);}
+  const response=await post('configure',{baseRevision:p.revision,changes:{settings:{sourceScope:'project'}}});
+  assert.equal(response.status,200);assert.equal((await task).ok,false);
+  assert.equal(service.store.getJob(job.id).status,'paused');
+  assert.equal(service.store.get(p.id).settings.sourceScope,'project');
+});
+test('resuming a stored clip request never edits a different clip that replaced its old range',async t=>{
+  const root=await mkdtemp(path.join(os.tmpdir(),'vs-target-')),store=createStore(root);
+  const p=store.create({mode:'script'});
+  const item=id=>({op:'add',clip:{id,track:'caption',text:id,start:0,duration:30}});
+  const saved=store.apply(p.id,1,[item('A')]);
+  const queue=createQueue({store,director:{},media:{}});
+  t.after(async()=>{await queue.close();store.close();await rm(root,{recursive:true,force:true});});
+  const j=queue.enqueue(p.id,'revise',{engine:'codex',selection:{scope:'clip',clipId:'A'}});queue.pause(j.id);
+  store.apply(p.id,saved.revision,[{op:'move',id:'A',start:40},item('B')]);
+  assert.throws(()=>queue.resume(j.id,{confirmRetry:true}),/选中片段已改变/);
+  assert.equal(store.getJob(j.id).status,'paused');
+  assert.deepEqual(store.get(p.id).timeline.clips.map(c=>c.id),['B','A']);
+});

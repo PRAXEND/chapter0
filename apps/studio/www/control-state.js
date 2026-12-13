@@ -1,3 +1,5 @@
+import {readScene,sceneProblem} from './style-desk.js';
+import {laneFor,isLocked,activeClips} from './tracks.js';
 // Per-window drafts stay attached to the project, clip and original field value.
 const inactiveJobs = new Set(['done','paused','failed','awaiting-plan']);
 export const activeJob = jobs => jobs?.find(j=>['queued','running','pausing'].includes(j.status));
@@ -7,7 +9,7 @@ export function busyGroup(action,id=''){
   if(['mode','tab','open-project','drop-file','keep-draft','use-current','add-cue','drop-cue','add-shake','remove-shake','fix-issue'].includes(action))return null;
   if(['create','create-run','continue-create'].includes(action))return 'create';
   if(['direct','local','render','preview','pause','resume','approve-plan','replan'].includes(action))return 'jobs';
-  if(['save-clip','save-preview-cue','clip-mute','split-clip','remove','lock','add-asset-clip','insert-asset','insert-caption','add-component','pair-shots','restore-line','add-scene'].includes(action))return 'timeline';
+  if(['src-add','reverse','freeze','process-motion','detach','insert-here','save-clip','save-preview-cue','clip-mute','split-clip','remove','lock','add-asset-clip','insert-asset','insert-caption','insert-adjustment','add-component','pair-shots','restore-line','add-scene'].includes(action))return 'timeline';
   if(['settings-save','use-voice','enroll-voice','audition','pin-style'].includes(action))return 'settings';
   if(['install','login','cloud-key','cloud-disconnect'].includes(action))return 'device';
   if(['charged','not-charged','compose-music','reconcile'].includes(action))return 'cloud-music';
@@ -138,6 +140,44 @@ export function jobReason(action,{jobs=[],hasClips=false,message='',approvalRevi
   return '';
 }
 
+// The key survives every uncertain response. A successful recovery must
+// navigate to the recovered media, without asking the creator to try again.
+export async function submitMusic(p,prompt,seconds,pending,send){
+  const key=JSON.stringify([p.id,prompt,seconds]),requestId=pending.get(key)||crypto.randomUUID();
+  pending.set(key,requestId);
+  try{
+    await send('/cloud-music',{requestId,prompt,seconds,expectedBudget:p.settings.cloudBudget});
+    pending.delete(key);return false;
+  }catch(error){
+    const receipt=await send('/music-receipt/'+encodeURIComponent(requestId)).catch(()=>null);
+    if(receipt?.id===requestId){
+      if(receipt.status==='done'){
+        if(receipt.missing||!receipt.assetId)throw Error('服务商已完成配乐，本地原件需要重连。请先核对素材，勿重复下单。');
+        pending.delete(key);return true;
+      }
+      if(receipt.status==='rejected')pending.delete(key);
+    }
+    throw error;
+  }
+}
+export function remainingMusic(p){
+  const used=(p?.musicReceipts||[]).filter(r=>r.status!=='rejected').reduce((n,r)=>n+r.seconds,0);
+  return Math.max(0,Number(p?.settings?.cloudBudget||0)-used);
+}
+
+export function musicOrderReason(p,doc,system,drafts){
+  const by=id=>doc.getElementById(id);
+  const cloud=by('cloud'),budget=by('budget'),seconds=Number(by('music-length')?.value);
+  if(!cloud?.checked||!p?.settings?.cloudEnabled)return '先开启并保存本项目云配乐授权。';
+  if(!budget?.value?.trim()||Number(budget.value)!==p.settings.cloudBudget||drafts?.changed(cloud)||drafts?.changed(budget))
+    return '云配乐授权或预算已修改，请先保存工程设置。';
+  if(p.musicReceipts?.some(r=>['sent','unknown'].includes(r.status)))return '先核对已有云配乐回执。';
+  if(system?.cloudMusic===false)return '先在本机与账号中连接云配乐账号。';
+  if(!by('music-prompt')?.value?.trim())return '填写本次曲风与用途。';
+  if(!Number.isInteger(seconds)||seconds<3||seconds>600)return '曲长须为 3 至 600 整秒。';
+  return seconds>remainingMusic(p)?'剩余已保存预算不足。':'';
+}
+
 export function syncControls({doc,project:p,jobs=[],selected,gate,scope,files=[],mode,style,system,frame=0,drafts,clicked}){
   const by=id=>doc.getElementById(id),v=id=>by(id)?.value?.trim()||'',on=id=>Boolean(by(id)?.checked);
   const native=(node,reason)=>{
@@ -151,16 +191,20 @@ export function syncControls({doc,project:p,jobs=[],selected,gate,scope,files=[]
     const creating=gate.has('new','create');
     createFields.disabled=creating;by('creation-progress').hidden=!creating;
   }
+  const sourcing=by('new-scope-label');
+  if(sourcing)sourcing.textContent=v('new-source-scope')==='project'?'仅限工程素材':'自动联网采集';
   const d=dependencies({frames:on(p?'share-frames':'new-share-frames'),review:on(p?'auto-review':'new-auto-review'),scope:v(p?'set-scope':'new-source-scope'),voice:v('voice-mode'),music:v('music-mode'),cloud:on('cloud'),viewport:on('use-viewport'),framing:on('clip-framing'),sound:on('motion-sound-on')});
   for(const [id,why] of Object.entries({[p?'auto-review':'new-auto-review']:d.autoReview,[p?'final-review':'new-final-review']:d.finalReview,'new-urls':d.sourceUrls,'new-facts':d.sourceUrls,narration:d.narration,bgm:d.bgm,budget:d.budget,'motion-sound-id':d.sound,'scene-sound-asset':on('scene-sound')?'':'启用场景音效后可选声音来源。'}))native(by(id),why);
   for(const n of doc.querySelectorAll('[id^="viewport-"]'))native(n,d.viewport);
   for(const n of doc.querySelectorAll('[id^="view-from-"],[id^="view-to-"]'))native(n,d.framing||(clip?.framing?.keys?.length?'在可视关键帧面板调整现有取景曲线。':''));
-  const lock='片段已锁定，先解锁再编辑。';
+  const lockedLane=clip&&laneFor(p,clip)?.locked;
+  const lock=lockedLane?'轨道已锁定，请先点击轨道上的锁。':'片段已锁定，先解锁再编辑。';
   for(const n of doc.querySelectorAll('#inspect input,#inspect select,#inspect textarea')){
     if(n.closest('#clip-automation'))continue;
-    if(clip?.locked){if(!n.dataset.clipLocked)n.dataset.wasDisabled=String(n.disabled);n.dataset.clipLocked='1';n.disabled=true;n.title=lock;}
+    if(isLocked(p,clip)){if(!n.dataset.clipLocked)n.dataset.wasDisabled=String(n.disabled);n.dataset.clipLocked='1';n.disabled=true;n.title=lock;}
     else if(n.dataset.clipLocked){delete n.dataset.clipLocked;n.disabled=n.dataset.wasDisabled==='true';delete n.dataset.wasDisabled;}
   }
+  for(const n of doc.querySelectorAll('#inspect .clip-envelope,#inspect .clip-mask,#inspect .clip-grade,#inspect .clip-canvas,#inspect .clip-speed-graph,#inspect [data-plane]'))native(n,isLocked(p,clip)?lock:'');
   const conflicts=drafts?.conflicts(page)||[];
   let banner=by('control-conflicts');
   if(conflicts.length){
@@ -175,23 +219,25 @@ export function syncControls({doc,project:p,jobs=[],selected,gate,scope,files=[]
     }
     if(banner)banner.querySelector('.conflict-fields').textContent='工程中也改过以下草稿字段：'+conflicts.map(([n])=>n.labels?.[0]?.firstChild?.textContent||n.id||'关键帧').join('、')+'。';
   }else banner?.remove();
-  const hasClips=Boolean(p?.timeline.clips.some(c=>!c.hidden&&c.enabled!==false&&c.duration>0));
+  const hasClips=Boolean(p&&activeClips(p).some(c=>!c.hidden&&c.enabled!==false&&c.duration>0));
   const active=activeJob(jobs);
   const changedVoice=v('voice-mode'),cloneReady=v('voice-reference')&&v('reference-text')&&on('consent');
   const needClone='选择已授权的参考录音，填写准确原文并确认授权。';
-  const requestState=p?.musicReceipts||[];
   const reasons={
     'create':!v('new-title')&&!v('brief')&&!v('script')&&!files.length?'填写选题、脚本或选择本地素材。':'',
     'settings-save':durationProblem(v('set-min'),v('set-max'),v('target-length')),
     'use-voice':!v('saved-voice')?'先选择已登记的音色。':'',
     'enroll-voice':!cloneReady||!v('voice-label')?needClone+' 填写音色名称。':'',
     'audition':changedVoice==='clone'&&!cloneReady?needClone:changedVoice==='import'&&!v('narration')?'选择导入的录音。':changedVoice==='original'&&!p?.assets.some(a=>a.hasAudio||a.kind==='audio')?'工程需要可试听的原录音。':'',
-    'compose-music':!on('cloud')||!p?.settings?.cloudEnabled?'先开启并保存本项目云配乐授权。':requestState.some(r=>['sent','unknown'].includes(r.status))?'先核对已有云配乐回执。':system&&system.cloudMusic===false?'先在本机与账号中连接云配乐账号。':!v('music-prompt')?'填写本次曲风与用途。':!Number.isInteger(Number(v('music-length')))||Number(v('music-length'))<3||Number(v('music-length'))>600?'曲长须为 3 至 600 整秒。':Number(v('music-length'))>Number(p?.settings?.cloudBudget||0)-requestState.filter(r=>['done','charged'].includes(r.status)).reduce((n,r)=>n+r.seconds,0)?'剩余已保存预算不足。':'',
+    'compose-music':musicOrderReason(p,doc,system,drafts),
     'add-url':!/^https?:\/\/[^\s/]+/i.test(v('asset-url'))?'填写公开的 HTTP 或 HTTPS 文件直链。':'',
-    'search-assets':!v('asset-query')?'输入要查找的录像。':'',
+    'search-assets':!v('asset-query')?'输入关键词、公开网页或媒体直链。':'',
     'pick-assets':!by('source-choices')?.querySelector('input[id^="pick-"]:checked')?'先勾选要导入的素材。':'',
     'pin-style':p?.style?.id===style?.id&&p?.style?.version===style?.version?'工程已采用此版本。':'',
-    'add-scene':!style||style.id!==p?.style?.id||style.version!==p.style.version?'先将这个风格版本用于工程。':!v('scene-template')?'该风格没有可加入的场景模板。':!(Number(v('scene-duration'))>0)||Number(v('scene-action'))<0||Number(v('scene-action'))>=Number(v('scene-duration'))?'事件落点须在场景时长内。':'',
+    'add-scene':!p||!style||style.id!==p.style?.id||style.version!==p.style.version?'先将这个风格版本用于工程。':
+      !by('scene-source')?'请先选择可见画面。':laneFor(p,{track:'graphic'})?.locked?'请解锁动效轨。':
+      readScene(doc,p).soundEnabled&&laneFor(p,{track:'music'})?.locked?'请解锁音乐轨或关闭动作音效。':sceneProblem(p,readScene(doc,p)),
+    'insert-adjustment':!p||!activeClips(p).some(c=>c.track==='video'&&!c.hidden&&c.enabled!==false)?'先把画面放入时间线。':'',
     'insert-asset':!v('insert-asset')?'先导入或选择一份素材。':'',
     'add-component':!v('new-component')?'先选择动效组件。':'',
     'cloud-key':!v('cloud-key')?'输入本次连接的密钥。':''
@@ -202,8 +248,11 @@ export function syncControls({doc,project:p,jobs=[],selected,gate,scope,files=[]
     if(!styleOption||styleOption.disabled)reasons.create||='选择资源已就绪的发行风格。';
     reasons['create-run']=reasons.create||(mode==='interview'&&!files.some(f=>/^(audio|video)\//.test(f.type)||/\.(mp4|mov|m4v|mkv|webm|wav|aif|aiff|mp3|m4a|flac)$/i.test(f.name))?'选择可转录的视频或录音，或先仅创建工程。':'');
   }
-  if(clip?.locked)for(const op of ['save-clip','save-preview-cue','split-clip','remove','clip-mute','add-cue','drop-cue','add-shake','remove-shake','pair-shots'])reasons[op]=lock;
-  if(clip&&!clip.locked){
+  if(clip?.muted)reasons.detach='原声已静音。恢复原声后可以再次分离。';
+  if(clip&&(frame<clip.start||frame>=clip.start+clip.duration))reasons.freeze='播放头须在所选片段内。';
+  if(isLocked(p,clip))for(const op of ['reverse','freeze','process-motion','detach','save-clip','save-preview-cue','split-clip','remove','clip-mute','add-cue','drop-cue','add-shake','remove-shake','pair-shots'])reasons[op]=lock;
+  if(lockedLane)reasons.lock=lock;
+  if(clip&&!isLocked(p,clip)){
     const numbers=['clip-at','clip-len','clip-in','clip-speed','clip-gain','clip-font'];
     for(const id of numbers){
       const node=by(id);if(!node||node.disabled)continue;
@@ -239,7 +288,7 @@ export function syncControls({doc,project:p,jobs=[],selected,gate,scope,files=[]
     if(act==='pick-assets'&&!reason){
       for(const e of by('source-choices')?.querySelectorAll('input[id^="pick-"]:checked')||[]){const key=e.id.slice(5);
         const start=Number(v('in-'+key)),end=Number(v('out-'+key));
-        if(by('in-'+key)&&(!on('rights-'+key)||start<0||!(end>start))){reason='勾选授权，并为选中的视频填写有效原片区间。';break;}
+        if(by('in-'+key)&&(!v('in-'+key)||start<0||!(end>start)||end-start>300)){reason='为选中视频填写不超过 300 秒的原片区间。';break;}
       }
     }
     if(reason){if(!n.dataset.controlReason)n.dataset.defaultTitle=n.title;n.dataset.controlReason=reason;n.setAttribute('aria-disabled','true');n.title=reason;}

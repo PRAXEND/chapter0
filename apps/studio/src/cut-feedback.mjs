@@ -1,6 +1,8 @@
+import {outputView} from '../www/tracks.js';
+import {hasAlpha} from '../www/adjustments.js';
 import {sourceAt} from '../www/clip-automation.js';
 // Timeline intervals in this report are half-open. Source intervals use seconds on the identified original.
-import {compositionOrder, visiblePanes, normalizedViewport} from './viewport.mjs';
+import {motionEdges, compositionOrder, visiblePanes, normalizedViewport} from './viewport.mjs';
 import {transitionEnvelope} from './framing.mjs';
 import {motionPolicy, shotFingerprint} from './director-visual.mjs';
 import {isMusicBed} from './music-evidence.mjs';
@@ -69,20 +71,20 @@ function shown(activeShots,profile,at){
   if(!activeShots.length)return [];
   const lastOpaque=activeShots.findLastIndex(({clip})=>{
     const r=normalizedViewport(clip.viewport,profile);
-    return !clip.mask&&r.width===1&&r.height===1&&!fading(clip);
+    return !hasAlpha(clip)&&r.width===1&&r.height===1&&!fading(clip);
   });
   const stack=activeShots.slice(Math.max(0,lastOpaque));
-  if(!stack.some(s=>s.clip.viewport||s.clip.mask))return (fading(stack.at(-1).clip)?stack.slice(-2):stack.slice(-1)).map(shot=>({shot}));
-  if(!stack.some(s=>fading(s.clip)))return visiblePanes(stack,profile);
+  if(!stack.some(s=>s.clip.viewport||hasAlpha(s.clip)))return (fading(stack.at(-1).clip)?stack.slice(-2):stack.slice(-1)).map(shot=>({shot}));
+  if(!stack.some(s=>fading(s.clip)))return visiblePanes(stack,profile,at);
   return stack.flatMap((shot,i)=>{
     const covers=stack.slice(i+1).filter(s=>!fading(s.clip));
-    return visiblePanes([shot,...covers],profile).filter(p=>p.shot===shot);
+    return visiblePanes([shot,...covers],profile,at).filter(p=>p.shot===shot);
   });
 }
 
 function pictureTiming(clips,assets,profile,frames){
   const shots=compositionOrder(clips.filter(c=>c.track==='video')).map(clip=>({clip,asset:assets.get(clip.assetId)}));
-  const edges=[...new Set([0,frames,...shots.flatMap(({clip})=>[clip.start,clip.start+transitionEnvelope(clip).duration,end(clip)])])].sort((a,b)=>a-b);
+  const edges=[...new Set([0,frames,...shots.flatMap(({clip})=>[clip.start,...motionEdges(clip),clip.start+transitionEnvelope(clip).duration,end(clip)])])].sort((a,b)=>a-b);
   const spans=[],exposures=new Map(),gaps=[],coverage={videoFrames:0,stillFrames:0,mixedFrames:0,unknownFrames:0,gapFrames:0};
   for(let i=0;i<edges.length-1;i++){
     const from=edges[i],to=edges[i+1],layers=shown(shots.filter(s=>s.clip.start<=from&&end(s.clip)>from),profile,from);
@@ -92,6 +94,9 @@ function pictureTiming(clips,assets,profile,frames){
     if(kinds.has('video')&&kinds.has('image'))coverage.mixedFrames+=size;
     if(layers.some(l=>!['image','video'].includes(l.shot.asset?.kind)))coverage.unknownFrames+=size;
     if(!layers.length){
+      if(shots.some(({clip:c})=>c.start<=from&&end(c)>from&&c.pictureAdjust?.blend&&c.pictureAdjust.blend!=='normal')){
+        coverage.unknownFrames+=size;continue;
+      }
       coverage.gapFrames+=size;
       const previous=gaps.at(-1);
       if(previous?.toFrame===from)previous.toFrame=to;else gaps.push({fromFrame:from,toFrame:to});
@@ -215,6 +220,7 @@ function audioFeedback(project,clips,assets,evidence){
 }
 
 export function cutFeedback(project,qa){
+  project=outputView(project);
   const clips=project.timeline.clips.filter(active),profile=project.profile,fps=profile.fps;
   const frames=clips.reduce((n,c)=>Math.max(n,end(c)),0),assets=new Map(project.assets.map(a=>[a.id,a]));
   const differentProject=qa?.projectId&&project.id&&qa.projectId!==project.id;

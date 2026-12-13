@@ -1,7 +1,10 @@
 import {isDeepStrictEqual as same} from 'node:util';
+import {stockLanes} from '../www/tracks.js';
+import {metaKeys,checkLayout,protectTracks} from './track-edit.mjs';
 import {overlapOnStage} from './viewport.mjs';
 
-const titles={add:'添加片段',update:'修改片段',remove:'删除片段',lock:'锁定片段',move:'移动片段',split:'分割片段',
+const titles={'lane-add':'添加轨道','lane-update':'修改轨道','lane-move':'移动轨道','lane-remove':'移除轨道',
+  marker:'编辑标记','marker-remove':'移除标记',group:'编组',ungroup:'取消编组','group-update':'修改编组',master:'主输出混音',add:'添加片段',update:'修改片段',remove:'删除片段',lock:'锁定片段',move:'移动片段',split:'分割片段',
   trim:'裁切片段',speed:'调整倍速','time-map':'调整时间曲线','ripple-remove':'同轨波纹删除'};
 const conflict=message=>Object.assign(new Error(message),{status:409});
 const byId=clips=>new Map(clips.map(c=>[c.id,c]));
@@ -23,7 +26,37 @@ export function createEditHistory(db,{revision,validateClip,sortClips}){
   }
   function replay(p,entry,forward){
     const original=revision(p.id,entry.revision-1), edited=revision(p.id,entry.revision);
-    const expected=byId((forward?original:edited).timeline.clips), wanted=byId((forward?edited:original).timeline.clips);
+    const base=(forward?original:edited).timeline,target=(forward?edited:original).timeline;
+    const expected=byId(base.clips),wanted=byId(target.clips);
+    const nextTimeline={...p.timeline};
+    for(const key of metaKeys){
+      const a=base[key],b=target[key],live=p.timeline[key];
+      if(same(a,b))continue;
+      if(same(a,live)){
+        if(b===undefined)delete nextTimeline[key];else nextTimeline[key]=b;
+        continue;
+      }
+      if(key==='master')throw conflict('主输出混音已更新。');
+      // A concurrent change to a different marker, lane, or group can be
+      // preserved. Never erase somebody else's insertion or reorder.
+      const empty=key==='lanes'?stockLanes:[];
+      const old=byId(a||empty),needed=byId(b||empty),items=byId(live||empty);
+      const kept=x=>[...x.keys()].filter(k=>old.has(k)&&needed.has(k)&&items.has(k));
+      const reordered=!same(kept(old),kept(needed));
+      if(reordered&&!same(kept(old),kept(items)))throw conflict('轨道顺序已有其他改动。');
+      for(const id of new Set([...old.keys(),...needed.keys()])){
+        if(same(old.get(id),needed.get(id)))continue;
+        if(!same(old.get(id),items.get(id)))throw conflict('轨道、编组或标记已有其他改动。');
+        if(needed.has(id))items.set(id,needed.get(id));else items.delete(id);
+      }
+      const rows=[...items.values()];
+      if(key==='markers')rows.sort((x,y)=>x.frame-y.frame);
+      else if(reordered||[...needed.keys()].some(id=>!old.has(id))){
+        const desired=[...needed.keys()].filter(id=>items.has(id)).map(id=>items.get(id));
+        for(let i=0,j=0;i<rows.length;i++)if(needed.has(rows[i].id))rows[i]=desired[j++];
+      }
+      nextTimeline[key]=rows;
+    }
     const live=byId(p.timeline.clips), changes=new Map();
     for(const id of new Set([...expected.keys(),...wanted.keys()])){
       const a=expected.get(id),b=wanted.get(id),current=live.get(id);
@@ -64,9 +97,14 @@ export function createEditHistory(db,{revision,validateClip,sortClips}){
       live.set(id,clip);
     }
     const result=sortClips([...live.values()]);
-    try{for(const c of changes.values())if(c)validateClip(c,p);}
+    nextTimeline.clips=result;
+    try{
+      const restored={...p,timeline:nextTimeline};
+      for(const c of changes.values())if(c)validateClip(c,restored);
+      checkLayout(restored);protectTracks(p.timeline,restored);
+    }
     catch(e){throw conflict('当前素材或时间线已改变，无法恢复本次编辑。'+e.message);}
-    return result;
+    return nextTimeline;
   }
   function state(p){
     const s={revision:p.revision,canUndo:false,canRedo:false,undoLabel:null,redoLabel:null};
@@ -80,8 +118,8 @@ export function createEditHistory(db,{revision,validateClip,sortClips}){
   function apply(p,forward){
     const entry=(forward?redo:undo).get(p.id);
     if(!entry)throw conflict(forward?'没有可重做的时间线编辑。':'没有可撤销的时间线编辑。');
-    p.timeline.clips=replay(p,entry,forward);
+    p.timeline=replay(p,entry,forward);
     db.prepare('UPDATE timeline_edits SET applied=? WHERE project=? AND revision=?').run(forward?1:0,p.id,entry.revision);
   }
-  return {record,state,apply};
+  return {record,state,apply,replay};
 }

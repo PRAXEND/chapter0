@@ -4,7 +4,9 @@ import { mkdtemp, readFile, readdir, rm } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { Readable } from 'node:stream';
-import { directSources, importSource, searchSources } from '../src/sources.mjs';
+import { directSources, importSource, searchSources as search } from '../src/sources.mjs';
+// Isolate the existing directory fixtures from the optional live channels.
+const searchSources=(q,opts)=>search(q,{channelSearch:null,archiveSearch:null,...opts});
 
 function catalog(calls) {
   return async (input) => {

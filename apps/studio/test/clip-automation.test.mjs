@@ -50,7 +50,10 @@ test('source map, sampling clock and independently editable camera keys survive 
   apply([{op:'move',id:'right',start:110}]);tail=p.timeline.clips[1];assert.equal(sourceAt(tail,5),sourceAt(mapped,29));
   apply([{op:'speed',id:'right',speed:tail.speed}]);assert.equal(p.timeline.clips[1].timeMap,null);
   apply([{op:'lock',id:'right',locked:true}]);assert.throws(()=>apply([{op:'time-map',id:'right',points:null}],'codex'),/锁定/);
-  assert.throws(()=>validateClip({...mapped,track:'music'},p),/录像/);
+  assert.throws(()=>validateClip({...mapped,track:'music'},p),/蒙版只能用于视频轨道/);
+  const sound={...mapped,track:'music',mask:null,framing:null};
+  assert.doesNotThrow(()=>validateClip(sound,p));
+  assert.throws(()=>validateClip({...sound,track:'graphic'},p),/时间曲线/);
 });
 
 test('two-layer mask, inversion, feather, multipoint camera and source-time curves render in actual exports and precise previews',async t=>{

@@ -1,5 +1,5 @@
 import {guideControl} from './guide-controls.js';
-import {guideTopics} from './guide-data.js';
+import {guideTopics,guideSections} from './guide-data.js';
 
 const byId=new Map(guideTopics.map(topic=>[topic.id,topic]));
 let panel=document.getElementById('guide-dialog');
@@ -13,9 +13,31 @@ const nav=panel.querySelector('#guide-nav'),body=panel.querySelector('#guide-bod
 let active='new',returnTo=null,context='new',scope=null;
 const node=(tag,value)=>{const el=document.createElement(tag);if(value!=null)el.textContent=value;return el;};
 const simplify=str=>str.toLocaleLowerCase().replace(/[\s·／，（）＋]/g,'');
+function currentDialog(){
+  return [...document.querySelectorAll('dialog[open]:not(#guide-dialog)')].at(-1);
+}
+function sheetTopic(modal){
+  if(!modal)return null;
+  for(const [selector,id] of [
+    ['.bus-sheet','bus'],['.fit-sheet','rhythm'],['.follow-sheet','follow'],
+    ['.kit-tabs [data-kind=style][aria-pressed=true]','preferences'],['.kit-lab','kits'],
+    ['.fx-sheet [name=typeMode]','typography'],['.fx-sheet','lens'],
+    ['.version-browser','history'],['.finder','finder'],['.cue-room','captions'],['.env-sheet','envelope'],
+    ['.grade-sheet','grade'],['.mask-sheet','matte'],['.rhythm-room','rhythm'],['.camera-room','camera'],
+    ['.voice-room','record'],['.plane-room','motion'],['.export-room','export'],['.shelf-room','assets'],
+    ['.trim-frames','precision'],['.speed-desk','speed'],['[data-tile]','composition']
+  ])if(modal.matches(selector)||modal.querySelector(selector))return id;
+  if(modal.classList.contains('editor-sheet')){
+    const title=modal.querySelector('h2')?.textContent||'';
+    for(const [pattern,id] of [[/图文|图形/,'graphics'],[/轨道|关联片段|复合片段/,'tracks'],[/代理/,'monitor'],
+      [/预设|效果/,'effects'],[/变速|定格|倒放|防抖|补帧/,'speed'],[/分屏/,'composition'],
+      [/转场|淡化|滚动|滑移|滑动/,'precision'],[/素材|转录|原句|重新连接/,'assets']])if(pattern.test(title))return id;
+    return 'edit';
+  }
+}
 function currentTopic(){
   if(location.pathname.startsWith('/blind'))return 'blind';
-  const modal=document.querySelector('#dialog[open]');
+  const modal=currentDialog(),topic=sheetTopic(modal);if(topic)return topic;
   if(modal?.querySelector('#source-preview,#event-label'))return 'assets';
   if(modal?.querySelector('video,audio,img')&&!modal.querySelector('[data-act=install]'))return document.querySelector('.tabs .selected')?.dataset.id||'edit';
   if(modal)return 'tools';
@@ -25,7 +47,11 @@ function currentTopic(){
 function jump(id,match){
   const topic=byId.get(id)||byId.get('new');active=topic.id;search.value='';body.replaceChildren();
   for(const b of nav.querySelectorAll('button')){if(b.dataset.topic===active)b.setAttribute('aria-current','page');else b.removeAttribute('aria-current');}
-  body.append(node('h2',topic.title),node('p',topic.intro));
+  const current=nav.querySelector('[aria-current=page]');
+  if(current)requestAnimationFrame(()=>{if(panel.open&&active===topic.id)current.scrollIntoView({block:'nearest'});});
+  const section=guideSections.find(([,ids])=>ids.includes(topic.id));
+  const overline=node('span',section?.[0]);overline.className='guide-topic';
+  body.append(overline,node('h2',topic.title),node('p',topic.intro));
   const figure=node('figure'),pic=node('img');figure.className='guide-figure';
   pic.src='/guide/'+topic.figure+'.jpg';pic.alt=topic.title+'操作界面';
   const zoom=node('button');zoom.className='guide-zoom';zoom.type='button';zoom.title='放大或收起界面截图';zoom.setAttribute('aria-label',zoom.title);zoom.setAttribute('aria-expanded','false');
@@ -51,7 +77,13 @@ function results(){
   }
   if(!count)body.append(node('p','没有找到对应说明。试试「分享画面」「分割」或「旁白」。'));
 }
-for(const topic of guideTopics){const b=node('button',topic.title);b.type='button';b.dataset.topic=topic.id;b.addEventListener('click',()=>jump(topic.id));nav.append(b);}
+for(const [name,ids] of guideSections){
+  nav.append(node('h3',name));
+  for(const id of ids){
+    const b=node('button',byId.get(id).title);b.type='button';b.dataset.topic=id;
+    b.addEventListener('click',()=>jump(id));nav.append(b);
+  }
+}
 const inventory=node('button','当前界面的控件');inventory.type='button';inventory.className='guide-inventory';nav.prepend(inventory);
 function inventoryView(){
   active='controls';search.value='';body.replaceChildren(node('h2','当前界面的控件'),node('p','选「定位」可回到实际控件。置灰项目会标出目前的状态。'));
@@ -69,6 +101,9 @@ function inventoryView(){
     if(reason)dd.append(node('small',' · '+reason));
     const locate=node('button','定位');locate.className='guide-locate';locate.type='button';locate.addEventListener('click',()=>{
       returnTo=null;panel.close();if(!el.isConnected)return;
+      if(el.closest('#drawer')&&!document.body.classList.contains('drawer-open'))document.getElementById('library-toggle')?.click();
+      const panelName=el.closest('[data-panel]')?.dataset.panel;
+      if(panelName)document.querySelector('button[data-pane="'+panelName+'"]')?.click();
       for(let parent=el.parentElement;parent;parent=parent.parentElement)if(parent.tagName==='DETAILS')parent.open=true;
       el.scrollIntoView({block:'center'});el.focus({preventScroll:true});el.classList.add('control-highlight');setTimeout(()=>el.classList.remove('control-highlight'),1800);
     });dt.append(locate);div.append(dt,dd);list.append(div);
@@ -77,7 +112,7 @@ function inventoryView(){
 }
 inventory.onclick=inventoryView;
 function openHelp(id,from,query){
-  returnTo=from;context=currentTopic();scope=document.querySelector('#dialog[open]')||document;panel.showModal();jump(id==='current'?context:id);
+  returnTo=from;context=currentTopic();scope=currentDialog()||document;panel.showModal();jump(id==='current'?context:id);
   if(query){search.value=query;results();}
   panel.querySelector('#guide-close').focus({preventScroll:true});
 }
@@ -87,7 +122,10 @@ document.addEventListener('keydown',e=>{
   e.preventDefault();if(panel.open){search.focus();return;}
   const c=document.activeElement,explicit=c?.closest('button,input,textarea,select');
   const label=explicit?.labels?.[0]?.firstChild?.textContent||explicit?.getAttribute('aria-label')||explicit?.textContent||'';
-  openHelp(currentTopic(),c,label.trim().replace(/[（(].*/,'').slice(0,24));
+  const topic=currentTopic(),doc=explicit&&guideControl(explicit,topic,byId);
+  const query=label.trim().replace(/[（(].*/,'').slice(0,24);
+  if(doc?.match){openHelp(doc.topic,c);jump(doc.topic,doc.match);}
+  else openHelp(topic,c,query&&guideTopics.some(t=>t.groups.some(([,rows])=>rows.some(row=>simplify(row.join(' ')).includes(simplify(query)))))?query:null);
 });
 search.addEventListener('input',results);
 panel.querySelector('#guide-close').onclick=()=>panel.close();

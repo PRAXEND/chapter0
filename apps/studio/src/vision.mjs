@@ -1,3 +1,4 @@
+import {sourceTimestamp} from '../www/frame-clock.js';
 import { execFile } from 'node:child_process';
 import { mkdir, mkdtemp, rm } from 'node:fs/promises';
 import path from 'node:path';
@@ -16,7 +17,7 @@ export async function describeFrames(media, asset, seconds, previous, { cache, s
   const dir = await mkdtemp(path.join(cache, 'vision-'));
   async function one(t) {
     const frame = path.join(dir, 'at-' + t + '.jpg');
-    await media.frameAt(asset.path, t, frame, { signal, maxWidth: 720 });
+    await media.frameAt(asset.path, sourceTimestamp(asset,t), frame, { signal, maxWidth: 720 });
     const { stdout } = await run('/usr/bin/osascript', ['-l', 'JavaScript', script, frame], {
       signal,
       timeout: 30000,
@@ -27,6 +28,7 @@ export async function describeFrames(media, asset, seconds, previous, { cache, s
       seconds: t,
       averageRGB: data.averageRGB,
       objects: data.objects,
+      people: data.people||[],
       words: shareText ? data.words : undefined,
       cells: data.cells,
     };

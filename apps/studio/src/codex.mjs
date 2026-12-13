@@ -4,6 +4,7 @@ import { constants } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { createInterface } from 'node:readline';
+import { toolError } from './source-privacy.mjs';
 import { EventEmitter } from 'node:events';
 import { childEnvironment, desktopProfileHome, prepareProfile, privateRollout, studioProfileHome, workbenchLegacy } from './codex-profile.mjs';
 
@@ -245,7 +246,7 @@ export class CodexClient {
       response = {
         result: {
           success: false,
-          contentItems: [{ type: 'inputText', text: error.message || '工程工具执行失败' }],
+          contentItems: [{ type: 'inputText', text: toolError(error) }],
         },
       };
     }
@@ -303,7 +304,9 @@ export class CodexClient {
       runtimeWorkspaceRoots: [],
       approvalPolicy: 'never',
       permissions: profile,
-      config: this.config,
+      // Live search belongs only to a sourcing director. Independent review and
+      // project-only turns stay offline even on a client reused by another project.
+      config: {...this.config,web_search:options.publicSearch===true&&settings?.sourceScope!=='project'?'live':'disabled'},
       developerInstructions: instructions,
     };
     if (settings?.model) common.model = settings.model;

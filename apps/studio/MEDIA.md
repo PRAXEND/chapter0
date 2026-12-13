@@ -43,7 +43,14 @@ node scripts/field-trials.mjs "$HOME/Movies/Video Studio/盲评工作台/researc
 
 ## 公开实拍素材
 
-`searchSources(query,{kind})` 接受 `video`、`image` 或 `any`。混合检索先给独立录像，同时保留可用于特写的照片。NASA 视频从官方媒体清单读取，Commons 视频调用 videoinfo，Openverse 提供静态图候选。文件导入后按实际媒体流复核类型，项目保存出处页、许可、署名和实际下载版本。目录描述仍需通过原片观察确认。[NASA API](https://api.nasa.gov/) · [Commons 视频清单](https://www.mediawiki.org/wiki/Extension:TimedMediaHandler/API) · [Openverse](https://openverse.org/about)
+新工程的三种制作入口默认使用 `sourceScope=search`。Codex 可以主动检索公开网页，给 `studio_find` 提交关键词、公开原片页或媒体直链。可一次指定最多四个网址，再以候选编号调用 `studio_import`，不依赖用户逐条确认、Chrome、浏览器账号或完全访问会话。素材页也可手工搜索、试听和选择。切换到 `project` 会限制检索、阻止在途结果写入，并让有联网能力的创作回合暂停。恢复后以当前范围工作。独立终审不启用公开搜索。
+
+`searchSources(query,{kind,urls})` 接受 `video`、`image`、`audio` 或 `any`。混合检索先给独立录像，同时保留可用于特写的照片。NASA 视频从官方媒体清单读取，Commons 视频调用 videoinfo，Openverse 提供图片和声音，视频可联查 Internet Archive，有可用的本地提取器时还可检索公开视频。机器人 GitHub 目录仍是补充来源之一。文件导入后按实际媒体流复核类型，项目保存出处页、许可、署名和实际下载版本。目录描述仍需通过原片观察确认。[NASA API](https://api.nasa.gov/) · [Commons 视频清单](https://www.mediawiki.org/wiki/Extension:TimedMediaHandler/API) · [Openverse](https://openverse.org/about)
+
+- 网页读取器识别 HTML 媒体和相对路径、[Open Graph](https://ogp.me/)、[VideoObject](https://schema.org/VideoObject) 与常见公开嵌入。不能直接读取登录墙、加密播放、纯前端脚本生成的所有媒体。可访问不等于取得转载许可，未能确认时随素材注明「使用范围待核」。绝不把一次自动采集登记为用户已授权。
+- 对直接下载的公开 HTTPS 来源按主机匹配 `NO_PROXY`，其次使用用户自己的 `HTTPS_PROXY` 或 macOS 系统代理。工作台内没有固定地址、节点或账号。逐跳校验外部地址与跳转。站点限制、解析、签名过期、代理线路或限速仍可能使某个候选失效。继续寻找同事件的其他原片。
+- 来源字段保留公开定位编号和署名。临时签名只用于本机获取。事实与镜头分别记录，`sourceId` 区分同一路径下的不同文章。交付文件丢弃私有查询参数，已失去定位信息的页面保留核实摘录，重开不会用站点首页覆盖原文。
+- 在 Mac 上通过实际 App Server 与本机响应模拟器验证默认范围。空脚本工程从[宇树 G1](https://www.unitree.com/g1)和 [Figure](https://www.figure.ai/) 分别取得 5 和 6 个候选，下载、复核两条 1920×1080 H.264，时长 27.840 秒和 12.971 秒。需要切片的长录像不计入整段直取数，两站各有 5 个整段候选。候选和网页随时会变化。[复现命令](../../.agent-context/docs/RUNBOOK.md#t-006-工具素材与导出复现)此检查不证明自动选镜质量或素材商用许可。
 
 若已有出版社或档案馆页面和媒体直链，可在工程的 `settings.sourceUrls` 提供 `{url,downloadUrl,kind,title,credit,license,licenseUrl,statement}`。其中 `url` 为出处页。视频可读取 MP4、MOV、WebM、OGV 和 MPEG，单个可下载版本上限 256 MiB。服务报告限流时应用保留 HTTP 状态及重试时间。
 
@@ -80,25 +87,80 @@ Noto Sans SC 使用 Google Fonts 固定发行的原始可变 TTF，文件 17,772
 
 ## 时间线监视器
 
+工程以原片第一帧画面为源秒零点。`sourceTimestamp` 只在读取文件时加上先开始的声音时长。候选对比、单帧、运动扫描、定格、原句试听、精剪与独立复核都保留相同的原片时刻。新转录从音频样本时钟转回画面时钟，只保留与画面重叠的语句。已有转录和时间线不会自动重写。
+
 监视器使用工程整数帧作为播放头。工作台先匹配冻结工程的画幅、有效轨道、源文件指纹、字幕显示方式与竖版标题，再核对已导出 MP4 的实际尺寸、帧数、时长和文件指纹。新版本只改锁定或导入未上轨素材时可复用原成片。修订后旧预览地址返回 HTTP 409。
 
-没有相符的成片时，暂停或拖动复用已缓存区间，或在本机通过同一套取景、叠化、ASS、JSX 和竖版合成渲染所选的单张 JPEG。连续拖动时分别记录指针目标与当前可见帧，只执行一个解码并保留最新待定位帧。两套画面缓冲在新帧就绪后交换，换版本立即清空。连续播放使用带混音的六秒内分段，双播放器预载下一段。接近冷缓存分段末尾时，直接从当前帧创建播放段。机器负载或第一次绘制复杂 JSX 可能带来等待，已有匹配导出时可在同一媒体文件内定位。
+没有相符的成片时，暂停或拖动复用已缓存区间，或在本机通过同一套取景、叠化、ASS、JSX 和竖版合成渲染所选的单张 JPEG。连续拖动时分别记录指针目标与当前可见帧，只执行一个解码并保留最新待定位帧。两套画面缓冲在新帧就绪后交换，换版本立即清空。连续播放使用最长六秒的本地窗口。支持 MediaSource 的 WebKit 通过同一媒体元素拼接音画分片，避免逐段重启时钟。前方只准备有限区间，清除已经播放过的旧缓冲。暂停时在备用解码器准备第一个分片。遇到格式不兼容或网络中断，回到双播放器预载。接近冷缓存分段末尾时，直接从当前帧创建播放段。机器负载或第一次绘制复杂 JSX 可能带来等待，已有匹配导出时可在同一媒体文件内定位。
 
 两个 v8 竖版风格只在片尾实际变暗的帧上计算全幅平滑淡出。跨过淡出起点或黑场的窗口沿用整片的绝对帧。运行 `node --test apps/studio/test/portrait-fade-window.test.mjs` 可逐帧对比现行输出与原版滤镜，覆盖完整竖片、边界两侧和仅有一两帧的工程。1080×1920、30 fps 的 68.33 秒机器人实片在空缓存下合成第 1080–1259 帧，优化前后两份有声 MP4 的整文件 SHA-256 相同。
 
-服务入口 `GET /api/projects/:id/playback?revision=N&frame=F&mode=still|play` 返回 `source, fromFrame, toFrame, frame, fps, length, url, revision`。客户端按半开区间解释端点。 `createTimelinePlayer({project,jobs,video,onFrame,onState,frame})` 返回 `seek(frame,{scrub})`、`step(delta)`、`play()`、`pause()`、`toggle()`、`setProject()`、`destroy()`。页面退出、换工程或替换视频节点时调用 `destroy()`，取消当前请求并停止两个媒体元素。
+监看可设自动、原始、半分辨率、四分之一分辨率或本地代理。代理用于预览，正式导出仍核对原件。播放时 WebKit 合并定位事件或丢弃首次定位，播放器会检查当前缓冲的实际就绪状态和时间，有限重试。拖到另一个位置、换版本或关闭预览会作废旧请求。
 
-在 `apps/studio` 下运行 `node --test test/timeline-playback.test.mjs` 验证版本、指纹、跳帧、取消及跨段时钟。Mac 上可运行 `node scripts/verify-timeline-player.mjs /本机/工程/project.vstudio.json /本机/已有成片.mp4`，在独立临时资料库复核真实 WKWebView 的本机点击、连续播放及按帧回查。提供同一工程的 12 秒以上素材与成片。稀疏开发检出若使用外置风格参考，可通过 `VIDEO_STUDIO_BUILTIN_PACKS` 指向安装包中的 `Resources/user-packs`。命令只读取原件，并在临时目录生成播放代理。
+自动模式将预览长边限制在 1280。对时长不超过一小时、长边至少 2560、恒定帧率且符合取段要求的原片，工作台可在后台生成长边 960 的本机代理。帧率不匹配、变速、校验失败或代理未准备好时读原片。移除代理会制止本次服务继续自动重建。拖动优先返回轻量帧，松手后恢复所选精度。声音、母版和独立验收使用原件。
+
+- [窗口标识](src/playback-identity.mjs)按区间、有效图层、渲染器版本、源指纹、过渡、混音和淡出时钟区分缓存。音频额外考虑前三秒与后一秒。新修订可以复用相同的内容，但播放器必须持有新版本的文件凭据。播放文件与分片记录独立校验值，文件变化或重启后再核对。损坏时重新生成。画面和 48 kHz 混音分开复用，旧画面文件中的声音不会混回。独立复检与交互缓存分开。
+- [图像加速](src/metal-preview.mjs)只接受支持的 SDR 录像、变换和特效。AVAssetReader 配合 Metal 和 VideoToolbox 生成常用预览，其他画面走 FFmpeg，合适的高分辨率素材可使用硬解。时间线合成仍需准备，有些复杂效果需要后台渲染。交互 H.264 编码限制关键帧间隔，让定位最多回溯约四分之一秒。`VIDEO_STUDIO_DISABLE_VT=1` 可用于排查 FFmpeg 硬件解码，`VIDEO_STUDIO_DISABLE_METAL=1` 可停用原生合成。正式导出走独立画质设置。
+- 23.976、29.97、59.94 使用对应的 1001 分母有理数。编辑保持整数帧，输出按边界计算音频样本位置。支持 29.97、59.94 的丢帧时间码。ProRes 422 母版用 10 位无损中间片并避开 8 位拼接。现有 8 位素材和 JSX 栅格化贴图仍有各自的精度限制。未提供端到端 HDR 色彩管理。
+- 四路混音按人声、音乐、环境声和音效处理。在选区或播放头开始的实时推子监听最长 24 秒。音量、声像、独听可边听边调，自动避让沿用准备时的语音分析。B 是调整后的完整处理，可选全片。标记保存对应版本、时间和试听指纹。技术测量与用户听感分开。提示语或测量结果不替代主观试听。
+
+服务入口 `GET /api/projects/:id/playback?revision=N&frame=F&mode=still|play|reverse|append|cached` 返回 `source, fromFrame, toFrame, frame, fps, length, url, revision`。`cached` 只查询已准备的片段，未命中时返回空，不启动渲染。客户端按半开区间解释端点。`createTimelinePlayer({project,jobs,video,onFrame,onState,frame})` 返回 `seek(frame,{scrub})`、`step(delta)`、`play()`、`pause()`、`toggle()`、`setProject()`、`destroy()`。页面退出、换工程或替换视频节点时调用 `destroy()`，取消当前请求并停止两个媒体元素。
+
+在 `apps/studio` 下运行 `node --test test/timeline-playback.test.mjs test/preview-cache.test.mjs test/master-depth.test.mjs test/proxies.test.mjs` 验证版本、指纹、跳帧、取消及跨段时钟。Mac 上可运行 `node scripts/verify-timeline-player.mjs /本机/工程/project.vstudio.json /本机/已有成片.mp4`，在独立临时资料库复核真实 WKWebView 的本机点击、连续播放及按帧回查。提供同一工程的 12 秒以上素材与成片。稀疏开发检出若使用外置风格参考，可通过 `VIDEO_STUDIO_BUILTIN_PACKS` 指向安装包中的 `Resources/user-packs`。命令只读取原件，并在临时目录生成播放代理。
+
+### 竖版 v8 合成
+
+动态底纹、标题和标准字幕仍使用同一份 `portrait.ass` 与工程时钟。[底纹预处理](src/portrait-paper.mjs)在同一次渲染内部给不同帧区间分配最多三个单线程编码进程，按绝对帧号生成无损底纹。短预览可以同时准备 JSX 和原片。纯底纹在工程预览缓存中按尺寸、时钟、绘制指令和渲染器版本索引，校验文件指纹后才复用。标题和字幕留在独立的合成步骤中。改文案后，无需重新绘制相同底纹。临时文件在本次渲染结束或取消后清理。尾部按帧预计算平滑淡出权重，使用 YUV 对应位深的黑电平。
+
+不超过 1080×1920 总像素、最多 3600 帧的普通 8 位输出和播放窗口可使用并行底纹。静帧、10 位母版、较长或更大的任务沿用原合成方式。临时分段失败时可从原图层直接合成。开发复现可用 `VIDEO_STUDIO_SERIAL_PAPER=1` 对照。`test/portrait-fade-window.test.mjs` 覆盖逐帧一致性、字幕切换、片尾和分数帧率。`test/creative-roundtrip.test.mjs` 用两套风格实际复验从个人库应用到新工程、归档、重开、导出后的动效像素及音频。
+
+### 播放复测
+
+在 Mac 上使用工作台配套的 FFmpeg、FFprobe 与原生助手。`VIDEO_STUDIO_RESOURCE_DIR` 指向已构建包的 `Contents/Resources`，也可用 `VIDEO_STUDIO_METAL_HELPER` 单独指定编译后的 Metal 助手。下面每条命令只生成隔离工程和临时测试源，结束后清理。为测交互延迟，单独运行，不与整套测试并发。
+
+Mac 主程序和原生精剪验证窗口启动时链接系统 AVKit。调试启动后第一次跳转时，设置 `VIDEO_STUDIO_PROBE_CLOCK=1`。在 `nativeSeekGaps` 里查看定位期间本机窗口主线程相邻两次检查之间大于或等于 60 毫秒的间隔。每一项记下相对于开始定位的结束毫秒数和间隔毫秒数。`nativeGaps` 则以播放起点为零，负数代表起播前。对照 `slow` 中实际收到的 `seeked` 事件，区分解码定位、界面就绪和下一次刷新。开启探针不改变门槛。
+
+```sh
+node scripts/verify-continuous-playback.mjs 1080 1 auto editor cold
+node scripts/verify-continuous-playback.mjs 1080 10 auto editor
+node scripts/verify-sound-clock.mjs
+node scripts/verify-sound-clock.mjs 29.97
+node scripts/verify-sound-clock.mjs 23.976
+node scripts/verify-sound-clock.mjs 59.94
+node scripts/verify-continuous-playback.mjs 1080 1 source editor
+node scripts/verify-continuous-playback.mjs uhd-single 1 auto editor
+node scripts/verify-continuous-playback.mjs uhd 1 auto editor
+node scripts/verify-continuous-playback.mjs v8-portrait 1 auto editor cold
+node scripts/verify-continuous-playback.mjs v8-portrait 1 auto editor
+node scripts/verify-continuous-playback.mjs v8-landscape 1 auto editor
+node scripts/verify-editor-tools.mjs
+```
+
+`editor` 通过完整界面的监视器跳转并验证解码器时间，再播 60 秒。省略 `editor` 则隔离测试播放器组件。加 `cold` 时在首张静帧就绪后立即播放，窗口边播放边合成。单独报告从点击到播放位置首次前进的耗时，要求全程无掉帧且更新间隔不超过 100 毫秒。仅用于 1 轮全新 HD 工程，支持两种 v8 测试。常规测试先准备窗口，另列合成耗时。HD 用例只改第 54 秒字幕，再次请求开头时核对原文件、修改时间与 SHA-256 都没变，记录 `reopen-head-after-54s-edit` 和 `update-tail-only`。已准备的单轮有 20 次定位与 9 次跨段。已准备区域起播低于 500 毫秒、每轮定位 P95 低于 100 毫秒、无超过 100 毫秒的画面位置更新间隔和解码掉帧才返回成功。`seeks` 按操作顺序列出定位时间，`slow` 记录耗时达到 100 毫秒的完整界面定位和相关媒体事件。`paints` 记录长界面刷新间隔，`waiting` 含原生等待事件及就绪程度，状态 4 表示已有足够媒体。检查不测物理屏幕和扬声器延迟。
+
+`v8-portrait` 使用热点资讯 v8 的竖版外层和反应字，`v8-landscape` 使用技术科普 v8 的横版标题。原片都是运动测试图，每条时间线在跨第一个六秒边界的位置和末段各放一个注册的 JSX 动效。这个实验覆盖动效执行与播放，不能评估话题、选材或成片风格。
+
+需要分辨长更新间隔的来源时，在命令前加 `VIDEO_STUDIO_PROBE_CLOCK=1`。`nativeGaps` 记录独立窗口进程的主队列间隔，`nativeVisibility` 记窗口可见变化。时间相对首个播放位置估算，负数是播放前。`events.timers` 是页面计时器间隔，`events.media` 记录视频回调停顿、媒体时钟和已呈现的帧数变化。另对照 `paints` 与 `counts.dropped`，诊断不会放宽门槛。
+
+`uhd-single` 和 `uhd` 分别构造一路、两路 3840×2160 原片。监视器第一次请求触发后台代理生成，测试等待代理就绪并确认长边 960，然后从原件导出跨剪点的 30 帧片段，检查分辨率、帧数、音频和解码。性能计时列单独给出代理准备、预览准备和真正播放的时间。双路用例是叠层播放，不量测现场切台。
+
+`verify-sound-clock.mjs` 在静音 WebView 中把四段真实追加的字节与对应文件逐一核对。`ranges` 来自原生缓冲区，`offsets` 是起点相对目标音频采样位置的差值。独立解码 AAC 后测 20 个脉冲与视频时钟的差异 `errorMs`，并检查连续底音是否存在长于 4 毫秒的空白 `gaps`。此检查未录制扬声器或蓝牙输出。
+
+需要实测转录时，确保本机有 Whisper 模型和中文系统音色，在同一目录运行 `node scripts/verify-interview-clock.mjs`。可用第一个参数指定另一款已安装的系统音色。校准音频只写入临时文件，分别比画面早、晚半秒。测试比较原始转录与片段时间，恢复同一句两次以验证去重，检查 MP4 的实际音频与 SRT。不会录音或调用付费模型。
+
+`verify-sound-clock.mjs` 在静音 WebView 里播放 4 个独立编码的窗口。测试取出实际传给 `SourceBuffer` 的字节指纹、时间偏移和缓冲区边界，按指纹匹配媒体分片，独立解码并按时间裁掉 AAC 尾部填充。核对 20 个音频脉冲与工程时钟，检测超过 4 毫秒的中途静音。WebKit 在测试设备上没有通过 Web Audio 输出 MediaSource 采样，这里验证的是实际输入播放引擎的内容与时间戳，未录制设备声音。
 
 ## 蒙版、镜头关键帧与时间曲线
 
-在片段检查器打开「高级剪辑」。矩形或椭圆蒙版以本片段取景后的画面为坐标，可拖动中心、拉伸大小、反选或羽化。放在另一段画面上可透出下层，分屏时各窗口独立。蒙版形状在同一片段期间固定。
+在片段检查器打开「高级剪辑」。矩形、椭圆、钢笔蒙版以本片段取景后的画面为坐标，可拖动中心、拉伸大小、反选或羽化。放在另一段画面上可透出下层，分屏时各窗口独立。可组合至多八层蒙版，用包络设置偏移，按源片上的目标跟踪局部。跟踪丢失时会保留诊断，需检查实际画面。
 
-「镜头取景关键帧」可在播放头处增加焦点，拖动原图中的中心，再设 1–4 倍放大。「图层关键帧」可编辑原生字幕和图形的位置、缩放、透明度及顺时针旋转。首尾和中间关键帧间线性插值，点帧号可以跳到相应位置。主动调整 v8 竖版字幕时可把字幕移到实拍上，清除动画会恢复风格的字幕位置。侧车字幕只导出 SRT。原版 JSX 的出场点仍由组件参数控制。
+「镜头取景关键帧」可在播放头处增加焦点，拖动原图中的中心，再设 1–4 倍放大。「图层关键帧」可编辑原生字幕和图形的位置、缩放、透明度及顺时针旋转。检查器里的基础参数在相邻关键帧间线性插值。点帧号可以跳到相应位置。需要自定义缓动时，按 Shift + K 打开关键帧窗口，拖动所选参数的贝塞尔手柄。主动调整 v8 竖版字幕时可把字幕移到实拍上，清除动画会恢复风格的字幕位置。侧车字幕只导出 SRT。原版 JSX 的出场点仍由组件参数控制。
 
-录像的「时间曲线」横轴是片段经过的整数帧，纵轴是从入点起经过的原片帧。拖锚点、输入数值或选「先慢后快」「先快后慢」可改变各段速度，同时保留入点、出点与总时长。每段为 0.125–8 倍恒速，原声使用同一分段时钟保音高。落在原直线上的锚点可继续编辑，播放时沿用原始采样相位。重新调整已裁切的曲线保留窗口外可恢复的锚点。曲线可用 2–64 个锚点，支持向前播放。单独音轨保留既有恒速工具。
+录像的「时间曲线」横轴是片段经过的整数帧，纵轴是从入点起经过的原片帧。拖锚点、输入数值或选「先慢后快」「先快后慢」可改变各段速度，同时保留入点、出点与总时长。每段速度在 0.125–8 倍之间。原声使用同一分段时钟保音高。落在原直线上的锚点可继续编辑，播放时沿用原始采样相位。重新调整已裁切的曲线保留窗口外可恢复的锚点。单独音轨也可用曲线。分离后的原声保持关联时，音画同步变速。
 
-面板以「应用到时间线」一次提交，可撤销。重新选择片段时保留未应用修改，片段内容同时发生变化时会显示冲突。Codex 可用 `studio_edit` 修改 `mask`、`framing.keys` 和原生 `keyframes`，或提交 `{op:"time-map",id,points:[{frame,sourceFrame},...]}`。曲线从 (0,0) 延伸至 (片段时长,原片帧数)，空的 `points:null` 恢复恒速。
+直接提交分段锚点用 `points`，可见区间含首尾共 2–64 个点。可视化「变速曲线」用 `ramp` 保存 2–10 个控制点和贝塞尔手柄。合成时优先细分弯曲大的位置，转换成最多 64 个锚点，按各段斜率匀速播放。两种输入都只允许向前推进，倒放请用独立工具。[采样规则](www/retime.js)
+
+面板以「应用到时间线」一次提交，可撤销。重新选择片段时保留未应用修改，片段内容同时发生变化时会显示冲突。Codex 可用 `studio_edit` 修改 `mask`、`framing.keys` 和原生 `keyframes`，或提交 `{op:"time-map",id,points:[{frame,sourceFrame},...]}`。曲线从 (0,0) 延伸至 (片段时长,原片帧数)，传 `points:null` 恢复恒速。后台的 `timeline.speed` 同样可以选择 `points` 或 `ramp`。
 
 运行 `node --test apps/studio/test/clip-automation.test.mjs apps/studio/test/timeline-source-phase.test.mjs apps/studio/test/timeline-edit.test.mjs`。本机 Atlas 原片按 0.5×、1.5×、0.5× 重定时后，在第二段内部分割，48 个真实画面校验值与 76,800 对双声道采样逐一相同。测试同时核对全片、分窗和精确静帧的遮罩反选与羽化像素，以及 v8 独立字幕的位置。
 

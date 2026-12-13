@@ -1,3 +1,5 @@
+import {animatedLayer} from './envelopes.mjs';
+import {baseText,rateText} from '../www/frame-clock.js';
 import {createHash} from 'node:crypto';
 import {constants} from 'node:fs';
 import {access, copyFile, link, mkdir, open, readFile, rename, writeFile} from 'node:fs/promises';
@@ -110,7 +112,7 @@ function segmentsFor(clip,profile,from,to,version,states){
 
 async function sequenceFile(work,name,runs,fps){
   const lines=['ffconcat version 1.0'];
-  const pushFile=key=>lines.push('file motion-png/'+key+'.png','option framerate '+fps);
+  const pushFile=key=>lines.push('file motion-png/'+key+'.png','option framerate '+rateText(fps));
   let count=0;
   for(const run of runs){
     pushFile(run.key);
@@ -123,7 +125,7 @@ async function sequenceFile(work,name,runs,fps){
   await writeFile(path.join(work,name),lines.join('\n')+'\n');
 }
 
-export async function prepareMotionOverlay(layers,profile,{work,directory,projectId,fromFrame,toFrame,signal,firstInput=2}){
+export async function prepareMotionOverlay(layers,profile,{work,directory,projectId,fromFrame,toFrame,signal,firstInput=2,transparent=false}){
   const {width,height,fps}=profile;
   const font=await verifyMotionFont();
   const version=(await nativeVersion)+'/'+font.sha256;
@@ -137,12 +139,12 @@ export async function prepareMotionOverlay(layers,profile,{work,directory,projec
   const inputs=[],filters=[];
   let current='0:v',serial=0,inputIndex=firstInput;
   const next=()=> 'motionlayer'+(++serial);
-  const narrowClock='settb=1/'+fps+',setpts=N';
+  const narrowClock='settb='+baseText(fps)+',setpts=N';
   async function paintAss(ordinary){
     if(!ordinary.length)return;
     const out=next(),name=out+'.ass';
     await writeFile(path.join(work,name),createAss(ordinary,profile));
-    filters.push('['+current+']'+narrowClock+'+'+fromFrame+',ass='+name+',setpts=N['+out+']');current=out;
+    filters.push('['+current+']'+narrowClock+'+'+fromFrame+',ass='+name+(transparent?':alpha=1':'')+',setpts=N['+out+']');current=out;
   }
   const ordinary=[];
   for(const clip of graphics){
@@ -156,12 +158,14 @@ export async function prepareMotionOverlay(layers,profile,{work,directory,projec
     const w=Math.max(1,Math.round(width*geometry.width)),h=Math.max(1,Math.round(height*geometry.height));
     const x=Math.round(width*geometry.x-w/2),y=Math.round(height*geometry.y-h/2);
     // fps expands the duration-bearing PNG entries; trim discards the concat demuxer's terminal sentinel.
-    filters.push('['+(inputIndex++)+':v]fps='+fps+',trim=end_frame='+frames+','+narrowClock+'+'+start+
+    filters.push('['+(inputIndex++)+':v]fps='+rateText(fps)+',trim=end_frame='+frames+','+narrowClock+'+'+start+
       ',format=rgba,scale='+w+':'+h+':flags=lanczos,setsar=1['+ink+']');
-    filters.push('['+current+']['+ink+']overlay=x='+x+':y='+y+':eof_action=pass:repeatlast=0:alpha=straight:format=yuv444'+
+    const placement=clip.parentMotion?animatedLayer(filters,{...clip,envelope:clip.parentMotion},'jsx'+serial,ink,
+      {x,y,width:w,height:h},{start:fromFrame,duration:toFrame-fromFrame},fps,profile.master10):{source:ink,x,y};
+    filters.push('['+current+']['+placement.source+']overlay=x='+placement.x+':y='+placement.y+':eof_action=pass:repeatlast=0:alpha=straight:format='+(profile.master10?'yuv422p10':'yuv444')+
       ":enable='between(n,"+start+','+(start+frames-1)+")'["+out+']');current=out;
   }
   // Captions retain their higher track regardless of the order in which timeline edits inserted them.
   await paintAss([...ordinary,...layers.filter(c=>c.track==='caption')]);
-  return {inputs,filter:filters.join(';'),map:'['+current+']',info:{clips:presets.size,uniqueFrames:states.size,...raster}};
+  return {inputs,nextInput:inputIndex,filter:filters.join(';'),map:'['+current+']',info:{clips:presets.size,uniqueFrames:states.size,...raster}};
 }

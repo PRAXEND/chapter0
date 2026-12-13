@@ -1,4 +1,4 @@
-const report=value=>webkit.messageHandlers.transport.postMessage(value);
+const report=value=>webkit.messageHandlers.transport.postMessage(JSON.parse(JSON.stringify(value)));
 const wait=async(ok,what='界面状态',timeout=7200)=>{
  const start=performance.now();
  while(performance.now()-start<timeout){if(ok())return;await new Promise(r=>setTimeout(r,30));}
@@ -11,11 +11,24 @@ const truth=(v,h)=>{if(!v)throw Error('状态不符 '+h);};
 const checked=[],ok=name=>checked.push(name);
 const original=window.fetch.bind(window);
 const request=async(route,body)=>{const r=await original(route,body===undefined?{}:{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});const d=await r.json();if(!r.ok)throw Error(d.error);return d;};
-let pause=null, observe=null,failUpload=false,progressFeed=null;
+let pause=null, observe=null,failUpload=false,progressFeed=null,transcriptFixture=null;
 window.fetch=async(url,opts)=>{
  const uri=typeof url==='string'?url:new URL(url.url).pathname;
  if(failUpload&&uri.endsWith('/assets')&&opts?.method==='POST'){failUpload=false;return Response.json({error:'模拟临时导入中断'},{status:503});}
+ if(uri==='/api/jobs/ui-progress/direction'&&progressFeed){
+   const pending=progressFeed.reply;progressFeed.sent.push(JSON.parse(opts.body));
+   if(pending)await pending;
+   return Response.json(progressFeed.job);
+ }
  if(progressFeed&&uri===progressFeed.path&&(!opts?.method||opts.method==='GET')){progressFeed.reads++;return Response.json([progressFeed.job]);}
+ if(transcriptFixture&&uri===transcriptFixture.path){
+   // Inject a deterministic pair of timecoded lines only. The copy, edit,
+   // playback source and undo below all exercise the real store.
+   const res=await original(url,opts);if(!res.ok)return res;
+   const live=await res.json(),added=live.assets.find(x=>x.sha256===transcriptFixture.digest);
+   live.transcript={[added.id]:[{id:'one',text:'第一句',start:.1,end:.7},{id:'two',text:'第二句',start:1,end:1.7}]};
+   return Response.json(live);
+ }
  if(observe)observe(uri,opts);
  if(pause&&pause.match(uri,opts)){const hold=pause;pause=null;const answer=await original(url,opts);hold.entered();await hold.wait;return answer;}
  return original(url,opts);
@@ -31,6 +44,10 @@ try{
  input('new-share-frames',false);input('new-share-frames',true);
  truth(el('new-auto-review').checked&&!el('new-final-review').checked,'重新开启分享保留之前关闭终审的选择');
  input('new-final-review',true);truth(!el('new-auto-review').disabled,'share frames');input('new-auto-review',false);truth(el('new-final-review').disabled,'auto off');
+ truth(el('new-scope-label').textContent==='自动联网采集','新工程明示自动检索来源');
+ input('new-source-scope','project');
+ truth(el('new-scope-label').textContent==='仅限工程素材'&&el('new-urls').disabled&&el('new-facts').disabled,'限制来源时禁用外部地址');
+ input('new-source-scope','search');
  input('new-title','控件 A');input('new-facts','https://example.org/fact');input('new-urls','https://example.org/film.mp4');
  click('mode','script');input('script','第一句台词。');click('mode','topic');truth(el('new-facts').value.endsWith('/fact'),'topic retained');
  click('mode','script');truth(el('script').value==='第一句台词。','script returned');
@@ -46,7 +63,22 @@ try{
  input('instruction','甲的导演草稿');click('tab','assets');input('asset-url','https://example.org/manual.mp4');
  click('tab','settings');input('set-title','甲的设置草稿');click('tab','edit');truth(el('instruction').value==='甲的导演草稿','director');
  click('tab','assets');truth(el('asset-url').value.endsWith('/manual.mp4'),'asset');click('tab','settings');truth(el('set-title').value==='甲的设置草稿','settings');
- truth(button('enroll-voice').getAttribute('aria-disabled')==='true','consent');
+ {
+   truth(!el('pref-script').querySelector('i').hidden,'未保存的设置项显示在对应分区');
+   const original=el('voice-mode').value,preference=el('voice-selection').value;
+   el('pref-voice').click();input('voice-mode','clone');
+   const group=k=>document.querySelector('[data-pref="'+k+'"]');
+   truth(!group('clone').hidden&&group('import').hidden,'按当前声音来源显示输入');
+   truth(button('enroll-voice').getAttribute('aria-disabled')==='true','consent');
+   input('voice-mode','import');
+   truth(group('clone').hidden&&!group('import').hidden,'导入音频互斥');
+   input('voice-mode',original);input('voice-selection',preference);
+   el('pref-review').click();truth(el('setting-voice').hidden&&!el('setting-review').hidden,'分区切换');
+   truth(el('set-title').value==='甲的设置草稿','跨区草稿');
+   const r=button('settings-save').getBoundingClientRect();truth(r.top>0&&r.bottom<=innerHeight,'保存按钮在小窗口内');
+   el('pref-script').click();
+   ok('设置按分区保留草稿、条件显示、状态提示和小窗口保存');
+ }
  input('cloud',true);truth(!el('budget').disabled,'budget');input('music-prompt','缓慢弦乐');truth(button('compose-music').getAttribute('aria-disabled')==='true','unsaved authorization');
  input('cloud',false);ok('三个工程分区草稿与声音、预算、云授权状态');
  const p=await request('/api/projects/'+a);
@@ -55,7 +87,15 @@ try{
  click('use-current');await wait(()=>!el('control-conflicts'));truth(el('set-title').value==='导演的并发标题','resolve server');
  ok('409 后重读并显式解决同字段冲突');
  const b=await request('/api/projects',{mode:'script',title:'控件 B'});click('open-project',a);
- await wait(()=>button('open-project',b.id));click('tab','settings');input('set-title','仅在甲保存');
+ await wait(()=>button('open-project',b.id));click('tab','settings');
+ const modeNote=()=>el('settings-review-mode').textContent;
+ input('share-frames',true);input('auto-review',true);input('final-review',true);
+ truth(modeNote().includes('已开启独立终审'),'设置显示终审预算');
+ input('share-frames',false);
+ truth(el('auto-review').disabled&&el('final-review').disabled&&modeNote().includes('画面留在本机'),'设置关闭分享时明确显示不终审');
+ input('share-frames',true);input('auto-review',false);
+ truth(modeNote().includes('0 个额外回合'),'设置关闭回看时明确显示不终审');
+ input('set-title','仅在甲保存');
  const saved=hold((u)=>u==='/api/projects/'+a+'/configure');click('settings-save');await saved.started;
  click('open-project',b.id);await wait(()=>el('current-title').textContent==='控件 B');saved.release();
  await new Promise(r=>setTimeout(r,120));truth(el('current-title').textContent==='控件 B','late response');
@@ -90,9 +130,9 @@ try{
  const keys=[{frame:0,x:.30,y:.25,opacity:.6},{frame:24,x:.70,y:.65,rotation:48}];
  const layer={id:'moving-label',track:'graphic',text:'移动',geometry:{x:.35,y:.30},start:0,duration:48,keyframes:keys};
  await request('/api/projects/'+a+'/edits',{baseRevision:current.revision,commands:[curve,layer].map(clip=>({op:'add',clip}))});
- click('open-project',a);await wait(()=>document.querySelector('[data-clip="curve"]'));input('clip-picker','curve');await wait(()=>el('clip-gain'));
+ click('open-project',a);await wait(()=>document.querySelector('[data-clip="curve"]'),'外部写入画面片段');input('clip-picker','curve');await wait(()=>el('clip-gain'),'显示画面增益');
  truth(el('view-from-x').disabled&&el('clip-automation').querySelector('details'),'高级取景编辑器与普通字段区分');
- input('clip-gain','.55');click('save-clip','curve');await wait(()=>el('clip-gain')?.defaultValue==='0.55');
+ input('clip-gain','.55');click('save-clip','curve');await wait(()=>el('clip-gain')?.defaultValue==='0.55','重新显示已提交的画面增益');
  const getClip=async id=>(await request('/api/projects/'+a)).timeline.clips.find(c=>c.id===id);
  let savedCurve=await getClip('curve');truth(savedCurve.gain===.55&&JSON.stringify(savedCurve.framing)===JSON.stringify(framing)&&JSON.stringify(savedCurve.timeMap)===JSON.stringify(timeMap),'仅音量变化保留两条曲线');
  ok('基础音量保存后保留可视取景中点、变速曲线与高级检查器');
@@ -100,7 +140,7 @@ try{
  input('clip-speed',el('clip-speed').defaultValue);input('clip-at',String(15/fps));click('save-clip','curve');
  await wait(()=>Number(el('clip-len')?.defaultValue)===36/fps);savedCurve=await getClip('curve');
  truth(savedCurve.start===15&&savedCurve.duration===36&&Math.abs(savedCurve.speed-30/36)<1e-8&&savedCurve.timeMap?.points?.length===3,'先裁切源时钟再移动镜头');
- click('clip-source','curve');await wait(()=>el('source-preview')?.readyState>=1);el('source-preview').pause();
+ click('clip-source','curve');await wait(()=>el('source-preview')?.readyState>=2&&!el('source-preview').seeking,'原片初始定位完成');el('source-preview').pause();
  truth(el('source-range')?.dataset.from==='8'&&el('source-range').dataset.to==='38','显示真实源区间');
  truth(el('source-preview').currentTime>=8/fps-.04,'原片播放器从实际源入点开始');el('dismiss').click();
  ok('按源时钟裁切并移动曲线镜头，打开真实原片 8–38 帧');
@@ -135,6 +175,9 @@ try{
  ok('空工程横屏、方形和竖屏按修订自动换画幅，均可放大和还原');
  const source=await original('/api/projects/'+b.id+'/assets',{method:'POST',headers:{'X-File-Name':'monitor.mp4'},body:bytes});
  const film=await source.json();truth(source.ok,'预览真实素材');
+ const alt=await original('/api/projects/'+b.id+'/assets',{method:'POST',headers:{'X-File-Name':'angle.mp4'},
+   body:new Blob([bytes,new Uint8Array([0,0,0,8,102,114,101,101])])});
+ const angle=await alt.json();truth(alt.ok&&angle.id!==film.id,'第二机位');
  current=await request('/api/projects/'+b.id);
  await request('/api/projects/'+b.id+'/edits',{baseRevision:current.revision,commands:[{op:'add',clip:{id:'monitor-source',track:'video',assetId:film.id,start:0,duration:115,sourceIn:0}}]});
  await wait(()=>el('monitor-seek').max==='114'&&!el('monitor-play').disabled,'导入后预览时长');
@@ -143,6 +186,7 @@ try{
  const playButton=el('monitor-play').getBoundingClientRect(),point=[playButton.x+playButton.width/2,playButton.y+playButton.height/2];
  let trusted=false;
  el('monitor-play').addEventListener('click',e=>{trusted=e.isTrusted;},{once:true});
+ truth(document.elementFromPoint(...point)===el('monitor-play'),'上传提示不能拦截预览播放');
  report({click:point});await wait(()=>Number(el('monitor-seek').value)>20,'放大预览开始播放',20000);
  truth(trusted,'WebKit 监视器收到原生播放点击');
  el('monitor-size').click();const at=Number(el('monitor-seek').value);
@@ -152,7 +196,7 @@ try{
  truth(el('player')===player&&el('monitor-seek').value===paused&&!document.querySelector('.sidebar').inert,'真实播放和暂停帧跨尺寸切换连续，返回后恢复侧栏操作');
  ok('竖版实片在放大预览定位第 17 帧、播放、还原和暂停后保持位置');
  const event=n=>({at:String(n),message:'步骤 '+n+' · '+ '核对动作与剪辑记录。'.repeat(6)});
- const job={id:'ui-progress',kind:'produce',creativeEngine:'codex',status:'running',events:Array.from({length:120},(_,i)=>event(i))};
+ const job={id:'ui-progress',kind:'produce',creativeEngine:'codex',phase:'creative',status:'running',events:Array.from({length:120},(_,i)=>event(i))};
  progressFeed={path:'/api/projects/'+b.id+'/jobs',job,reads:0};
  const list=()=>document.querySelector('#activity .log');
  await wait(()=>list()?.children.length===120);
@@ -172,6 +216,818 @@ try{
  log.scrollTop=markerTop()+log.scrollTop+4;job.status='done';
  await wait(()=>el('activity').querySelector('.pill').textContent==='已完成');
  truth(Math.abs(markerTop()-offset)<1,'切换完成状态保留进度阅读位置');
- progressFeed=null;ok('进度轮询、消息滚动和完成状态保留阅读行，停在底部时自动跟随');
+ ok('进度轮询、消息滚动和完成状态保留阅读行，停在底部时自动跟随');
+ await wait(()=>!el('activity').querySelector('.latest-event').hidden,'返回最新消息');
+ el('activity').querySelector('.latest-event').click();truth(bottom(),'跳到最新消息');
+ job.events=[...job.events.slice(3),{...event(122),panel:'sequence'},{...event(123),panel:'record'},{...event(124),panel:'__proto__'}];
+ await wait(()=>log.querySelectorAll('.panel-link').length===2,'进度区工作台入口');
+ const links=[...log.querySelectorAll('.panel-link')];
+ truth(!document.querySelector('dialog[open]')&&links[0].textContent==='选择子序列','后台请求不能自行打开窗口');
+ links[0].click();await wait(()=>document.querySelector('.finder[open] input')?.value==='子序列','打开工程查找');
+ document.querySelector('.finder[open]').close();
+ links[1].click();await wait(()=>document.querySelector('.voice-room[open]'),'切到录音室');
+ truth(!document.querySelector('.voice-room .recording'),'打开面板不自动开始录音');
+ document.querySelector('.voice-room[open]').close();
+ ok('后台可将本机选择操作放进进度区，禁用任意指令和自动录音');
+ job.status='running';progressFeed.sent=[];
+ await wait(()=>el('activity').querySelector('.pill').textContent==='制作中','运行中指令');
+ {
+   const at=(n,key)=>{
+     input('monitor-seek',String(n));
+     document.querySelector('[data-tl='+key+']').click();
+   };
+   at(10,'markIn');await Promise.resolve();at(21,'markOut');await wait(()=>el('direction-target').value==='range','设置入出点');
+   truth(el('direction-target').value==='range','选择入出点为改稿位置');
+   input('instruction','修改标记范围');
+   el('instruction').dispatchEvent(new KeyboardEvent('keydown',{key:'Enter',bubbles:true,metaKey:true}));
+   await wait(()=>progressFeed.sent.length>0&&el('instruction').value==='','成功后收起已发送的文字');
+   const sent=progressFeed.sent[0];
+   truth(sent.selection.fromFrame===10&&sent.selection.toFrame===22&&sent.selection.scope==='range'&&sent.baseRevision===sent.selection.revision,'时间码传递含出点');
+   document.querySelector('[data-tl=clearRange]').click();await Promise.resolve();
+   input('clip-picker','monitor-source');document.querySelector('[data-pane=conversation]').click();
+   truth(el('direction-target').value==='clip','选中片段定位');
+   input('instruction','改选中的镜头');
+   let done;progressFeed.reply=new Promise(r=>{done=r;});
+   click('direct');await wait(()=>progressFeed.sent.length===2,'当前方向续写');
+   input('instruction','在等待时输入的下一条');done();
+   await wait(()=>!button('direct').hasAttribute('aria-busy'),'下一条草稿显示');
+   truth(progressFeed.sent[1].selection.clipId==='monitor-source'&&el('instruction').value==='在等待时输入的下一条','切换选中镜头时发送新定位并保留后写的文字');
+   input('instruction','');
+   ok('入出点或片段随指令提交、快捷发送和未发草稿保护');
+ }
+ progressFeed=null;
+ const projectNow=()=>request('/api/projects/'+b.id);
+ const tool=key=>document.querySelector('[data-tl="'+key+'"]');
+ const version=()=>Number(document.querySelector('.tl-heading small').textContent.slice(1));
+ const committed=async(op,label)=>{
+   const before=version();op();await wait(()=>version()>before,label,15000);
+   return projectNow();
+ };
+ const seekDesk=frame=>{
+   const tc=document.querySelector('.tl-time');tc.focus();tc.value=String(frame);
+   tc.dispatchEvent(new KeyboardEvent('keydown',{key:'Enter',bubbles:true}));
+ };
+ const deck=document.querySelector('.workspace'),height=()=>deck.querySelector('.timeline').offsetHeight;
+ const initialHeight=height();
+ el('deck-grip').dispatchEvent(new KeyboardEvent('keydown',{key:'ArrowDown',bubbles:true}));
+ truth(height()<initialHeight&&deck.querySelector('.timeline').getBoundingClientRect().bottom<=innerHeight,'在窗口内调整时间线高度');
+ truth(!!el('media-list').querySelector('article'),'素材托盘');
+ input('media-query','zzzz');truth(!el('media-list').querySelector('article'),'搜索无结果');input('media-query','');
+ el('library-toggle').click();await wait(()=>getComputedStyle(el('drawer')).visibility==='visible'&&Number(getComputedStyle(el('drawer')).opacity)>.95,'工程抽屉');
+ el('library-toggle').click();
+ input('clip-picker','monitor-source');
+ const inspectPane=()=>document.querySelector('.workspace').dataset.pane;
+ await wait(()=>inspectPane()==='properties'&&el('fx-contrast'),'片段属性面板');
+ truth(el('inspect').scrollWidth<=el('inspect').clientWidth+1,'片段属性没有横向溢出');
+ seekDesk(9);tool('markIn').click();tool('marker').click();await wait(()=>document.querySelector('.tl-flag'),'标记');
+ seekDesk(40);tool('markOut').click();await wait(()=>tool('markOut').getAttribute('aria-pressed')==='true','出点');
+ truth(!!document.querySelector('.work-area')&&!!document.querySelector('.tl-flag'),'标记与入出点');
+ // Start playback with a trusted mouse event and verify wrap, not just the pressed state.
+ seekDesk(24);
+ const xy=tool('loop').getBoundingClientRect();
+ report({click:[xy.x+xy.width/2,xy.y+xy.height/2]});
+ await wait(()=>tool('loop').getAttribute('aria-pressed')==='true'&&tool('play').textContent==='Ⅱ','循环播放已启动',18000);
+ await wait(()=>+el('monitor-seek').value>=30,'循环经过区间中部',18000);
+ await wait(()=>+el('monitor-seek').value>=9&&+el('monitor-seek').value<23,'循环回到入点',10000);
+ tool('play').click();await wait(()=>tool('play').textContent==='▶','暂停循环');
+ tool('clearRange').click();await wait(()=>!document.querySelector('.work-area'),'清除入出点');
+ document.querySelector('.tl-scroll').dispatchEvent(new KeyboardEvent('keydown',{key:'[',bubbles:true}));
+ await wait(()=>el('monitor-seek').value==='9','返回工程标记');
+ ok('工程抽屉、素材筛选、小窗口高度、标记及区间');
+ truth((await projectNow()).timeline.markers[0].frame===9,'标记随工程保存');
+ {
+   const uncommit=async label=>{await wait(()=>!tool('undo').disabled);await committed(()=>tool('undo').click(),label);};
+   const editor=()=>document.querySelector('dialog.editor-sheet[open] form');
+   const selectSource=async()=>{input('clip-picker','monitor-source');await wait(()=>document.querySelector('.clip-envelope')&&!tool('keyframes').disabled,'音画曲线入口');};
+   await selectSource();
+   {
+     const q=s=>document.querySelector(s);
+     const open=key=>q('[data-fx-tab="'+key+'"]').click();
+     const card=k=>q('[data-effect="'+k+'"]');
+     const dismiss=()=>editor().querySelector('[data-close]').click();
+     const panel=k=>q('[data-bin-tab="'+k+'"]').click();
+     {
+       const fps=(await projectNow()).profile.fps;
+       const key=(name,opts={})=>new KeyboardEvent('keydown',{key:name,cancelable:true,bubbles:true,...opts});
+       const search=async term=>{
+         document.body.dispatchEvent(key('k',{metaKey:true}));
+         const input=q('dialog.finder[open] input');truth(!!input,'快速查找');
+         input.value=term;input.dispatchEvent(new Event('input'));
+         input.dispatchEvent(key('Enter'));
+         await wait(()=>!q('dialog.finder[open]'),'打开查找结果');
+       };
+       await search('00:00:01:04');await wait(()=>+el('monitor-seek').value===(fps+4),'输入指定帧');
+       await search('9');await wait(()=>+el('monitor-seek').value===9,'返回工程标记');
+       await search('蒙版');await wait(()=>editor()?.querySelector('.mask-board'),'从快速查找打开蒙版');dismiss();
+       await search('银盐黑白');await wait(()=>editor()?.querySelector('[data-look=silver][aria-pressed=true]'),'查找滤镜');dismiss();
+       ok('快捷查找、键盘定位时间码、打开选中的效果与蒙版');
+     }
+     panel('effects');
+     await wait(()=>q('.fx-cards canvas.ready'),'效果缩略图');
+     truth(!el('media-list').offsetWidth&&!!card('coast').offsetWidth,'效果和素材只占一栏');
+     const count={color:6,local:2,speed:5,graphic:16,transition:9};
+     for(const [group,n] of Object.entries(count)){
+       open(group);truth(document.querySelectorAll('.fx-cards button').length===n,'效果类别 '+group);
+     }
+     const before=version();
+     open('graphic');
+     truth(card('tag').getBoundingClientRect().top>card('bold').querySelector('span').getBoundingClientRect().bottom,'效果预设不能遮挡上一行标签');
+     card('star').click();
+     await wait(()=>editor()?.querySelector('.graphic-room'),'星形图文');dismiss();
+     open('speed');card('rise').click();
+     await wait(()=>editor()?.querySelector('.speed-desk'),'加速曲线');
+     truth(!editor().querySelector('.primary').disabled,'从效果库载入全段变速');dismiss();
+     open('color');
+     const dt=new DataTransfer();
+     function drag(node,kind){
+       const r=node.getBoundingClientRect();
+       const evt=new MouseEvent(kind,{bubbles:true,cancelable:true,clientX:r.left+8,clientY:r.top+8});
+       Object.defineProperty(evt,'dataTransfer',{value:dt});node.dispatchEvent(evt);
+     }
+     const target=q('[data-clip="monitor-source"]');
+     drag(card('silver'),'dragstart');drag(target,'dragover');drag(target,'drop');
+     await wait(()=>editor()?.querySelector('[data-look=silver][aria-pressed=true]'),'拖入银盐预设');
+     dismiss();
+     open('local');card('blur').click();
+     await wait(()=>editor()?.querySelector('.mask-board img')?.naturalWidth,'未保存的局部模糊预览',18000);
+     dismiss();
+     truth(version()===before,'退出多个效果窗口不修改工程');
+     card('mosaic').click();await wait(editor,'局部调节');
+     const applied=await committed(()=>editor().querySelector('.primary').click(),'添加局部效果');
+     const layer=applied.timeline.clips.find(c=>c.adjustment);
+     truth(layer?.duration===115&&layer?.pictureAdjust?.mosaic===36&&!!layer?.mask,'按选择的画面时长只加一层');
+     await uncommit('撤销局部效果');await selectSource();
+     panel('media');await wait(()=>!!el('media-list').offsetWidth,'切回素材');
+     ok('效果库分类、拖放、取消、应用可编辑局部效果与撤销');
+     seekDesk(46);await wait(()=>!tool('split').disabled,'分割按钮');
+     await committed(()=>tool('split').click(),'准备转场剪点');await selectSource();
+     panel('effects');open('transition');card('iris').click();
+     await wait(()=>editor()?.elements.type?.value==='iris','转场预设');
+     const f=editor(),video=f.querySelector('.trim-playback'),hold=version();
+     truth(!f.elements.watch.disabled,'试播按钮 · '+f.querySelector('[data-measure]').textContent);
+     f.elements.watch.click();
+     await wait(()=>video.readyState>=2&&!video.hidden||f.elements.watch.textContent==='循环试播','调整后剪点试播',20000);
+     truth(!video.hidden,'试播结果 · '+f.querySelector('[data-measure]').textContent);
+     truth(video.loop&&video.duration>1&&version()===hold,'循环试播未提交转场');
+     f.elements.type.value='fade';f.elements.type.dispatchEvent(new Event('change'));
+     truth(video.hidden&&!video.hasAttribute('src'),'切换效果已释放试播');
+     await committed(()=>f.querySelector('button.primary').click(),'保存转场');
+     panel('media');
+     const seam=q('[data-seam=transition]');
+     truth(!!seam,'片段间显示转场手柄');
+     seam.dispatchEvent(new PointerEvent('pointerdown',{bubbles:true,clientX:seam.getBoundingClientRect().left,pointerId:418,button:0}));
+     await wait(()=>editor()?.elements.clearPair?.hidden===false,'重新编辑转场');
+     editor().elements.clearPair.click();
+     const reset=await committed(()=>editor().querySelector('.primary').click(),'还原硬切');
+     truth(!reset.timeline.clips.some(k=>k.cutPair||k.transition||k.soundBinding),'还原时仅清除自动创建的关联效果');
+     await uncommit('撤销还原');await uncommit('撤销转场');
+     await uncommit('撤销转场测试剪点');await selectSource();
+     seekDesk(9);
+     ok('实际剪点试播、切换转场与释放旧预览');
+   }
+   document.querySelector('.clip-envelope').click();await wait(editor,'关键帧编辑器');
+   const curve=editor(),rows=curve.elements;
+   curve.querySelector('[data-node=add]').click();
+   rows.amount.value='42';rows.amount.dispatchEvent(new Event('change'));
+   await wait(()=>curve.querySelector('.env-preview img').naturalWidth>0,'合成帧更新',14000);
+   curve.querySelector('.sheet-guide').click();
+   const help=el('guide-dialog');
+   truth(help.open&&help.querySelector('[data-topic=envelope]').getAttribute('aria-current')==='page','打开关键帧帮助');
+   help.querySelector('.guide-inventory').click();
+   const frameDoc=[...help.querySelectorAll('dt')].find(n=>n.textContent.includes('片段内帧号'));
+   truth(frameDoc?.parentElement.textContent.includes('相邻控制点')&&help.querySelectorAll('dt').length>=7,'编辑器控件说明齐备');
+   frameDoc.querySelector('button').click();
+   await wait(()=>document.activeElement===rows.frame,'返回关键帧参数');
+   truth(rows.amount.valueAsNumber===42&&curve.isConnected,'返回后未提交的属性保留');
+   ok('工具内上下文帮助、参数定位、返回保持草稿');
+
+   const afterKey=await committed(()=>curve.querySelector('button.primary').click(),'应用透明度');
+   truth(afterKey.timeline.clips[0].envelope.opacity[0].value===42&&document.querySelector('.tl-anchor'),'时间线关键帧');
+   await uncommit('撤回透明度');await selectSource();
+   document.querySelector('.clip-mask').click();await wait(editor,'钢笔工具');
+   const pen=editor();pen.querySelector('[data-shape=polygon]').click();
+   pen.querySelector('[data-shape=ellipse]').click();
+   pen.elements.operation.value='subtract';pen.elements.operation.dispatchEvent(new Event('change'));
+   await wait(()=>pen.querySelector('.mask-board img').naturalWidth,'多层蒙版合成',14000);
+   const afterMask=await committed(()=>pen.querySelector('button.primary').click(),'应用蒙版');
+   truth(afterMask.timeline.clips[0].mask.points.length===4&&afterMask.timeline.clips[0].mask.layers[0].op==='subtract','蒙版自定义路径、相减');
+   await uncommit('撤回蒙版');await selectSource();
+   document.querySelector('.clip-grade').click();await wait(editor,'调色工具');
+   const room=editor();room.querySelector('[data-look=film]').click();
+   room.querySelector('[data-grade=hsl]').click();
+   room.elements.hue.value=12;room.elements.hue.dispatchEvent(new Event('input',{bubbles:true}));
+   await wait(()=>room.querySelector('.color-frame img').naturalWidth>0,'调色预览',15000);
+   room.querySelector('[data-grade=key]').click();room.querySelector('[data-key=pick]').click();
+   const fresh=()=>room.querySelector('.color-frame small').textContent.includes('合成帧');
+   await wait(fresh,'未调色取样帧',15000);
+   const sampleImage=room.querySelector('.color-frame img'),pr=sampleImage.getBoundingClientRect();
+   sampleImage.dispatchEvent(new MouseEvent('click',{clientX:pr.x+pr.width/2,clientY:pr.y+pr.height/2,bubbles:true}));
+   await wait(()=>room.querySelector('[data-key=matte]').getAttribute('aria-pressed')==='true'&&fresh(),'查看取色选区',15000);
+   room.querySelector('[data-key=invert]').click();
+   const afterLook=await committed(()=>room.querySelector('button.primary').click(),'应用调色');
+   truth(afterLook.timeline.clips[0].pictureAdjust.look.bands.red[0]===12,'HSL 分色值');
+   const keyResult=afterLook.timeline.clips[0].pictureAdjust.look;
+   truth(keyResult.qualifier.invert===true&&!keyResult.previewMatte,'实际保存没有黑白选区');
+   await uncommit('撤回调色');await selectSource();
+   ok('可编辑曲线、钢笔叠加、分色调色及逐项撤销');
+   {
+     document.querySelector('[data-property-mode=picture]').click();
+     document.querySelector('.clip-canvas').click();await wait(()=>editor()?.querySelector('.position-layers')?.clientWidth,'画面构图');
+     const form=editor(),stage=form.querySelector('.position-layers'),panel=stage.getBoundingClientRect();
+     form.querySelector('[data-rect=topRight]').click();
+     const ev=(event,x)=>new PointerEvent(event,{bubbles:true,pointerId:927,clientX:panel.left+x*panel.width,clientY:panel.top+.2*panel.height,button:0});
+     stage.querySelector('.layout-box').dispatchEvent(ev('pointerdown',.75));stage.dispatchEvent(ev('pointermove',.56));stage.dispatchEvent(ev('pointerup',.56));
+     form.querySelector('[data-grid=my]').click();
+     await wait(()=>form.querySelector('.draw-frame img').naturalWidth,'构图预览',15000);
+     const final=await committed(()=>form.querySelector('button.primary').click(),'应用窗口位置');
+     const row=final.timeline.clips.find(x=>x.id==='monitor-source');
+     truth(row.fit==='cover'&&row.viewport.width===.32&&Math.abs(row.viewport.y-.34)<.001&&Math.abs(row.viewport.x-.45)<.04,'拖动画中画并垂直居中');
+     await uncommit('撤回分屏');await selectSource();
+     ok('在画布上设置画中画、拖拽、吸附与逐帧合成');
+   }
+   {
+     const launch=async()=>{
+       document.querySelector('[data-property-mode=time]').click();
+       document.querySelector('.clip-speed-graph').click();
+       await wait(()=>editor()?.querySelector('.ramp-graph')?.clientWidth,'变速曲线面板');
+       return editor();
+     };
+     const f=await launch(),graph=f.querySelector('.ramp-graph');
+     f.querySelector('[data-ramp=rise]').click();
+     f.querySelector('[data-ramp=add]').click();
+     const panel=graph.getBoundingClientRect(),dot=graph.querySelector('[data-node="-2"]');
+     const ev=(event,x,y)=>new PointerEvent(event,{bubbles:true,pointerId:917,
+       clientX:panel.left+x*panel.width,clientY:panel.top+y*panel.height,button:0});
+     dot.dispatchEvent(ev('pointerdown',.85,.22));graph.dispatchEvent(ev('pointermove',.89,.28));graph.dispatchEvent(ev('pointerup',.89,.28));
+     await wait(()=>f.querySelector('.ramp-frame img').naturalWidth,'变速后合成画面',15000);
+     const changes=await committed(()=>f.querySelector('button.primary').click(),'应用曲线');
+     const shot=changes.timeline.clips.find(x=>x.id==='monitor-source');
+     truth(shot.timeMap?.ramp?.length===3&&shot.timeMap.points.length>3,'三节点手柄写入采样时钟');
+     await selectSource();
+     const repeat=await launch();
+     truth(repeat.elements.section.length===2&&repeat.querySelector('button.primary').disabled,'重开变速保留节点');
+     repeat.closest('dialog').close();
+     await uncommit('撤回曲线');await selectSource();
+     ok('手柄变速、拆分曲线、原片时间换算与撤回');
+   }
+   el('camera-switch').click();
+   await wait(()=>editor()?.querySelectorAll('[data-camera]').length===2,'打开多机位');
+   const form=editor(),cam=n=>form.querySelector('[data-camera="'+n+'"]');
+   await wait(()=>[...form.querySelectorAll('video')].every(v=>v.readyState>=2),'机位画面可解码',15000);
+   form.elements.cursor.value=23;form.elements.cursor.dispatchEvent(new Event('input'));
+   cam(1).click();form.querySelector('[data-angle=undo]').click();
+   truth(form.querySelectorAll('[data-cut]').length===1,'撤销近期切换');
+   cam(1).click();
+   const offset=form.querySelector('[data-cam-offset="1"]'),base=form.querySelector('[data-cam-asset="0"]');
+   const change=(e,x)=>{e.value=x;e.dispatchEvent(new Event('change',{bubbles:true}));};
+   change(offset,'9');
+   truth(form.querySelectorAll('[data-cut]').length===2,'修正偏移保留切换点');
+   change(base,form.querySelector('[data-cam-asset="1"]').value);
+   truth(offset.value==='0'&&form.querySelector('button.primary').disabled,'更换基准不能沿用旧偏移');
+   form.querySelector('[data-angle=restore]').click();
+   truth(form.querySelector('[data-cam-offset="1"]').value==='9'&&form.querySelectorAll('[data-cut]').length===2,'恢复上次机位与切点');
+   change(form.querySelector('[data-cam-offset="1"]'),'0');
+   const switched=await committed(()=>form.querySelector('button.primary').click(),'保存两段机位');
+   const segments=switched.timeline.clips.filter(c=>c.cameraAngles).sort((a,b)=>a.start-b.start);
+   truth(segments.length===2&&segments[0].duration===23&&segments[1].sourceIn===23,'机位切点');
+   input('clip-picker',segments[1].id);await wait(()=>el('clip-camera'),'显示换机位');
+   input('clip-camera',segments[0].assetId);
+   const edited=await committed(()=>click('save-clip',segments[1].id),'换回一号机位');
+   truth(edited.timeline.clips.find(c=>c.id===segments[1].id)?.assetId===segments[0].assetId,'更换机位保留切点');
+   await uncommit('撤回换机位');await uncommit('撤回机位轨');await selectSource();
+   ok('多机位预览、设切点、撤销、放入时间线和替换机位');
+   const adjusted=await committed(()=>click('insert-adjustment'),'创建调节层');
+   const gradeLayer=adjusted.timeline.clips.find(c=>c.adjustment);
+   await wait(()=>gradeLayer&&el('clip-picker').value===gradeLayer.id&&el('fx-brightness'),'调节层选中');
+   truth(!el('clip-text')&&!el('fx-rotate')&&!!el('fx-opacity'),'仅显示调节层可用属性');
+   input('fx-brightness',30);input('fx-opacity',66);
+   await wait(()=>el('trial-frame')?.naturalWidth,'调节层预览',15000);
+   const savedLayer=await committed(()=>click('save-clip',gradeLayer.id),'保存调节层');
+   const changes=savedLayer.timeline.clips.find(c=>c.adjustment).pictureAdjust;
+   truth(changes.brightness===30&&changes.opacity===66,'调节层强度与亮度');
+   await uncommit('撤销亮度');input('clip-picker',gradeLayer.id);
+   {
+     document.querySelector('.clip-mask').click();
+     await wait(()=>editor()?.querySelector('.mask-board')?.clientWidth,'打开打码面板');
+     const f=editor(),q=s=>f.querySelector(s),box=q('.mask-board svg');
+     q('[data-shape=rectangle]').click();q('[data-mask=mosaic]').click();
+     const jump=n=>{f.elements.when.value=n;f.elements.when.dispatchEvent(new Event('input',{bubbles:true}));};
+     jump(0);q('[data-mask=follow]').click();q('[data-mask=analyze]').click();
+     await wait(()=>/纹理太少|匹配相邻帧/.test(q('[data-trace]').textContent),'无纹理画面停止跟随',18000);
+     truth(!q('[data-mask=analyze]').disabled&&q('[data-mask=accept]').hidden,'无效跟踪不生成关键帧');
+     q('[data-mask=follow]').click();q('[data-mask=record]').click();jump(10);
+     const b=box.getBoundingClientRect();
+     const mouse=(event,x)=>new PointerEvent(event,{bubbles:true,pointerId:62,button:0,clientX:b.x+b.width*x,clientY:b.y+.52*b.height});
+     q('polygon').dispatchEvent(mouse('pointerdown',.5));box.dispatchEvent(mouse('pointermove',.68));box.dispatchEvent(mouse('pointerup',.68));
+     q('[data-mask=prev]').click();truth(f.elements.when.value==='0','返回首帧');
+     q('[data-mask=next]').click();truth(f.elements.when.value==='10','定位记录帧');
+     jump(5);
+     await wait(()=>q('.mask-board img').naturalWidth&&q('.mask-board small').textContent.includes('合成帧'),'马赛克预览',15000);
+     const hit=await committed(()=>q('button.primary').click(),'保存移动马赛克');
+     const pass=hit.timeline.clips.find(c=>c.adjustment);
+     truth(pass.envelope.maskX.length===2&&Math.abs(pass.envelope.maskX[1].value-18)<.3&&pass.pictureAdjust.mosaic>0,'保存位移和马赛克');
+     input('clip-picker',pass.id);document.querySelector('.clip-envelope').click();
+     await wait(()=>editor()?.elements.lane?.value==='maskX','调节层蒙版关键帧');
+     editor().querySelector('[data-close]').click();
+     await uncommit('撤销局部处理');
+     ok('在画布记录局部马赛克位置、预览插值帧、进入关键帧和撤销');
+   }
+   await uncommit('撤销调节层');await selectSource();
+   ok('调节层范围与单帧预览、保存和撤销');
+   const beforeGuide=version();
+   await wait(()=>el('monitor-status')?.textContent?.startsWith('工程预览 ·'),'撤销调节层后定位',15000);
+   el('viewer-tools').click();
+   const viewer=el('viewer-menu'),compare=c=>viewer.querySelector('[data-compare="'+c+'"]');
+   await wait(()=>viewer.matches(':popover-open'),'监看选项');
+   viewer.querySelector('[data-composition-guide=thirds]').click();compare('take').click();
+   await wait(()=>document.querySelector('.ref-picture canvas')?.width,'预览参考帧');
+   truth(document.querySelector('.viewer-overlays').dataset.compositionGuide==='thirds'&&!document.querySelector('#guide-dialog[open]'),'三分线不触发使用帮助');
+   const splitView=document.querySelector('.ref-split');
+   splitView.dispatchEvent(new KeyboardEvent('keydown',{key:'ArrowRight',bubbles:true,shiftKey:true}));
+   truth(splitView.getAttribute('aria-valuenow')==='60','移动对比线');
+   compare('discard').click();viewer.hidePopover();
+   truth(!document.querySelector('.ref-picture canvas')&&version()===beforeGuide,'参考帧仅驻留内存，不更改工程');
+   ok('三分线、画面参考与分隔线、清除参考');
+   for(const mode of ['perspective','chroma']){
+     document.querySelector('[data-property-mode=picture]').click();
+     document.querySelector('[data-plane='+mode+']').click();
+     await wait(()=>editor()?.querySelector('.plane-source img')?.naturalWidth&&editor()?.querySelector('.plane-preview img')?.naturalWidth,'原片与合成画面',15000);
+     const surface=editor().querySelector('.plane-source');
+     surface.dispatchEvent(new KeyboardEvent('keydown',{key:'ArrowRight',shiftKey:true,bubbles:true}));
+     const result=await committed(()=>editor().querySelector('.primary').click(),'画面校正');
+     const data=result.timeline.clips.find(c=>c.id==='monitor-source').pictureAdjust;
+     truth(mode==='perspective'?data.perspective[0][0]>0:/^#[0-9a-f]{6}$/.test(data.keyColor),'校正坐标或取色生效');
+     await uncommit('撤回校正');await selectSource();
+   }
+   ok('透视编辑、像素取色与合成预览');
+ }
+ const revisionBefore=version();
+ input('fx-brightness',35);input('fx-contrast',10);input('fx-rotate',90);
+ await wait(()=>el('trial-frame')?.naturalWidth,'暂停帧试调',15000);
+ truth((await projectNow()).revision===revisionBefore,'试调不提交历史');
+ el('trial-label').click();truth(!el('trial-frame'),'查看原帧');
+ input('fx-fadeIn',.45);
+ let live=await committed(()=>click('save-clip','monitor-source'),'调色和淡入');
+ const adjusted=live.timeline.clips.find(c=>c.id==='monitor-source');
+ truth(adjusted.pictureAdjust.rotate===90&&adjusted.pictureAdjust.brightness===35&&adjusted.audioAdjust.fadeIn===.45,'画面声音同时保存');
+ truth(!el('trial-frame'),'旧试调清理');
+ seekDesk(10);
+ {
+   const sheet=()=>document.querySelector('dialog.editor-sheet[open]');
+   const setField=(f,v)=>{f.value=v;f.dispatchEvent(new Event('input',{bubbles:true}));};
+   input('clip-picker','monitor-source');
+   document.querySelector('.open-presets').click();await wait(sheet,'打开预设');
+   setField(sheet().querySelector('[name=titleText]'),'日光');
+   live=await committed(()=>sheet().querySelector('[name=remember]').click(),'保存画面预设');
+   truth(live.timeline.presets.some(x=>x.name==='日光'&&x.kind==='video'&&x.changes.pictureAdjust.brightness===35),'保存当前画面参数');
+   document.querySelector('.open-library').click();await wait(sheet,'打开分箱');
+   const q=sel=>sheet().querySelector(sel);
+   q('[data-asset="'+film.id+'"]').click();setField(q('[name=folder]'),'现场');setField(q('[name=tags]'),'动作，入场');setField(q('[name=star]'),'yes');
+   q('[data-library=scan]').click();await wait(()=>q('.shelf-note').textContent.includes('全部可用'),'核对原片指纹');
+   live=await committed(()=>q('[type=submit]').click(),'保存素材分箱');
+   truth(live.timeline.catalog.some(x=>x.folder==='现场'&&x.favorite&&x.tags.length===2),'分箱、标签与收藏');
+   input('media-filter','folder:现场');input('media-query','入场');
+   truth(document.querySelectorAll('[data-media]').length===1,'筛选分箱中的标签');
+   input('media-filter','');input('media-query','');input('clip-picker','monitor-source');
+   ok('本机核对、素材分箱、收藏、标签与画面预设');
+ }
+ live=await committed(()=>click('detach','monitor-source'),'分离音频');
+ truth(live.timeline.groups[0].members.includes('monitor-source')&&live.timeline.groups[0].kind==='link','分离后关联原画面');
+ truth(live.timeline.clips.some(c=>c.track==='narration'&&c.audioAdjust.fadeIn===.45)&&live.timeline.clips.find(c=>c.id==='monitor-source').muted,'分离后静音原音轨');
+ {
+   const sound=live.timeline.clips.find(c=>c.track==='narration');
+   input('clip-picker',sound.id);
+   document.querySelector('[data-property-mode=time]').click();
+   document.querySelector('.clip-speed-graph').click();
+   const speed=()=>document.querySelector('dialog.editor-sheet[open] .ramp-frame canvas');
+   await wait(speed,'分离后变速波形');
+   const dialog=speed().closest('dialog');
+   dialog.querySelector('[data-ramp=rise]').click();
+   dialog.querySelector('[data-hear]').click();
+   await wait(()=>dialog.querySelector('[data-hearing]').textContent.includes(' – '),'局部变速试听',15000);
+   await wait(()=>speed().getContext('2d').getImageData(0,0,800,128).data.some(n=>n>0),'声音曲线波形',15000);
+   dialog.querySelector('[data-close]').click();
+   truth((await projectNow()).revision===live.revision,'取消原声试听不写入');
+ }
+ await wait(()=>!tool('undo').disabled);live=await committed(()=>tool('undo').click(),'撤销分离');
+ truth(live.timeline.clips.length===1&&!live.timeline.clips[0].muted,'单次撤销');
+ ok('试调不改工程、画面与音频保存、分离声音一次撤销');
+ const captions=new DataTransfer();captions.items.add(new File(['1\n00:00:00,100 --> 00:00:01,100\n一句话'],'titles.srt',{type:'text/plain'}));
+ const importer=el('subtitle-import');importer.files=captions.files;
+ live=await committed(()=>importer.dispatchEvent(new Event('change',{bubbles:true})),'导入 SRT');
+ const caption=live.timeline.clips.find(c=>c.track==='caption');
+ truth(caption.start===3&&caption.duration===30&&caption.text==='一句话','字幕原时钟');
+ input('clip-picker',caption.id);input('fx-fg','#336699');input('fx-box',true);input('fx-bg','#333333');
+ live=await committed(()=>click('save-clip',caption.id),'字幕样式');
+ const styled=live.timeline.clips.find(c=>c.id===caption.id);
+ truth(styled.style.color==='#336699'&&styled.style.backgroundColor==='#333333'&&styled.portraitPlacement==='free','竖屏独立字幕');
+ {
+   document.querySelector('.open-captions').click();
+   const dialog=()=>document.querySelector('.cue-room[open]');await wait(dialog,'打开字幕表');
+   const q=sel=>dialog().querySelector(sel),cue=a=>q('[data-cue="'+a+'"]').click();
+   const firstClock=q('[data-clock=in]'),previousClock=firstClock.value;
+   const changeClock=value=>{firstClock.value=value;firstClock.dispatchEvent(new Event('input',{bubbles:true}));};
+   changeClock('');truth(q('[name=lane]').disabled&&q('[name=query]').disabled,'时码未修好时禁止误切轨道');
+   changeClock(previousClock);truth(!q('[name=lane]').disabled&&!q('[name=query]').disabled,'修正时码后恢复筛选');
+   q('[name=query]').value='一句';q('[name=query]').dispatchEvent(new Event('input',{bubbles:true}));
+   q('[name=replacement]').value='一段';cue('replace');q('textarea').setSelectionRange(2,2);cue('split');
+   truth(dialog().querySelectorAll('tbody tr').length===2,'光标处分句');cue('seek');cue('merge');
+   q('[name=paint]').value='mint';cue('style');
+   live=await committed(()=>q('button[type=submit]').click(),'保存整批字幕');
+   const updated=live.timeline.clips.find(c=>c.id===caption.id);
+   truth(updated.text==='一段\n话'&&updated.style.color==='#8cead1'&&updated.start===3&&updated.duration===30,'批量替换与合并');
+   ok('字幕表定位、查找替换、拆分、合并、预设与时码');
+ }
+ click('asset-play',film.id);await wait(()=>el('source-out'));
+ input('source-in',6);input('source-out',21);
+ live=await committed(()=>click('src-add',film.id),'原片入出点');
+ truth(live.timeline.clips.some(c=>c.sourceIn===6&&c.duration===15&&c.layer===1),'所选 15 帧区间叠在上方');
+ ok('按 SRT 时钟载入、竖屏字幕样式和原片区间叠加');
+ input('clip-picker','monitor-source');seekDesk(12);
+ await wait(()=>!button('freeze').dataset.controlReason);
+ click('freeze','monitor-source');
+ await wait(()=>document.querySelector('dialog [name=lengthFrames]'),'定格方式');
+ const freezeForm=document.querySelector('dialog [name=lengthFrames]').form;
+ freezeForm.elements.lengthFrames.value=31;
+ const withHold=await committed(()=>freezeForm.querySelector('.primary').click(),'定格');
+ truth(withHold.timeline.clips.some(c=>c.track==='video'&&c.start===12&&c.duration===31),'自定义定格长度');
+ await wait(()=>document.querySelectorAll('.kind-video [data-clip]').length===3,'定格入轨');
+ input('clip-picker','monitor-source');
+ await committed(()=>click('reverse','monitor-source'),'倒放');
+ await wait(()=>!document.querySelector('.derive-status'),'倒放完成');
+ live=await projectNow();
+ const reversedSource=live.timeline.clips.find(c=>c.id==='monitor-source');
+ truth(live.assets.find(a=>a.id===reversedSource.assetId)?.source?.kind==='reverse','倒放素材回链');
+ ok('定格、倒放和原始素材追溯');
+ const dataTransfer=new DataTransfer(),item=el('media-list').querySelector('[data-media="'+film.id+'"]');
+ const lane=document.querySelector('.tl-lane[data-track=music]'),rect=lane.getBoundingClientRect();
+ item.dispatchEvent(new DragEvent('dragstart',{dataTransfer,bubbles:true}));
+ const drop=kind=>lane.dispatchEvent(new DragEvent(kind,{dataTransfer,bubbles:true,cancelable:true,clientX:rect.left+2,clientY:rect.top+5}));
+ drop('dragover');truth(lane.classList.contains('drop-hover'),'识别素材拖放');
+ live=await committed(()=>drop('drop'),'拖入音乐轨');
+ truth(live.timeline.clips.some(c=>c.track==='music'&&c.start===0&&c.assetId===film.id),'从录像只取音频');
+ ok('从素材区拖放到音乐轨并吸附到零帧');
+ const beforeRange=live.timeline.clips;
+ truth(tool('rangeEdit').hidden,'无范围时不提供全轨操作');
+ seekDesk(0);tool('markIn').click();await wait(()=>tool('markIn').getAttribute('aria-pressed')==='true','入点零帧');
+ seekDesk(2);tool('markOut').click();
+ await wait(()=>!tool('rangeEdit').hidden,'选择三帧');
+ tool('rangeEdit').click();await wait(()=>document.querySelector('[data-range=extract]'),'全轨菜单');
+ truth(document.querySelector('.clip-menu small').textContent.includes('· 3 帧'),'入点和出点均包含在选区');
+ live=await committed(()=>document.querySelector('[data-range=extract]').click(),'全轨波纹删除');
+ truth(live.timeline.clips.find(c=>c.track==='music').duration===beforeRange.find(c=>c.track==='music').duration-3&&live.timeline.clips.find(c=>c.id===caption.id).start===0,'字幕和音乐同移三帧');
+ await wait(()=>!tool('undo').disabled&&tool('rangeEdit').hidden,'撤销区间剪辑');
+ live=await committed(()=>tool('undo').click(),'撤销全轨波纹删除');
+ truth(JSON.stringify(live.timeline.clips)===JSON.stringify(beforeRange),'一次恢复所有轨道');
+ ok('标记区间、全轨同步删除与撤销');
+ {
+ const rail=(op,id)=>[...document.querySelectorAll('[data-track-op]')].find(n=>n.dataset.trackOp===op&&n.dataset.id===id);
+ const sheet=()=>document.querySelector('.editor-sheet[open] form');
+ rail('add').click();await wait(sheet,'新建轨道弹窗');sheet().elements.title.value='特写';
+ live=await committed(()=>sheet().querySelector('button.primary').click(),'添加画面轨');
+ const cam=live.timeline.lanes.find(l=>l.name==='特写').id;
+ truth(rail('target',cam).getAttribute('aria-pressed')==='true','新增轨道成为目标');
+ const other=live.timeline.clips.find(c=>c.track==='video'&&c.id!=='monitor-source');
+ const block=()=>document.querySelector('[data-clip="'+CSS.escape(other.id)+'"]');
+ const source=block().getBoundingClientRect(),dest=document.querySelector('[data-lane="'+cam+'"]').getBoundingClientRect();
+ await committed(()=>{
+   const event=(type,y)=>block().dispatchEvent(new PointerEvent(type,{pointerId:15,clientX:source.left+5,clientY:y,button:0,bubbles:true}));
+   event('pointerdown',source.y+4);event('pointermove',dest.y+5);event('pointerup',dest.y+5);
+ },'横向不动，垂直换轨');
+ truth(block().parentElement.dataset.lane===cam,'跨轨移动');
+ await committed(()=>rail('lock',cam).click(),'锁定轨道');
+ truth(block().classList.contains('lock')&&el('clip-at').disabled,'轨道锁同步检查器');
+ await committed(()=>rail('lock',cam).click(),'解锁轨道');
+ await committed(()=>rail('toggle',cam).click(),'隐藏画面轨');
+ truth(block().classList.contains('quiet'),'轨道隐藏状态');
+ await committed(()=>rail('toggle',cam).click(),'还原画面轨');
+ document.querySelector('button[data-pane="mixer"]').click();
+ const channel=()=>document.querySelector('[data-channel="'+cam+'"]');
+ const master=()=>document.querySelector('[data-channel=""]');
+ master().querySelector('.mix-measure').click();
+ await wait(()=>master().querySelector('.reading').measured?.readings.length,'实测总线波形',18000);
+ truth(master().querySelector('.mix-note').title.includes('主输出'),'总混真峰值');
+ ok('按工程采样时钟测量混音表');
+ truth(inspectPane()==='mixer'&&!el('mixer').inert,'显示独立混音面板');
+ live=await committed(()=>{
+   const bar=channel().querySelector('[data-mix=pan]');bar.value='40';
+   bar.dispatchEvent(new Event('input',{bubbles:true}));bar.dispatchEvent(new Event('change',{bubbles:true}));
+ },'推子更新');
+ truth(live.timeline.lanes.find(l=>l.id===cam).pan===40,'声像保存');
+ live=await committed(()=>channel().querySelector('[data-mix-key=solo]').click(),'独听');
+ truth(live.timeline.lanes.find(l=>l.id===cam).solo,'独听写入工程');
+ live=await committed(()=>channel().querySelector('[data-mix-key=reset]').click(),'复位混音');
+ truth(!live.timeline.lanes.find(l=>l.id===cam).solo,'清除独听');
+ const go=()=>rail('markers').click();go();await wait(sheet);
+ sheet().elements.label.value='审片';live=await committed(()=>sheet().querySelector('button.primary').click(),'保存标记');
+ truth(live.timeline.markers[0].label==='审片','非临时备注');
+ ok('新增轨、跨轨拖动、轨道锁与可见性、混音与持久标记');
+ }
+ {
+   const queue=()=>document.querySelector('.export-room[open]');
+   document.querySelector('#top-actions .export-menu').click();
+   await wait(queue,'自定义导出');
+   const q=s=>queue().querySelector(s);
+   q('[data-scope=range]').click();
+   const update=(key,v)=>{const f=q('[name='+key+']');f.value=v;f.dispatchEvent(new Event('input',{bubbles:true}));};
+   update('first','2');update('last','9');
+   q('[value=h264]').click();if(!q('[value=vtt]').checked)q('[value=vtt]').click();
+   if(q('[value=srt]').checked)q('[value=srt]').click();
+   truth(q('.stem-list').offsetHeight===0,'未勾分轨时隐藏轨表');
+   q('.primary').click();await wait(()=>q('[data-export-action=show]'),'手动导出完成');
+   const jobs=await request('/api/projects/'+b.id+'/exports');
+   truth(jobs[0].items[0].fromFrame===2&&jobs[0].items[0].toFrame===10&&!jobs[0].reviewed,'入出点与终审隔离');
+   q('footer [data-close]').click();await wait(()=>!queue());
+   ok('区间导出、进度查询与终审隔离');
+ }
+ {
+   const send=key=>document.querySelector('.tl-scroll').dispatchEvent(new KeyboardEvent('keydown',{bubbles:true,key}));
+   seekDesk(19);send('j');
+   await wait(()=>el('monitor-status').textContent.includes('倒看'),'无声倒看',18000);
+   await wait(()=>Number(el('monitor-seek').value)<18,'倒看推进');
+   send('k');await wait(()=>el('monitor-play').textContent==='播放','K 暂停');
+   send('l');send('l');await wait(()=>el('monitor-status').textContent.includes('播放 2×'),'L 顺放加速',18000);
+   send('k');await wait(()=>el('monitor-play').textContent==='播放','穿梭停止');
+   ok('J 倒看、K 暂停、L 顺放与加速');
+ }
+ const musicBefore=live.timeline.clips.filter(c=>c.track==='music');
+ const endVideo=Math.max(...live.timeline.clips.filter(c=>c.track==='video').map(c=>c.start+c.duration));
+ truth(musicBefore.some(c=>c.start+c.duration>endVideo),'回归需要长于画面的配乐');
+ input('placement','insertAll');click('tab','assets');await wait(()=>el('asset-upload')&&!el('placement'),'素材页');
+ click('asset-play',film.id);await wait(()=>el('source-out'),'素材页取段');
+ input('source-in',6);input('source-out',21);
+ const appended=hold(u=>u==='/api/projects/'+b.id+'/edits');click('src-add',film.id);
+ await appended.started;appended.release();
+ const previousRev=live.revision;
+ await wait(async()=>true);
+ for(let retry=0;retry<100&&live.revision===previousRev;retry++){
+   await new Promise(r=>setTimeout(r,30));live=await projectNow();
+ }
+ truth(live.timeline.clips.some(c=>c.track==='video'&&c.start===endVideo&&c.duration===15),'在素材页追加到画面轨尾');
+ truth(JSON.stringify(live.timeline.clips.filter(c=>c.track==='music'))===JSON.stringify(musicBefore),'追加不切断更长的音乐');
+ ok('素材页追加不继承隐藏的全轨插入设置');
+ {
+   click('tab','edit');await wait(()=>!!el('mixer'),'混音');
+   document.querySelector('[data-pane=mixer]').click();
+   // An isolated audio graph replaces the entire mediaDevices instance.
+   // No execution path in this exercise can open a physical microphone.
+   let fake,track,attempts=0;
+   const devices={getUserMedia:async options=>{
+     truth(!options.video&&options.audio.channelCount===1,'只申请声音');
+     attempts++;
+     fake=new AudioContext({sampleRate:48000});
+     const tone=fake.createOscillator(),dest=fake.createMediaStreamDestination();
+     tone.frequency.value=440;tone.connect(dest);tone.start();await fake.resume();
+     track=dest.stream.getTracks()[0];
+     return dest.stream;
+   }};
+   Object.defineProperty(navigator,'mediaDevices',{configurable:true,value:devices});
+   truth(navigator.mediaDevices===devices,'仅使用内存测试音源');
+   const beforeTake=await projectNow();
+   document.querySelector('.open-recorder').click();
+   const sheet=()=>document.querySelector('dialog.voice-room[open] form');
+   await wait(sheet);
+   const form=sheet(),start=form.querySelector('[data-take]');
+   form.elements.count.checked=false;
+   if(form.elements.range)form.elements.range.checked=false;
+   start.click();
+   truth(attempts===0,'脚本点击不能打开录音');
+   const bounds=start.getBoundingClientRect();
+   report({click:[bounds.x+bounds.width/2,bounds.y+bounds.height/2]});
+   await wait(()=>attempts===1,'手动开始录音');
+   await wait(()=>parseFloat(form.querySelector('output').value)>.32,'录音电平');
+   window.dispatchEvent(new Event('studio-stop-input'));
+   await wait(()=>form.querySelector('audio').readyState>=1&&!form.querySelector('button.primary').disabled,'试听内存录音');
+   truth(track.readyState==='ended'&&(await projectNow()).revision===beforeTake.revision,'窗口隐藏停止采集，试听没有写入');
+   const placed=await committed(()=>form.querySelector('button.primary').click(),'录音入轨');
+   truth(placed.timeline.clips.some(c=>c.id.startsWith('take-')&&c.track==='narration'),'录音轨');
+   truth(placed.assets.length===beforeTake.assets.length+1,'单次导入录音');
+   await fake.close();delete navigator.mediaDevices;
+   ok('合成输入、原生点击、隐藏窗口停止、试听不写入和录音提交');
+ }
+ {
+   const {waveBlob}=await import('/voice-input.js');
+   const sample=new Int16Array(5*48000).map((_,i)=>i%96000<48000?20000*Math.sin(i*.05):0);
+   const res=await original('/api/projects/'+b.id+'/assets',{method:'POST',headers:{'X-File-Name':'rhythm.wav'},body:waveBlob([sample],48000)});
+   truth(res.ok,'上传带停顿的录音');
+   const asset=await res.json(),p=await projectNow(),fps=p.profile.fps;
+   const start=p.timeline.clips.reduce((n,c)=>Math.max(n,c.start+c.duration),0)+fps;
+   const added=await request('/api/projects/'+b.id+'/edits',{baseRevision:p.revision,commands:[
+     {op:'add',clip:{id:'rhythm',assetId:asset.id,track:'narration',start,duration:fps*5}}]});
+   click('open-project',a);await wait(()=>el('current-title').textContent!==p.title,'另一工程');
+   click('open-project',b.id);await wait(()=>el('current-title').textContent===p.title&&document.querySelector('.tl-heading small')&&version()===added.revision,'录音片段');
+   const launch=()=>{
+     document.querySelector('[data-clip=rhythm]').click();
+     document.querySelector('[data-property-mode=audio]').click();document.querySelector('.clip-rhythm').click();
+   };
+   launch();
+   const q=s=>document.querySelector('.rhythm-room '+s);
+   await wait(()=>q('[data-audition=join]'),'两处停顿');
+   truth(document.querySelectorAll('.rh-results>div').length===2,'只列出片内长停顿');
+   q('[data-audition=join]').click();await wait(()=>q('audio').readyState>=1,'接缝试听');
+   truth((await projectNow()).revision===added.revision,'试听未编辑');
+   q('[data-rh=beat]').click();
+   q('[data-rh=cut]').click();
+   q('.rh-results input').click();
+   q('[data-rh=beat]').click();q('[data-rh=cut]').click();
+   truth(!q('.rh-results input').checked,'保留停顿排除项');
+   q('[name=margin]').value=170;q('[name=margin]').dispatchEvent(new Event('input',{bubbles:true}));
+   truth(!q('.rh-results input').checked,'收紧两侧留白也不重新勾选');
+   q('[data-rh=beat]').click();
+   const marked=await committed(()=>q('.primary').click(),'添加节拍');
+   truth(marked.timeline.markers.length===(added.timeline.markers?.length||0)+2,'只加节拍点');
+   truth(JSON.stringify(marked.timeline.clips)===JSON.stringify(added.timeline.clips),'打点不剪片');
+   launch();await wait(()=>q('[data-audition=join]'),'再次分析停顿');
+   const shortened=await committed(()=>q('.primary').click(),'收拢两处');
+   truth(shortened.timeline.clips.filter(c=>c.assetId===asset.id).length===3,'三段保留');
+   await wait(()=>!tool('undo').disabled,'恢复撤销');
+   const restored=await committed(()=>tool('undo').click(),'整组撤销停顿');
+   truth(restored.timeline.clips.filter(c=>c.assetId===asset.id).length===1,'恢复整段原声');
+   ok('找停顿、试听接缝、节拍打点、联动收拢与一次撤销');
+ }
+ {
+   const before=await projectNow();
+   const c={id:'scene-target',track:'video',assetId:film.id,duration:before.profile.fps*3,
+     start:before.timeline.clips.reduce((n,c)=>Math.max(n,c.start+c.duration),0)};
+   const p=await request('/api/projects/'+b.id+'/edits',{baseRevision:before.revision,commands:[{op:'add',clip:c}]});
+   await wait(()=>document.querySelector('[data-clip=scene-target]'),'独立模板镜头');
+   click('tab','style');
+   await wait(()=>el('scene-source')?.options.length,'风格素材');
+   const q=s=>document.querySelector('.style-page '+s);
+   truth(document.querySelectorAll('[data-style-choice]').length===2,'只有两个风格');
+   const show=async kind=>{
+     q('[data-kind="'+kind+'"]').click();
+     await wait(()=>q('[data-kind="'+kind+'"][aria-pressed=true]')&&q('.reference-lead img').naturalWidth,'基准片缩略图');
+     input('scene-source',c.id);input('scene-action','0.88');input('scene-duration','2');
+     input('scene-text','起步');input('scene-followup','到达');
+     const preview=()=>q('.style-screen img');
+     await wait(()=>!preview().hidden&&q('[data-stage=end][aria-pressed=true]'),'第二段合成');
+     const old=preview().src;
+     q('[data-stage=start]').click();
+     await wait(()=>!preview().hidden&&preview().src!==old,'第一段合成');
+     q('[data-nudge="-1"]').click();
+     truth(Number(q('[data-impact]').value)===Math.round(.88*p.profile.fps)-1,'落点微调一帧');
+     await wait(()=>!preview().hidden&&q('[data-stage=source][aria-pressed=true]'),'动作原帧');
+   };
+   await show('step');await show('event');
+   truth((await projectNow()).revision===p.revision,'合成预览不提交');
+   ok('浏览两套 v8，核验参考片、动作落点微调、两段合成预览与工程隔离');
+ }
+ {
+   click('tab','deliver');
+   await wait(()=>document.querySelector('.delivery-page .export-jobs article'),'交付页显示手动导出');
+   truth(!document.querySelector('[data-delivery]')&&document.querySelector('.delivery-page .manual-tasks').textContent.includes('不经过独立终审'),'导出版本独立');
+   const {waveBlob}=await import('/voice-input.js');
+   const take=waveBlob([new Int16Array(2*48000).map((_,i)=>1500*Math.sin(i*.13))],48000);
+   const response=await original('/api/projects/'+a+'/assets',{method:'POST',headers:{'X-File-Name':'extra.wav'},body:take});
+   const raw=await response.json(),p=await projectNow();
+   click('tab','assets');document.querySelector('[data-reuse]').click();
+   const q=s=>document.querySelector('.reuse-media '+s),choice=q('[name=origin]');
+   choice.value=a;choice.dispatchEvent(new Event('change'));
+   await wait(()=>q('[value="'+raw.id+'"]'),'源工程素材');q('[value="'+raw.id+'"]').click();
+   transcriptFixture={path:'/api/projects/'+b.id+'/reuse',digest:raw.sha256};
+   q('.primary').click();
+   await wait(()=>!document.querySelector('.reuse-media')&&document.querySelector('.asset-wall').textContent.includes('extra.wav'),'复制保留文件名');
+   transcriptFixture=null;
+   const imported=await projectNow(),copy=imported.assets.find(x=>x.sha256===raw.sha256);
+   truth(copy.id!==raw.id&&imported.assets.length===p.assets.length+1,'独立媒体');
+   document.querySelector('[data-scope=lines]').click();
+   document.querySelector('[data-line="0"]').click();document.querySelector('[data-line="1"]').click();
+   document.querySelector('[data-order="1"][data-offset="-1"]').click();
+   const sequence=document.querySelector('.quote-order').textContent;
+   click('tab','edit');click('tab','assets');
+   truth(!document.querySelector('.quote-list').hidden&&document.querySelector('.quote-order').textContent===sequence,'刷新后恢复原句选择和顺序');
+   document.querySelector('[data-join]').click();
+   await wait(()=>document.querySelector('.tl-heading small')&&version()===imported.revision+1,'按句组接');
+   const placed=await projectNow(),src=placed.timeline.clips.filter(c=>c.assetId===copy.id);
+   truth(src.length===2&&src[0].sourceIn===p.profile.fps&&src[1].start===src[0].start+src[0].duration,'按新顺序连续拼接');
+   await wait(()=>!tool('undo').disabled,'组接撤销');
+   const restored=await committed(()=>tool('undo').click(),'撤销按句组接');
+   truth(!restored.timeline.clips.some(c=>c.assetId===copy.id),'仅撤销组接');
+   ok('独立显示手动交付、复用其他工程原片、勾选转录原句排序组接并撤销');
+ }
+ {
+   const p=await projectNow(),desk=document.querySelector('.tl-scroll'),ruler=document.querySelector('.tl-ruler');
+   tool('fit').click();await new Promise(r=>setTimeout(r,120));desk.scrollTop=0;
+   const scene=document.querySelector('[data-clip=scene-target]'),lane=scene.parentElement;
+   const box=lane.getBoundingClientRect(),outer=desk.getBoundingClientRect(),right=box.right-5;
+   const at=Number(ruler.getAttribute('aria-valuenow'));
+   const drag=(name,x,y)=>lane.dispatchEvent(new PointerEvent(name,{pointerId:904,clientX:x,clientY:y,button:0,bubbles:true,cancelable:true}));
+   drag('pointerdown',right,box.top+5);
+   drag('pointermove',box.left+2,Math.min(outer.bottom-22,box.bottom-1));
+   await wait(()=>desk.querySelector('.tl-box')?.hidden===false,'显示框选');
+   drag('pointerup',box.left+2,Math.min(outer.bottom-22,box.bottom-1));
+   truth(!desk.querySelector('.tl-box')&&desk.querySelectorAll('.tl-clip.focus').length>1,'选中多段');
+   truth(at===Number(ruler.getAttribute('aria-valuenow')),'框选不影响播放头');
+   const anchors=[...desk.querySelectorAll('.tl-clip.focus')].map(n=>n.dataset.clip);
+   truth(!p.timeline.clips.some(c=>c.locked&&anchors.includes(c.id)),'跳过锁定');
+   const empty=[...desk.querySelectorAll('.tl-lane')].find(n=>!n.querySelector('.tl-clip'));
+   const blank=empty?.getBoundingClientRect()||box;
+   for(const name of ['pointerdown','pointerup'])(empty||lane).dispatchEvent(new PointerEvent(name,
+      {pointerId:905,clientX:blank.right-2,clientY:blank.top+(name==='pointerdown'?6:17),button:0,bubbles:true,cancelable:true}));
+   truth(!desk.querySelector('.tl-clip.focus')&&tool('remove').disabled,'空白框选不会留下之前的片段');
+   const width=ruler.clientWidth,mouse=box.left+width*.41;
+   desk.dispatchEvent(new WheelEvent('wheel',{clientX:mouse,deltaY:-55,bubbles:true,metaKey:true,cancelable:true}));
+   await wait(()=>ruler.clientWidth>width,'缩放时间线');
+   truth(Math.abs((mouse-ruler.getBoundingClientRect().left)/ruler.clientWidth-.41)<.003,'鼠标位置不跳');
+   tool('fit').click();
+   truth((await projectNow()).revision===p.revision,'缩放框选不改变版本');
+   ok('轨道框选、排除锁定与鼠标锚点缩放');
+ }
+ {
+   const trigger=document.querySelector('[popovertarget=cue-options]');
+   trigger.click();await wait(()=>el('cue-options').matches(':popover-open'),'字幕操作菜单');
+   const r=el('cue-options').getBoundingClientRect();truth(r.top>=0&&r.bottom<innerHeight,'字幕菜单位置 '+JSON.stringify([r,innerHeight,trigger.getBoundingClientRect()]));
+   trigger.click();
+   const p=await projectNow(),q=s=>document.querySelector('.editor-sheet:has(.graphic-room) '+s);
+   const field=(name,value)=>{const n=q('[name="'+name+'"]');n.value=value;n.dispatchEvent(new Event('input',{bubbles:true}));};
+   document.querySelector('.open-graphics').click();
+   await wait(()=>q('[data-look=arrow]'),'图文面板');
+   q('[data-look=arrow]').click();q('[data-layer=nodes]').click();
+   q('[data-layer=insert]').click();
+   truth(q('.draw-stage').querySelectorAll('.vertex').length===8,'可编辑顶点');
+   q('[data-layer=nodes]').click();
+   field('angle',32);field('length',24);q('[data-layer=key]').click();
+   field('local',10);
+   await wait(()=>q('.draw-stage')?.getBoundingClientRect().width>10,'等待图层绘制');
+   const canvas=q('.draw-stage'),bounds=canvas.getBoundingClientRect();
+   const event=(key,x)=>new PointerEvent(key,{pointerId:117,clientX:bounds.left+bounds.width*x,clientY:bounds.top+bounds.height/2,bubbles:true,button:0,cancelable:true});
+   q('.draw-outline').dispatchEvent(event('pointerdown',.5));
+   canvas.dispatchEvent(event('pointermove',.66));canvas.dispatchEvent(event('pointerup',.66));
+   await wait(()=>q('.draw-status')?.innerText.includes('合成帧')&&q('.draw-frame img')?.naturalWidth>0,'图形预览',15000);
+   truth((await projectNow()).revision===p.revision,'试排不写入');
+   const res=await committed(()=>q('button[type=submit]').click(),'落图形与关键帧');
+   const added=res.timeline.clips.find(c=>!p.timeline.clips.some(k=>k.id===c.id));
+   truth(added.shape==='polygon'&&added.geometry.points.length===8&&added.duration===24,'图形与时间');
+   const k=added.keyframes.find(k=>k.frame===10);
+   truth(k&&k.rotation===32&&Math.abs(k.x-.66)<.006,'位移和旋转 '+JSON.stringify([bounds,k,added.keyframes.slice(0,4)]));
+   await wait(()=>document.querySelector('.clip-graphics'),'图形属性');
+   document.querySelector('.clip-graphics').click();
+   await wait(()=>q('[data-look=serif]'),'再次编辑');
+   truth(Math.abs(Number(q('[name=x]').value)-k.x*100)<.01&&Number(q('[name=angle]').value)===32,'重开显示当前关键帧位置');
+   q('[data-layer=midX]').click();truth(Number(q('[name=x]').value)===50,'可居中所在帧');
+   q('[data-layer=reset]').click();q('[data-look=serif]').click();field('copy','送别');
+   const check=await committed(()=>q('button[type=submit]').click(),'文字图层');
+   const title=check.timeline.clips.find(c=>c.id===added.id);
+   truth(title.text==='送别'&&title.style.fontFamily==='Songti SC'&&title.keyframes.some(k=>k.frame===10&&Math.abs(k.x-.66)<.006),'换标题保留关键帧');
+   await wait(()=>!tool('undo').disabled,'撤销图层');
+   const restored=await committed(()=>tool('undo').click(),'恢复图形');
+   truth(restored.timeline.clips.find(x=>x.id===added.id).shape==='polygon','撤销只影响图层');
+   ok('画面上编排标题与图形、手柄添加顶点、拖动记录关键帧、合成预览、应用与撤销');
+ }
+ {
+   const initial=await projectNow();
+   const q=s=>document.querySelector(s);
+   el('library-toggle').click();
+   input('project-query','找不到这个工程');truth(!q('[data-act=open-project]'),'搜索过滤');
+   input('project-query','');await wait(()=>button('versions',b.id),'工程抽屉版本入口');
+   click('versions',b.id);
+   await wait(()=>q('.version-browser .history-preview img')?.naturalWidth,'查看最新版本合成帧',18000);
+   const v=q('.version-browser'),form=v.querySelector('form'),rows=v.querySelectorAll('[data-version]');
+   truth(rows.length>1&&rows[0].getBoundingClientRect().bottom<=rows[1].getBoundingClientRect().top,'版本行不重叠');
+   rows[1].click();
+   const key=Number(rows[1].dataset.version);
+   await wait(()=>v.querySelector('.history-preview span').textContent==='v'+key,'查看旧版',18000);
+   form.elements.cursor.value=3;form.elements.cursor.dispatchEvent(new Event('input'));
+   await wait(()=>!v.querySelector('.history-preview img').hidden,'拖动历史帧',18000);
+   form.elements.compare.click();
+   await wait(()=>v.querySelector('.history-preview span').textContent.startsWith('最新'),'同帧对照',18000);
+   truth(form.querySelector('button[type=submit]').disabled,'比较最新时禁止另存错误版本');
+   form.elements.compare.click();await wait(()=>!v.querySelector('.history-preview img').hidden,'回到所选版本');
+   form.elements.copyName.value='控件测试 · 另存工程';
+   form.querySelector('button[type=submit]').click();
+   await wait(()=>el('current-title').textContent==='控件测试 · 另存工程','旧版本另存',20000);
+   const fork=(await request('/api/projects')).find(k=>k.title==='控件测试 · 另存工程');
+   const copied=await request('/api/projects/'+fork.id);
+   truth(copied.forkedFrom.revision===key&&copied.id!==b.id&&copied.revision===1&&
+     !(copied.settings.shareFrames||copied.settings.shareTranscript||copied.settings.cloudEnabled),'另存的工程授权隔离');
+   truth(initial.revision===(await projectNow()).revision,'另存不影响原工程');
+   ok('本机工程搜索、历史版本、帧定位和另存独立工程');
+   el('library-toggle').click();
+   click('versions',b.id);
+   await wait(()=>q('.version-browser [data-version]'),'选区间做子序列');
+   const room=q('.version-browser'),fields=room.querySelector('form').elements;
+   fields.use.value='append';fields.use.dispatchEvent(new Event('change'));
+   const before=initial.timeline.clips.find(c=>c.track==='video'&&!c.hidden&&c.enabled!==false&&c.duration>=5);
+   fields.cursor.value=before.start;fields.setIn.click();
+   fields.cursor.value=before.start+4;fields.setOut.click();
+   truth(room.querySelector('.history-range small').textContent.endsWith('5 帧'),'选区含出点帧');
+   room.querySelector('[type=submit]').click();
+   await wait(()=>q('.sequence-inspect button[data-act=sequence-version]')||!room.querySelector('[role=alert]').hidden,'选区放入父工程',35000);
+   truth(!room.isConnected,'合成子序列 '+room.querySelector('[role=alert]').textContent);
+   const placed=await request('/api/projects/'+fork.id);
+   const source=placed.assets.find(a=>a.source?.kind==='sequence');
+   truth(source?.source.projectId===b.id&&placed.timeline.clips.find(c=>c.assetId===source.id)?.duration===5,'父工程收到五帧片段');
+   truth(initial.revision===(await projectNow()).revision,'子序列未改动原时间线');
+   q('.sequence-inspect [data-act=sequence-version]').click();
+   await wait(()=>q('.version-browser [data-version]'),'重新选择源版本');
+   const update=q('.version-browser');
+   truth(update.querySelector('[type=submit]').disabled,'已固定的版本和同一区间不会重复提交');
+   update.querySelector('[name=full]').click();
+   truth(!update.querySelector('[type=submit]').disabled,'重新取段后允许切换版本');
+   update.querySelector('[data-close]').click();
+   ok('历史区间合成为子序列、保留源版本和重新取段');
+
+ }
  report({passed:true,checks:checked});
-}catch(error){report({error:error.message,checks:checked,screen:document.getElementById('current-title')?.textContent,notice:document.getElementById('notice')?.textContent,monitor:el('monitor-status')?.textContent,frame:el('monitor-seek')?.value});}
+}catch(error){report({error:error.message,phase:document.querySelector('.rh-status small,.style-screen output')?.textContent,video:[...document.querySelectorAll('#project-monitor video')].map(v=>[v.readyState,v.networkState,v.paused,v.seeking,v.currentTime,v.duration,v.error?.code,v.style.display]),checks:checked,screen:document.getElementById('current-title')?.textContent,notice:document.getElementById('notice')?.textContent,monitor:el('monitor-status')?.textContent,frame:el('monitor-seek')?.value});}

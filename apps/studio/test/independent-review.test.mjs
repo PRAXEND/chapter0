@@ -555,3 +555,39 @@ test('new bounded observations update only the motion rule, leaving definite unr
   );
   assert.equal(report.status, 'repair');
 });
+
+test('even when sharing text the independent reviewer sees no temporary authorization fields',async t=>{
+  const f=await fixture(t);
+  f.project.settings.shareTranscript=true;
+  f.change({settings:f.project.settings});
+  f.project.brief='展示机械手 https://example.org/robot?sig=PRIVATE_DOWNLOAD_TOKEN#clip';
+  const got=await f.run();
+  assert.equal(got.status,'completed');
+  const {prompt}=f.calls[1].args;
+  assert.match(prompt,/展示机械手/);
+  assert.doesNotMatch(prompt,/PRIVATE_DOWNLOAD_TOKEN|sig=|#clip/);
+});
+
+
+test('review resolves the actual visible use of the same file, never a hidden or ambiguous instance',async t=>{
+  const f=await fixture(t),p=f.project;
+  const view=f.qa.evidence.visual;
+  const top={id:'top',track:'video',assetId:'a',start:1,sourceIn:24,duration:70};
+  p.timeline.clips.push(top);
+  const evidence={assetId:'a',fromFrame:10,toFrame:55,result:'changing-footage'};
+  const sample=clipId=>{
+    view.motion=[{...evidence,clipId}];
+    return finalSamplePlan(p,f.qa,f.style,10);
+  };
+  const old=sample();
+  assert.equal(old.groups[0].clipId,'top');
+  const source=old.samples.find(s=>s.kind==='source');
+  assert.equal(source.seconds,(old.groups[0].fromFrame-1+24)/p.profile.fps);
+  assert.equal(sample('v').groups.length,0);
+  top.hidden=true;
+  assert.equal(sample('top').groups.length,0);
+  assert.equal(sample().groups[0].clipId,'v');
+  top.hidden=false;top.viewport={x:0,y:0,width:.45,height:1};
+  assert.equal(sample().groups.length,0);
+  assert.equal(sample('top').groups[0].clipId,'top');
+});

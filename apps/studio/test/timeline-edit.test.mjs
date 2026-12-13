@@ -112,8 +112,10 @@ test('source boundaries, crop/volume controls and extending both edges of a real
   assert.throws(()=>f.edit([{op:'update',id:'bed',changes:{track:'video'}}]),/素材/);
   // Previous versions could allocate one last rounding frame. An old cut
   // may still be split without increasing that pre-existing source window.
-  f.edit([add({id:'legacy',track:'video',assetId:v.id,start:200,sourceIn:0,duration:151})],'codex');
-  p=f.edit([{op:'split',id:'legacy',newId:'legacy-tail',atFrame:233}]);
+  const legacy={id:'legacy',track:'video',assetId:v.id,start:200,sourceIn:0,duration:151};
+  assert.throws(()=>f.edit([add(legacy)],'codex'),/原片/);
+  const imported=await f.store.importSnapshot(f.store.snapshot({...p,timeline:{...p.timeline,clips:[...p.timeline.clips,legacy]}}));
+  p=f.store.apply(imported.id,imported.revision,[{op:'split',id:'legacy',newId:'legacy-tail',atFrame:233}]);
   assert.equal(clip(p,'legacy-tail').sourceIn+clip(p,'legacy-tail').duration,151);
 });
 

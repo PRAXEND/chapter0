@@ -50,6 +50,7 @@
 .tl-tiny .tl-handle{width:20%}
 .tl-clip.lock .tl-handle,.tl-clip[data-component] .tl-handle{display:none}
 .tl-cursor,.tl-guide{position:absolute;z-index:2;top:0;bottom:0;left:var(--tl-rail);width:1px;pointer-events:none;background:var(--tl-cursor)}
+.tl-cursor{will-change:transform}
 .tl-cursor i{position:absolute;top:0;left:-5px;width:11px;height:14px;background:var(--tl-cursor);clip-path:polygon(0 0,100% 0,100% 55%,50% 100%,0 55%);cursor:ew-resize;pointer-events:auto;touch-action:none}
 .tl-guide{background:#94e4c6;z-index:3}.tl-guide[hidden]{display:none}
 .insert-tools {display:flex;justify-content:space-between;align-items:start;gap:12px;color:var(--muted);flex-wrap:wrap}

@@ -1,3 +1,4 @@
+import {validateLens,lensEffects} from '../www/lens-effects.js';
 // Local equivalents of the three archived editor effects. Use the picture's project clock
 // for all samples, including exports which start in the middle of the source effect.
 export const shakeDefaults={type:'camera-shake',strength:.35,speed:6,zoom:1.015,rotation:.1,breathe:0};
@@ -10,6 +11,7 @@ const within=(v,lo,hi)=>Number.isFinite(v)&&v>=lo&&v<=hi;
 export function validatePictureEffects(effects,clip){
   if(!Array.isArray(effects)||effects.length>16||clip.track!=='video')throw Error('画面效果须置于视频片段');
   for(const fx of effects){
+    if(validateLens(fx,clip))continue;
     const e={...shakeDefaults,offsetFrames:0,phaseFrames:0,...fx};
     if(e.type!=='camera-shake'||Object.keys(e).some(k=>!Object.hasOwn(shakeDefaults,k)&&!['offsetFrames','phaseFrames','duration'].includes(k))||
       ![e.offsetFrames,e.phaseFrames,e.duration].every(Number.isSafeInteger)||e.offsetFrames<0||e.phaseFrames<0||e.phaseFrames>86400*120||
@@ -30,7 +32,7 @@ export function splitPictureEffects(effects,head){
 export function shakeFilter(clip,first,profile){
   if(!clip.pictureEffects?.length)return '';
   validatePictureEffects(clip.pictureEffects,clip);
-  return clip.pictureEffects.map(fx=>{
+  return clip.pictureEffects.filter(fx=>!Object.hasOwn(lensEffects,fx.type)).map(fx=>{
     const e={...shakeDefaults,offsetFrames:0,phaseFrames:0,...fx},offset=first-clip.start-e.offsetFrames;
     const t=n=>'('+n+'+'+(offset+e.phaseFrames)+')',on=n=>'between('+n+'+'+offset+',0,'+(e.duration-1)+')';
     const wave=(n,freq)=>'sin('+t(n)+'*'+Number((2*Math.PI*e.speed*freq/profile.fps).toFixed(9))+')';

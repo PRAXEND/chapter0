@@ -207,3 +207,115 @@ test('a legacy frozen cut with stretched lettering is replaced by a live frame u
   store.saveJob({...store.getJob('frozen-job'),textAspectVersion:1});
   assert.equal((await player.describe(legacy,options)).source,'cut');
 });
+
+test('J K L shuttle reuses decoded intervals in reverse, cancels cleanly and resets speed for normal playback',async()=>{
+  const {video,children}=testVideoHost(),states=[],reverse=[];
+  const p={id:'shuttle',revision:1,profile,timeline:{clips:[{start:0,duration:frames}]}};
+  const request=async raw=>{
+    const q=new URL(raw,'http://local').searchParams,mode=q.get('mode'),frame=Number(q.get('frame'));
+    if(mode==='reverse')reverse.push(frame);
+    const still=mode==='still',from=still?frame:mode==='reverse'?Math.max(0,frame-4):Math.floor(frame/150)*150;
+    return {ok:true,json:async()=>({source:still?'frame':'window',url:'/media/'+mode+'/'+from,fromFrame:from,
+      toFrame:Math.min(frames,from+(still?1:mode==='reverse'?5:150)),fps,frame,revision:1,length:frames})};
+  };
+  const player=createTimelinePlayer({project:p,video,request,onState:s=>states.push(s)});
+  try{
+    await player.seek(177);await player.shuttle('j');await player.shuttle('j');
+    for(let i=0;i<140&&player.frame>170;i++)await delay(4);
+    assert.ok(player.frame<=170&&reverse.length<=3);assert.equal(states.at(-1).rate,-2);
+    await player.shuttle('k');const stopped=player.frame;await delay(60);assert.equal(player.frame,stopped);
+    assert.equal(player.playing,false);
+    await player.shuttle('j');await player.shuttle('l');await player.shuttle('l');await player.shuttle('l');
+    assert.equal(states.at(-1).rate,4);assert.ok(children.some(v=>v.tag==='video'&&v.playbackRate===4&&!v.paused));
+    await player.pause();await player.play();assert.equal(states.at(-1).rate,1);
+  }finally{player.destroy();}
+});
+test('a cached neighbor descriptor only looks up existing windows and cannot bypass a revision change',async t=>{
+  const {p,api,store,records}=await fixture(t);
+  const lookup=route(p,150,'cached');
+  assert.equal(await (await api(lookup)).json(),null);
+  assert.equal(records.length,0);
+  const rendered=await (await api(route(p,150,'append'))).json();
+  const hint=await (await api(lookup)).json();
+  assert.equal(hint.url,rendered.url);
+  assert.equal(await (await api(hint.url)).text(),'window fixture');
+  assert.equal(records.length,1);
+  store.apply(p.id,p.revision,[{op:'lock',id:'line',locked:true}]);
+  assert.equal((await api(lookup)).status,409);
+  assert.equal((await api(hint.url)).status,409);
+  assert.equal(records.length,1);
+});
+
+test('a reverse request includes the cursor frame and prepares what comes before it',async t=>{
+  const {p,api}=await fixture(t);
+  const response=await api(route(p,303,'reverse'));
+  const d=await response.json();
+  assert.deepEqual([d.fromFrame,d.toFrame],[154,304]);
+});
+
+test('a lost seek and interrupted WebKit play recover on the same frame and cannot outlive a newer seek',{timeout:4000},async()=>{
+  const {video}=testVideoHost(),states=[];
+  let dropped=true,interrupted=true,clock=0;
+  Object.defineProperty(video,'currentTime',{get(){return clock;},set(value){
+    if(dropped&&value>0){dropped=false;return;}
+    clock=value;
+  }});
+  video.play=async()=>{if(interrupted){interrupted=false;throw new DOMException('interrupted','AbortError');}video.paused=false;};
+  const p={id:'work',revision:1,profile,timeline:{clips:[{id:'c',start:0,duration:100}]}};
+  const request=async raw=>{
+    const still=raw.includes('mode=still');
+    return {ok:true,json:async()=>({source:still?'frame':'window',url:still?'/shot.jpg':'/clip.mp4',revision:1,
+      fromFrame:0,toFrame:100,fps:profile.fps,length:100})};
+  };
+  const player=createTimelinePlayer({project:p,video,request,frame:24,onState:s=>states.push(s)});
+  try{
+    await player.play();
+    assert.equal(states.at(-1).status,'playing');assert.equal(clock,24/profile.fps);assert.equal(video.paused,false);
+    await player.pause();
+    dropped=false;await player.seek(12);dropped=true;
+    const pending=player.play();await delay(40);await player.seek(32);
+    await pending;await delay(240);
+    assert.equal(player.frame,32);assert.equal(player.playing,false);
+    assert.equal(video.paused,true);
+  }finally{player.destroy();}
+});
+
+test('a window evicted during a long session falls back to the fresh still, with one retry per decoder failure',async()=>{
+  const {video,children}=testVideoHost(),states=[],requests=[];
+  let missing=false;
+  const p={id:'windows',revision:2,profile,timeline:{clips:[{id:'shot',start:0,duration:frames}]}};
+  const request=async raw=>{
+    const query=new URL(raw,'http://localhost').searchParams,frame=Number(query.get('frame'));
+    const start=Math.floor(frame/150)*150,mode=query.get('mode');
+    requests.push([frame,mode]);
+    const fallback=missing&&mode==='still'&&start===0;
+    return {ok:true,json:async()=>({source:fallback?'frame':'window',url:fallback?'/exact.jpg':'/win-'+start+'.mp4',
+      revision:2,frame,fromFrame:fallback?frame:start,toFrame:fallback?frame+1:Math.min(frames,start+150),fps,length:frames})};
+  };
+  const player=createTimelinePlayer({project:p,video,request,onState:s=>states.push(s),preload:false});
+  try{
+    for(let i=0;i<20&&player.displayedFrame!==0;i++)await delay(3);
+    assert.equal(player.displayedFrame,0);
+    for(const v of children.filter(c=>c.tag==='video')){
+      const load=v.load.bind(v);
+      v.load=()=>{
+        load();v.error=null;
+        if(!missing||v.src!=='/win-0.mp4')return;
+        v.readyState=0;v.error={code:4};queueMicrotask(()=>v.dispatchEvent(new Event('error')));
+      };
+    }
+    await player.seek(164);await player.seek(320);
+    missing=true;
+    await player.seek(12);
+    assert.equal(player.displayedFrame,12);
+    assert.equal(player.currentImage(12).src,'/exact.jpg');
+    assert.deepEqual(requests.map(r=>r[0]),[0,164,320,12]);
+    await player.play();
+    assert.equal(states.at(-1).status,'error');
+    assert.equal(requests.filter(r=>r[1]==='play').length,2);
+    missing=false;
+    await player.play();
+    assert.equal(player.playing,true);
+    assert.equal(player.displayedFrame,12);
+  }finally{player.destroy();}
+});

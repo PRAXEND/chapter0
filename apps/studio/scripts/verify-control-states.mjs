@@ -13,7 +13,7 @@ try{
   const src=name=>fileURLToPath(new URL('../test/'+name,import.meta.url));
   const movie=path.join(root,'clip.mp4'),probe=path.join(root,'probe.js');
   await Promise.all([
-    run('/usr/bin/xcrun',['swiftc',src('timeline-player-webkit.swift'),'-o',binary],{timeout:100000}),
+    run('/usr/bin/xcrun',['swiftc',src('timeline-player-webkit.swift'),'-framework','AVKit','-o',binary],{timeout:100000}),
     run(await requiredTool('ffmpeg'),['-v','error','-f','lavfi','-i','color=c=blue:s=96x64:r=30','-f','lavfi','-i','sine=frequency=440:sample_rate=44100','-t','4','-c:v','libx264','-threads','1','-pix_fmt','yuv420p','-c:a','aac',movie])
   ]);
   const data=(await readFile(movie)).toString('base64');

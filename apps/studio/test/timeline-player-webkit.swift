@@ -1,13 +1,58 @@
 import AppKit
 import WebKit
 
+// Link with -framework AVKit as in src-tauri/build.rs.
 // Local integration probe. The caller supplies an isolated Studio URL and a JS test body.
 // Only the browser owned by this process can receive the click.
 final class Probe: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
-    let window=NSWindow(contentRect:NSRect(x:0,y:0,width:800,height:540),styleMask:[.titled],backing:.buffered,defer:false)
+    let window=NSWindow(contentRect:NSRect(x:0,y:0,width: Int(CommandLine.arguments.dropFirst(3).first ?? "") ?? 800,height: Int(CommandLine.arguments.dropFirst(4).first ?? "") ?? 540),styleMask:[.titled],backing:.buffered,defer:false)
     let config=WKWebViewConfiguration()
     var page:WKWebView!
     var started=false
+    // Optional clock in the native window process, independent of page
+    // JS and of the video decoder. Do not subtract these pauses from the
+    // measured frame gaps. They are context for investigating a slow run.
+    var heartbeat: DispatchSourceTimer?
+    var previousTick: TimeInterval = 0
+    var mainGaps = [(TimeInterval, Int)]()
+    var visibleEvents = [(TimeInterval, Bool)]()
+    func observeWindow() {
+        guard ProcessInfo.processInfo.environment["VIDEO_STUDIO_PROBE_CLOCK"] == "1" else { return }
+        let timer=DispatchSource.makeTimerSource(queue:.main)
+        timer.schedule(deadline:.now(),repeating:.milliseconds(20),leeway:.milliseconds(3))
+        timer.setEventHandler { [weak self] in
+            guard let self else {return}
+            let now=ProcessInfo.processInfo.systemUptime
+            let milliseconds=Int(((now-self.previousTick)*1000).rounded())
+            if self.previousTick>0 && milliseconds>=60 && self.mainGaps.count<100 {
+                self.mainGaps.append((now,milliseconds))
+            }
+            self.previousTick=now
+            let visible=self.window.occlusionState.contains(.visible)
+            if self.visibleEvents.last?.1 != visible && self.visibleEvents.count<100 {
+                self.visibleEvents.append((now,visible))
+            }
+        }
+        heartbeat=timer
+        timer.resume()
+    }
+    func timing(_ m:[String:Any])->[String:Any] {
+        guard heartbeat != nil, let elapsed=m["elapsed"] as? NSNumber, m["paints"] != nil else{return m}
+        let start=ProcessInfo.processInfo.systemUptime - elapsed.doubleValue/1000
+        func offset(_ time:TimeInterval)->Int{Int(((time-start)*1000).rounded())}
+        var data=m
+        data["nativeGaps"]=mainGaps.map{[offset($0.0),$0.1]}
+        if let seeking=m["seekingMs"] as? NSNumber, let first=m["first"] as? NSNumber {
+            let zero=start - (seeking.doubleValue + first.doubleValue)/1000
+            let length=Int(seeking.doubleValue.rounded())
+            data["nativeSeekGaps"]=mainGaps.compactMap { tick, gap -> [Int]? in
+                let end=Int(((tick-zero)*1000).rounded())
+                return end>=0 && end-gap<length ? [end,gap] : nil
+            }
+        }
+        data["nativeVisibility"]=visibleEvents.map{[offset($0.0),$0.1 ? 1 : 0]}
+        return data
+    }
     func start(){
         config.websiteDataStore = .nonPersistent()
         config.userContentController.add(self,name:"transport")
@@ -15,6 +60,7 @@ final class Probe: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
         page.navigationDelegate=self
         window.contentView=page
         window.makeKeyAndOrderFront(nil)
+        observeWindow()
         page.load(URLRequest(url:URL(string:CommandLine.arguments[1])!))
     }
     func webView(_ view:WKWebView,didFinish navigation:WKNavigation!){
@@ -32,10 +78,16 @@ final class Probe: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
             // Let WebKit dispatch pointerdown and acquire capture before sending movement.
             for (i,xy) in points.enumerated() {
                 DispatchQueue.main.asyncAfter(deadline: .now() + Double(i) * 0.045) { [self] in
-                    let pos=NSPoint(x:xy[0],y:window.contentView!.bounds.height-xy[1])
+                    let pos=page.convert(NSPoint(x:xy[0],y:xy[1]),to:nil)
                     let type:NSEvent.EventType = i==0 ? .leftMouseDown : (i==points.count-1 ? .leftMouseUp : .leftMouseDragged)
                     if let event=NSEvent.mouseEvent(with:type,location:pos,modifierFlags:[],timestamp:ProcessInfo.processInfo.systemUptime,windowNumber:window.windowNumber,context:nil,eventNumber:i,clickCount:1,pressure:1) {
-                        window.sendEvent(event)
+                        // The test window may not own keyboard focus. Deliver the gesture
+                        // directly to the same native view used for trusted clicks below.
+                        switch type {
+                        case .leftMouseDown: page.mouseDown(with:event)
+                        case .leftMouseDragged: page.mouseDragged(with:event)
+                        default: page.mouseUp(with:event)
+                        }
                     }
                 }
             }
@@ -51,7 +103,7 @@ final class Probe: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
                 }
             }
         } else {
-            if let data=try? JSONSerialization.data(withJSONObject:m),let line=String(data:data,encoding:.utf8){print(line)}
+            if let data=try? JSONSerialization.data(withJSONObject:timing(m)),let line=String(data:data,encoding:.utf8){print(line)}
             exit(m["error"] == nil ? 0 : 4)
         }
     }

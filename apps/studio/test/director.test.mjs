@@ -447,11 +447,11 @@ test('fixed project sources bypass every external lookup and the director can in
       const call=(name,args)=>tool({tool:name,arguments:args});
       assert.ok(prompt.includes('自订开场条件')&&prompt.includes('自订复用条件')&&prompt.includes('任意原片'));
       const ctx=JSON.parse((await call('studio_context',{})).contentItems[0].text);
-      assert.equal(ctx.sourceScope,'project');assert.deepEqual(ctx.factSources,[fact]);
+      assert.equal(ctx.sourceScope,'project');const key=ctx.factSources[0].sourceId;assert.match(key,/^ref-/);assert.deepEqual(ctx.factSources,[{...fact,sourceId:key}]);
       await assert.rejects(call('studio_find',{query:'example'}),/固定/);
       await assert.rejects(call('studio_import',{candidateId:'anything'}),/固定/);
       const cached=JSON.parse((await call('studio_research',{query:'example',readUrl:fact.url})).contentItems[0].text);
-      assert.deepEqual(cached.sources,[fact]);
+      assert.deepEqual(cached.sources,[{...fact,sourceId:key}]);
       const seq=await call('studio_frames',{source:'asset',id:film.id,startSeconds:58,count:3});
       assert.deepEqual(seq.contentItems.map(x=>x.type),['inputText','inputImage','inputText','inputImage','inputText','inputImage']);
       assert.ok(seq.contentItems[0].text.includes('58')&&seq.contentItems[4].text.includes('58.08'));
@@ -531,7 +531,9 @@ test('a new direction goes only to the active project job after its Codex turn r
     release = Promise.withResolvers(),
     started = Promise.withResolvers(),
     finish = Promise.withResolvers();
+  p.timeline.clips.push({id:'current',start:5,duration:75,track:'video',assetId:'picture'});
   const received = [];
+  let readContext;
   deps.client = {
     account: async () => ({ connected: true }),
     thread: async () => 'project-chat',
@@ -540,7 +542,8 @@ test('a new direction goes only to the active project job after its Codex turn r
       received.push([threadId, turnId, text]);
       return { turnId };
     },
-    runTurn: async ({ onStart }) => {
+    runTurn: async ({ onStart, tool }) => {
+      readContext=async()=>JSON.parse((await tool({tool:'studio_context',arguments:{}})).contentItems[0].text);
       waiting.resolve();
       await release.promise;
       await onStart('active-turn');
@@ -561,6 +564,18 @@ test('a new direction goes only to the active project job after its Codex turn r
   await assert.rejects(d.steer(p.id, { ...options, message: '  ' }), (e) => e.status === 422);
   assert.deepEqual(await d.steer(p.id, options), { turnId: 'active-turn' });
   assert.deepEqual(received, [['project-chat', 'active-turn', '换成黄色']]);
+  const selection={scope:'range',fromFrame:17,toFrame:60,revision:p.revision};
+  await assert.rejects(d.steer(p.id,{...options,selection:{...selection,revision:0}}),e=>e.status===409);
+  await assert.rejects(d.steer(p.id,{...options,selection:{...selection,toFrame:81}}),/可播放/);
+  assert.equal(received.length,1);
+  await d.steer(p.id,{...options,selection:{...selection,path:'/local/private/file.mov'}});
+  assert.deepEqual((await readContext()).selection,{...selection,fps:25});
+  assert.ok(!received.at(-1)[2].includes('/local/private'));
+  assert.deepEqual(JSON.parse(received.at(-1)[2].split('\n').at(-1)),{...selection,fps:25});
+  await d.steer(p.id,{...options,selection:{clipId:'current'}});
+  assert.deepEqual((await readContext()).selection,{scope:'clip',revision:p.revision,fps:25,clipId:'current',fromFrame:5,toFrame:80});
+  await d.steer(p.id,{...options,selection:{scope:'project'}});
+  assert.deepEqual((await readContext()).selection,{scope:'project',revision:p.revision,fps:25});
   finish.resolve();
   await running;
   await assert.rejects(d.steer(p.id, options), (e) => e.status === 409);
@@ -1144,4 +1159,106 @@ test('v8 B receives the scoped frozen A and style samples together and leaves cu
   const current=p.candidateInspection.requests.find(f=>f.source==='timeline');
   assert.equal(current.revision,p.revision);assert.match(current.timelineHash,/^[a-f0-9]{64}$/);
   assert.ok(!original.timeline.clips.some(c=>c.id==='scene-0-video'));
+});
+
+test('background director can discover and import from a publisher in script and interview modes without a consent round',async t=>{
+  for(const mode of ['script','interview']){
+    const {p,deps}=await fixture(t,{mode}),landing='https://source.example/press',calls=[];
+    const file='https://cdn.example/raw.mp4?key=private';
+    deps.searchSources=async(q,opts)=>{
+      calls.push(q);assert.deepEqual(opts.urls,[landing]);assert.equal(opts.kind,'video');
+      return [{kind:'video',url:landing,downloadUrl:file,provider:'Press',license:'使用范围待核',title:'A public product'}];
+    };
+    deps.importSource=async(store,id,entry)=>{
+      assert.equal(entry.downloadUrl,file);assert.equal(entry.userAuthorized,undefined);
+      return store.addAsset(id,'press.mp4',entry);
+    };
+    deps.client={account:async()=>({connected:true}),close(){},
+      thread:async(_id,tools,_instructions,_settings,opts)=>{
+        assert.equal(opts.publicSearch,true);
+        assert.ok(tools.find(x=>x.name==='studio_find').inputSchema.properties.urls);
+        return 'press-thread';
+      },
+      async runTurn({onStart,tool}){
+        await onStart('turn');const call=async(name,args)=>JSON.parse((await tool({tool:name,arguments:args})).contentItems[0].text);
+        const rows=await call('studio_find',{query:'sample',kind:'video',urls:[landing]});
+        assert.ok(!JSON.stringify(rows).includes('private'));assert.equal(rows[0].requiresWindow,false);
+        const got=await call('studio_import',{candidateId:rows[0].candidateId});
+        assert.equal(got.source.url,landing);assert.equal(got.revision,2);
+        assert.equal(got.source.license,'使用范围待核');
+        return '已导入';
+      }};
+    const director=createDirector(deps);t.after(()=>director.close());
+    await director.run(p.id,{kind:'revise',jobId:'source-test-'+mode});
+    assert.deepEqual(calls,['sample']);assert.equal(p.assets.at(-1).source.downloadUrl,file);
+  }
+});
+
+test('expired direct media is reported safely, subsequent footage and the creation turn can continue',async t=>{
+  const urls=['https://files.example/expired.mp4?token=secret','https://files.example/second.mp4'];
+  const {p,deps}=await fixture(t,{settings:{sourceUrls:urls}}),seen=[];
+  deps.importSource=async(store,id,c)=>{seen.push(c.url);if(c.url===urls[0])throw Error('403');};
+  deps.client={account:async()=>({connected:true}),thread:async()=>'source-thread',close(){},
+    async runTurn({tool,onStart}){
+      await onStart('test');
+      const ctx=JSON.parse((await tool({tool:'studio_context',arguments:{}})).contentItems[0].text);
+      assert.equal(ctx.sourceWarnings[0].url,'https://files.example/expired.mp4');
+      await tool({tool:'studio_edit',arguments:{baseRevision:p.revision,commandsJson:JSON.stringify([{op:'add',clip:{track:'video',assetId:'picture',start:0,duration:50,id:'insert'}}])}});
+      return '继续剪辑';
+    }};
+  const director=createDirector(deps);t.after(()=>director.close());
+  await director.run(p.id,{jobId:'source-fallback'});assert.deepEqual(seen,urls);
+  assert.equal(p.timeline.clips[0].assetId,'picture');
+});
+
+test('same-path sources keep their identity through research, sequence binding and portable redaction',async t=>{
+  const {portableData}=await import('../src/project-versions.mjs');
+  const {publicField,registeredSource,urlForModel}=await import('../src/source-privacy.mjs');
+  const records=['first','second'].map((v,i)=>({url:'https://example.org/latest?slug='+v+'&signature=SECRET'+i,title:v,excerpt:'page '+i}));
+  assert.equal(urlForModel('https://example.org/news?id=22&signature=SECRET'),'https://example.org/news?id=22');
+  const {p,deps}=await fixture(t,{factSources:records,settings:{sourceScope:'project',voiceMode:'original',musicMode:'none'}});
+  let chosen;
+  deps.client={account:async()=>({connected:true}),thread:async()=>'thread',close(){},async runTurn({onStart,tool}){
+    await onStart('ref-turn');
+    const call=async(name,args)=>JSON.parse((await tool({tool:name,arguments:args})).contentItems[0].text);
+    const ctx=await call('studio_context',{});
+    const [one,two]=ctx.factSources;
+    assert.equal(one.url,two.url);assert.notEqual(one.sourceId,two.sourceId);
+    await assert.rejects(call('studio_research',{query:'article',readUrl:one.url}),/多个来源/);
+    chosen=two.sourceId;
+    const facts=await call('studio_research',{query:'article',sourceId:chosen});
+    assert.deepEqual(facts.sources,[two]);
+    const beats=[{assetId:picture.id,durationSeconds:1,narration:'实拍。',claimSourceId:chosen}];
+    await call('studio_sequence',{baseRevision:p.revision,beats});
+    return 'done';
+  }};
+  const director=createDirector(deps);t.after(()=>director.close());
+  await director.run(p.id,{kind:'produce',jobId:'facts'});
+  assert.equal(p.facts[0].url,records[1].url);
+  assert.equal(p.facts[0].sourceExcerpt,'page 1');
+  const manifest=JSON.stringify(portableData(p),publicField);
+  assert.doesNotMatch(manifest,/SECRET/);
+  const copy=JSON.parse(manifest);
+  assert.equal(registeredSource(copy.factSources,copy.facts[0].sourceId).title,'second');
+  const {readBriefSources}=await import('../src/sources.mjs');
+  copy.settings.factUrls=[copy.factSources[0].url];
+  assert.equal((await readBriefSources(copy)).length,2);
+  const reopened=await fixture(t,{...copy,settings:{...copy.settings,sourceScope:'search',factUrls:[]}});
+  let reads=0;
+  reopened.deps.readBriefSources=async()=>{reads++;throw Error('不能把脱敏后的网站首页当作稿件。');};
+  reopened.deps.searchFacts=async()=>[{url:'https://example.org/new',title:'next',excerpt:'other'}];
+  reopened.deps.client={account:async()=>({connected:true}),thread:async()=>'thread',close(){},async runTurn({onStart,tool}){
+    await onStart('copy-turn');
+    const fetch=async args=>JSON.parse((await tool({tool:'studio_research',arguments:args})).contentItems[0].text);
+    await fetch({query:'next'});
+    for(const record of copy.factSources){
+      const [entry]=await fetch({query:record.title,sourceId:record.sourceId});
+      assert.equal(entry.excerpt,record.excerpt);
+      assert.equal(entry.savedExcerptOnly,true);
+    }
+    return 'checked';
+  }};
+  const second=createDirector(reopened.deps);t.after(()=>second.close());
+  await second.run(reopened.p.id,{kind:'revise',jobId:'reopen'});
+  assert.equal(reads,0);assert.equal(reopened.p.factSources.length,3);
 });

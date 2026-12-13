@@ -1,3 +1,6 @@
+import {sourceTimestamp} from '../www/frame-clock.js';
+import {outputView} from '../www/tracks.js';
+import {hasAlpha} from '../www/adjustments.js';
 import {localAtSource} from '../www/clip-automation.js';
 import {portraitLayout,headline} from './presentation.mjs';
 import {continuousStyle} from './director-style.mjs';
@@ -5,8 +8,8 @@ import { createHash } from 'node:crypto';
 import { mkdir, mkdtemp, readFile, rm } from 'node:fs/promises';
 import path from 'node:path';
 import { scanMotionWindows } from './motion-windows.mjs';
-import { dedicatedVoiceReference } from './style-audio.mjs';
-import {visiblePanes,compositionOrder} from './viewport.mjs';
+import { privateVoiceReference } from './style-audio.mjs';
+import {motionEdges,visiblePanes,compositionOrder} from './viewport.mjs';
 
 export const stages = ['problem', 'detail', 'mechanism', 'verification'];
 export function requiresFourStages(project) {
@@ -28,7 +31,7 @@ export function usesVisualStages(style) {
 }
 export const shotFingerprint = (p) =>
   createHash('sha256')
-    .update(JSON.stringify([p.profile, p.timeline.clips,...(p.settings?.captionDisplay==='sidecar'?['sidecar']:[]),...(portraitLayout(p)?[p.style,headline(p)]:[])]))
+    .update(JSON.stringify([p.profile, outputView(p).timeline.clips,...(p.settings?.captionDisplay==='sidecar'?['sidecar']:[]),...(portraitLayout(p)?[p.style,headline(p)]:[])]))
     .digest('hex');
 const signature = (buffer) => createHash('sha256').update(buffer).digest('hex');
 
@@ -57,6 +60,7 @@ export function motionPolicy(style, project, message = '') {
 }
 
 export function motionCoverage(p, sourceFrames, policy, queries = [], reason = '') {
+  p=outputView(p);
   if (!policy) return null;
   const fps = p.profile.fps,
     clips = compositionOrder(p.timeline.clips.filter((c) => c.track === 'video' && c.enabled !== false && !c.hidden)),
@@ -110,15 +114,15 @@ export function motionCoverage(p, sourceFrames, policy, queries = [], reason = '
   let videoFrames = 0,
     stillFrames = 0,
     witnessedFrames = 0;
-  const edges = [...new Set(clips.flatMap((c) => [c.start, c.start + c.duration]))].sort((a, b) => a - b);
+  const edges = [...new Set(clips.flatMap((c) => [c.start, ...motionEdges(c), c.start + c.duration]))].sort((a, b) => a - b);
   for (let i = 0; i < edges.length - 1; i++) {
     const active = clips.filter((c) => c.start <= edges[i] && c.start + c.duration > edges[i]);
     if (!active.length) continue;
-    const visible = active.some(c=>c.viewport||c.mask)
-      ? visiblePanes(active.map(clip=>({clip})),p.profile).map(pane=>pane.shot.clip) : [active.at(-1)];
+    const visible = active.some(c=>c.viewport||hasAlpha(c))
+      ? visiblePanes(active.map(clip=>({clip})),p.profile,edges[i]).map(pane=>pane.shot.clip) : [active.at(-1)];
     const n = edges[i + 1] - edges[i];
     if (visible.some(c=>assets.get(c.assetId)?.kind==='video')) videoFrames += n;
-    else stillFrames += n;
+    else if(visible.length) stillFrames += n;
     if (visible.some(c=>proven.has(c.id))) witnessedFrames += n;
   }
   const totalFrames = videoFrames + stillFrames;
@@ -223,7 +227,7 @@ export async function readVisualFrame(deps, project, requested, signal) {
   await mkdir(cache, { recursive: true });
   if (requested.source === 'asset') {
     const asset = project.assets.find((a) => a.id === requested.id);
-    if (dedicatedVoiceReference(asset)) throw Error('这是专用音色参考，不能作为本片原画面发送。');
+    if (privateVoiceReference(project,asset)) throw Error('这是专用音色参考，不能作为本片原画面发送。');
     if (
       !asset ||
       !['image', 'video'].includes(asset.kind) ||
@@ -234,6 +238,7 @@ export async function readVisualFrame(deps, project, requested, signal) {
     file = asset.path;
     description = '本期原素材 ' + asset.id + ' 源秒 ' + at;
     properties = { source: 'asset', assetId: asset.id, assetHash: asset.sha256, seconds: at, kind: asset.kind };
+    at=sourceTimestamp(asset,at);
   } else if (requested.source === 'style') {
     const s = await deps.styleLibrary.get(project.style.id, project.style.version);
     const ref =
@@ -264,7 +269,7 @@ export async function readVisualFrame(deps, project, requested, signal) {
       .filter((c) => !c.hidden && c.enabled !== false)
       .reduce((n, c) => Math.max(n, c.start + c.duration), 0);
     if (!Number.isInteger(frame) || frame < 0 || frame >= length) throw Error('所选时刻超过成片时长。');
-    const result = await deps.drafts.open(project, Math.floor(frame / (fps * 6)) * fps * 6, signal);
+    const result = await deps.drafts.open(project, Math.floor(frame / Math.round(fps * 6)) * Math.round(fps * 6), signal);
     file = path.join(cache, 'drafts', result.name);
     at = (frame - result.fromFrame) / fps;
     description = '当前真实合成 ' + (requested.stage || '') + '，工程帧 ' + frame + '。';
@@ -293,6 +298,7 @@ export async function readVisualFrame(deps, project, requested, signal) {
 }
 
 export function currentReviewWindows(p) {
+  p=outputView(p);
   const active = p.timeline.clips.filter((c) => c.enabled !== false && !c.hidden);
   const pictures = active.filter((c) => c.track === 'video'),
     assets = new Map(p.assets.map((a) => [a.id, a]));
@@ -387,7 +393,7 @@ export async function prepareVisuals(deps, p, stage, extra, signal, policy) {
       for (const seconds of new Set(times)) requests.push({ source: 'style', id: b.id, seconds });
     } else if (usesVisualStages(s)) gaps.push('基准片未登记。');
     const sampleActions=policy==='video-first'||(continuousStyle(s)&&s.rules?.some(r=>r.id==='action-integrity'));
-    const available = p.assets.filter((a) => a.source?.role !== 'hold' && !dedicatedVoiceReference(a));
+    const available = p.assets.filter((a) => a.source?.role !== 'hold' && !privateVoiceReference(p,a));
     for (const a of available.filter((a) => a.kind === 'image').slice(0, 6))
       requests.push({ source: 'asset', id: a.id, seconds: 0 });
     for (const a of available.filter((a) => a.kind === 'video' && policy !== 'images-only').slice(0, 3)) {
@@ -452,9 +458,8 @@ export async function prepareVisuals(deps, p, stage, extra, signal, policy) {
       const group = voice.speechGroup || voice.id;
       if (onsets.has(group)) continue;
       const bounds = p.speechAlignments?.[assets.get(voice.assetId)?.sha256]?.audible;
-      const sourceIn = voice.sourceIn || 0, speed = voice.speed || 1;
-      const first = Math.max(0, Math.ceil(((bounds?.start ?? 0) * fps - sourceIn) / speed));
-      const end = bounds ? Math.min(voice.duration, Math.ceil((bounds.end * fps - sourceIn) / speed)) : voice.duration;
+      const first = Math.max(0, Math.ceil(localAtSource(voice,(bounds?.start ?? 0)*fps)));
+      const end = bounds ? Math.min(voice.duration, Math.ceil(localAtSource(voice,bounds.end*fps))) : voice.duration;
       if (first < end) onsets.set(group, voice.start + Math.min(end - 1, first + Math.floor(fps * .25)));
     }
     const frames = [...onsets.values()];

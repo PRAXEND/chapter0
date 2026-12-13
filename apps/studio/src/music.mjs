@@ -13,12 +13,13 @@ export function createMusic(store,fetcher=fetch){
   return {
     connected:()=>Boolean(apiKey),
     connect(value){apiKey=String(value||'').trim();return {connected:Boolean(apiKey)};},
-    async compose(id,{requestId,prompt,seconds}){
+    async compose(id,{requestId,prompt,seconds,expectedBudget}){
       if(!apiKey)throw fault('请先连接云配乐账号。');
       if(!/^[a-zA-Z0-9-]{8,80}$/.test(requestId||'')||!Number.isInteger(seconds)||seconds<3||seconds>600||!String(prompt||'').trim())throw fault('请输入曲风和 3 至 600 秒的时长。');
       const p=store.get(id);const receipts=p.musicReceipts||[];
       const prior=receipts.find(r=>r.id===requestId);
       if(prior){if(prior.assetId)return p.assets.find(a=>a.id===prior.assetId);throw fault('已记录过该请求，请在服务商账单确认结果。',409);}
+      if(expectedBudget!==undefined&&expectedBudget!==p.settings.cloudBudget)throw fault('配乐预算已改变，请刷新并核对后再提交。',409);
       if(busy.has(id)||receipts.some(r=>r.status==='unknown'||r.status==='sent'))throw fault('此项目有待核实的云端请求，请先核对回执。',409);
       if(!p.settings.cloudEnabled||seconds+receipts.filter(r=>r.status!=='rejected').reduce((s,r)=>s+r.seconds,0)>p.settings.cloudBudget)throw fault('生成时长超出本项目启用的云预算。',409);
       busy.add(id);
@@ -41,11 +42,18 @@ export function createMusic(store,fetcher=fetch){
       const p=store.get(id),list=p.musicReceipts||[],r=list.find(r=>r.id===requestId);
       if(!r)throw fault('找不到该云端请求。',404);
       const asset=p.assets.find(a=>a.source?.requestId===requestId&&a.source?.provider==='ElevenLabs Music');
-      if(asset&&await fileHash(asset.path).catch(()=>null)===asset.sha256){
-        const resolved={...r,status:'done',assetId:asset.id,resolvedAt:new Date().toISOString()};
-        store.setMeta(id,{musicReceipts:list.map(entry=>entry.id===r.id?resolved:entry)});return resolved;
+      const verified=asset&&await fileHash(asset.path).catch(()=>null)===asset.sha256;
+      // Another order or a reconciliation can land while the file is being
+      // hashed. Patch only the matching row of a fresh snapshot.
+      const current=store.get(id),receipts=current.musicReceipts||[];
+      const actual=receipts.find(entry=>entry.id===requestId);
+      if(!actual)throw fault('请求回执已改变，请重新核对。',409);
+      if(verified&&current.assets.some(a=>a.id===asset.id&&a.path===asset.path&&a.sha256===asset.sha256)){
+        if(actual.status==='done'&&actual.assetId===asset.id)return actual;
+        const resolved={...actual,status:'done',assetId:asset.id,resolvedAt:new Date().toISOString()};
+        store.setMeta(id,{musicReceipts:receipts.map(entry=>entry.id===requestId?resolved:entry)});return resolved;
       }
-      return r;
+      return actual.status==='done'?{...actual,missing:true}:actual;
     },
     reconcile(id,{requestId,charged}){
       if(typeof charged!=='boolean'||busy.has(id))throw fault('请先核实服务商回执。');

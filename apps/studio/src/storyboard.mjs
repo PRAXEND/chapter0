@@ -1,3 +1,6 @@
+import {sourceTimestamp} from '../www/frame-clock.js';
+import {isLocked,laneOf} from '../www/tracks.js';
+import {sourceKey} from './source-privacy.mjs';
 import {contentStage} from '../www/motion-clock.js';
 import {replacementClock,replacementEdits} from './ripple.mjs';
 import {sequenceRange,compileSequenceEdit} from './sequence-edit.mjs';
@@ -73,10 +76,13 @@ export async function transcriptFor(deps, project, asset, signal) {
   const { cache } = await deps.store.paths(project.id);
   const rows = await deps.audio.transcribe(asset.path, { directory: cache, signal });
   signal?.throwIfAborted();
+  // whisper.cpp starts at the first sample of the decoded WAV. Store
+  // utterances on the same picture-relative clock as sourceIn and captions.
+  const offset=asset.kind==='video'?asset.audioStart||0:0;
   const transcript = rows.flatMap((row, i) => {
     const text = String(row.text || '').trim();
-    const start = Math.max(0, Number(row.start));
-    const end = Math.min(asset.duration, Number(row.end));
+    const start = Math.max(0, Number(row.start)+offset);
+    const end = Math.min(asset.duration, Number(row.end)+offset);
     return text && Number.isFinite(start) && Number.isFinite(end) && end > start
       ? [{ id: asset.id + '-s' + i, text, start, end }]
       : [];
@@ -92,7 +98,7 @@ function voiceMode(project) {
 }
 const narrationInput = (p, key) => p.assets.find((a) => a.id === p.settings?.[key]);
 
-async function recordedNarration(deps, project, text, signal) {
+export async function recordedNarration(deps, project, text, signal, placement) {
   const mode = voiceMode(project);
   const settings = project.settings || {};
   const reference = mode==='clone' ? narrationInput(project, 'voiceReferenceAssetId') : null;
@@ -115,7 +121,7 @@ async function recordedNarration(deps, project, text, signal) {
     text,
   ]);
   const previous = project.assets.find((a) => a.source?.narrationKey === key);
-  if (previous) return previous;
+  if (previous) return placement ? deps.store.addAsset(project.id,previous.path,previous.source,{...placement,expectedHash:previous.sha256}) : previous;
   const cache = (await deps.store.paths(project.id)).cache;
   await mkdir(cache, { recursive: true });
   const scratch = await mkdtemp(path.join(cache, 'narration-'));
@@ -149,7 +155,7 @@ async function recordedNarration(deps, project, text, signal) {
       model: generated?.model,
       generatedHash: generated?.sha256,
       measuredSeconds: generated?.duration,
-    });
+    },placement);
   } finally {
     await rm(scratch, { recursive: true, force: true });
   }
@@ -219,7 +225,7 @@ export async function localScenes(deps, project, signal) {
 }
 
 async function holdFrame(deps, project, asset, seconds, signal) {
-  const key = digest([asset.sha256, seconds]);
+  const key = digest([asset.sha256, seconds,...(asset.videoStart?[asset.videoStart]:[])]);
   const existing = (await deps.store.get(project.id)).assets.find((a) => a.source?.holdKey === key);
   if (existing) return existing;
   const cache = (await deps.store.paths(project.id)).cache;
@@ -227,7 +233,7 @@ async function holdFrame(deps, project, asset, seconds, signal) {
   const scratch = await mkdtemp(path.join(cache, 'hold-'));
   try {
     const file = path.join(scratch, 'hold.jpg');
-    await deps.media.frameAt(asset.path, seconds, file, { signal });
+    await deps.media.frameAt(asset.path, sourceTimestamp(asset,seconds), file, { signal });
     signal?.throwIfAborted();
     return await deps.store.addAsset(project.id, file, {
       role: 'hold',
@@ -265,7 +271,19 @@ export async function reviseLine(deps, project, clipId, text, signal) {
   if(clips.some(c=>c!==voice&&c.track==='narration'&&(c.speechGroup||c.id)===group))
     throw new Error('手工切点穿过同一句旁白，无法确定两侧应读的词。可先撤销分割，再在两条完整字幕之间切开。');
   let captions = clips.filter((c) => c.track === 'caption' && c.speechGroup === voice.id);
-  if (!captions.length) {
+  if(voice.speechCaptions===false){
+    if(target.track!=='narration'||captions.length)throw Error('这是独立旁白，不能借用其他字幕改词。');
+    if(isLocked(project,voice))throw Error('该句需要未锁定的旁白。');
+    return recordedNarration(deps,project,words,signal,{signal,baseRevision:project.revision,actor:'codex',place(asset){
+      if(asset.kind!=='audio'||asset.source?.role!=='narration')throw Error('合成结果不是可用旁白。');
+      const duration=Math.max(1,Math.round(asset.duration*project.profile.fps));
+      const end=voice.start+duration;
+      if(duration>voice.duration&&clips.some(c=>c.id!==voice.id&&laneOf(c)===laneOf(voice)&&c.start<end&&c.start+c.duration>voice.start+voice.duration))
+        throw Error('新旁白会重叠同轨声音，请先留出空位。');
+      return [{op:'update',id:voice.id,changes:{assetId:asset.id,sourceIn:0,duration,speed:1,sampleWindow:null,timeMap:null}}];
+    }});
+  }
+  if (!captions.length&&voice.speechCaptions===undefined) {
     captions = clips.filter(
       (c) => c.track === 'caption' && !c.speechGroup && c.start === voice.start && c.duration === voice.duration
     );
@@ -394,7 +412,7 @@ export async function applyScenes(
     signal?.throwIfAborted();
     const asset = project.assets.find((a) => a.id === beat.assetId && visual(a));
     if (!asset) throw new Error('分镜引用了不存在的画面素材。');
-    const verifiedFact = project.factSources?.find((f) => f.url === beat.claimUrl);
+    const verifiedFact = project.factSources?.find((f) => f.url === beat.claimUrl&&(!beat.claimSourceId||sourceKey(f)===beat.claimSourceId));
     if (project.mode === 'topic' && (!beat.claimUrl || (beat.claimUrl !== asset.source?.url && !verifiedFact)))
       throw new Error('选题解说必须绑定已获取的事实出处。');
     const normalized=s=>String(s||'').normalize('NFKC').replace(/\s+/gu,' ').trim().toLowerCase();
@@ -712,7 +730,7 @@ export async function applyScenes(
       utteranceId: utterance?.id,
       ...(steps.length ? { visualSteps: steps, framing: beat.framing } : {}),
       ...(alignment ? { speechGroup, speechAssetId: voice.id, speechScriptHash: alignment.scriptHash } : {}),
-      claimUrl: beat.claimUrl || asset.source?.url,
+      claimUrl: beat.claimUrl || asset.source?.url,...(beat.claimSourceId&&{claimSourceId:beat.claimSourceId}),
       ...(beat.claimKind
         ? { claimKind: beat.claimKind, claimQuote: claimQuote || undefined, visualSourceUrl: asset.source?.url }
         : {}),
@@ -721,7 +739,7 @@ export async function applyScenes(
     if (beat.claimUrl && (beat.claimUrl === asset.source?.url || verifiedFact))
       facts.push({
         text: words || (localDraft && beat.sourceOnly ? asset.source?.statement : ''),
-        url: beat.claimUrl,
+        url: beat.claimUrl,...(beat.claimSourceId&&{sourceId:beat.claimSourceId}),
         assetId: asset.id,
         start: cursor,
         sourceExcerpt: claimQuote || verifiedFact?.excerpt || asset.source?.statement || '',

@@ -1,5 +1,6 @@
+import {hasAlpha} from '../www/adjustments.js';
 import {focusKeys} from '../www/clip-automation.js';
-import {visiblePanes,compositionOrder} from './viewport.mjs';
+import {motionEdges,visiblePanes,compositionOrder} from './viewport.mjs';
 // Coordinates refer to the displayed source before any cut, including its display rotation.
 export function validFraming(framing,duration=Infinity) {
   function validPoint(point) {
@@ -13,7 +14,7 @@ export function validFraming(framing,duration=Infinity) {
 
 export function transitionEnvelope(clip) {
   const t=clip.transition;
-  const duration=['fade','crossfade','dissolve','wipe-right','whip-pan','organic-dissolve'].includes(t?.type) ? Math.max(0,Math.min(clip.duration,Math.floor(t.duration||0))) : 0;
+  const duration=['fade','crossfade','dissolve','wipe-right','wipe-left','wipe-up','wipe-down','iris','curtain','whip-pan','organic-dissolve'].includes(t?.type) ? Math.max(0,Math.min(clip.duration,Math.floor(t.duration||0))) : 0;
   const offset=Number.isSafeInteger(t?.offsetFrames) ? Math.max(0,t.offsetFrames) : 0;
   const total=Math.max(offset+duration,Number.isSafeInteger(t?.totalFrames)?t.totalFrames:0);
   return {duration,offset,total};
@@ -58,13 +59,13 @@ export function framingFilter(clip, asset, profile, first) {
 // Shots use the same start order as the renderer. The last active shot covers earlier ones.
 export function visibleWindows(shots, profile) {
   shots=compositionOrder(shots,s=>s.clip);
-  const edges = [...new Set(shots.flatMap(({clip}) => [clip.start, clip.start + clip.duration]))].sort((a,b) => a-b);
+  const edges = [...new Set(shots.flatMap(({clip}) => [clip.start, ...motionEdges(clip), clip.start + clip.duration]))].sort((a,b) => a-b);
   const windows = [];
   for (let i = 0; i + 1 < edges.length; i++) {
     const from = edges[i], to = edges[i+1] - 1;
     const active = shots.filter(({clip}) => clip.start <= from && clip.start + clip.duration > from);
-    if (active.some(s=>s.clip.viewport||s.clip.mask)) {
-      for (const pane of visiblePanes(active,profile)) windows.push({from,to,...pane});
+    if (active.some(s=>s.clip.viewport||hasAlpha(s.clip))) {
+      for (const pane of visiblePanes(active,profile,from)) windows.push({from,to,...pane});
       continue;
     }
     const shot = active.at(-1);

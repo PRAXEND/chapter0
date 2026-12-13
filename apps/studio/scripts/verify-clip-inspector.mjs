@@ -20,7 +20,7 @@ try{
   p=store.apply(p.id,p.revision,[{op:'add',clip:{id:'footage',assetId:asset.id,track:'video',start:0,duration:48}},
     {op:'add',clip:{id:'label',track:'graphic',text:'取景',start:0,duration:48,geometry:{x:.45,y:.5}}}]);
   const thumb=path.join(tmp,'source.jpg');await frameAt(asset.path,.2,thumb,{maxWidth:320});
-  const allowed=new Set(['advanced-inspector.js','clip-automation.js','motion-clock.js','advanced-inspector.css']);
+  const allowed=new Set(['advanced-inspector.js','clip-automation.js','mask-path.js','retime.js','motion-clock.js','advanced-inspector.css']);
   service=createServer(async(req,res)=>{
     const route=new URL(req.url,'http://localhost').pathname,name=route.slice(1);
     try{
@@ -59,7 +59,7 @@ try{
       inspector.dispose();send({revision:p.revision,dragged,rotation:120});
     }catch(error){send({error:String(error),stack:error.stack});}
   `);
-  await execute('/usr/bin/xcrun',['swiftc',path.join(root,'test/timeline-player-webkit.swift'),'-o',bin],{timeout:120000});
+  await execute('/usr/bin/xcrun',['swiftc',path.join(root,'test/timeline-player-webkit.swift'),'-framework','AVKit','-o',bin],{timeout:120000});
   const run=await execute(bin,['http://127.0.0.1:'+service.address().port,js],{timeout:108000}).catch(e=>{throw Error(e.stdout||e.stderr||e.message);});
   const result=JSON.parse(run.stdout.trim());p=store.get(p.id);
   const out=process.argv[3]?path.resolve(process.argv[3]):tmp;await mkdir(out,{recursive:true});

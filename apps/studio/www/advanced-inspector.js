@@ -1,5 +1,5 @@
 import {contentStage} from './motion-clock.js';
-import {defaultMask,validateMask,focusKeys,framingFor,blendKeys,graphicKeys,sourceAt,timeKeys,validateTimeMap,setTimeMap} from './clip-automation.js';
+import {speedRamp,rampNames,graphicAnimation,animationNames,defaultMask,validateMask,focusKeys,framingFor,blendKeys,graphicKeys,sourceAt,timeKeys,validateTimeMap,setTimeMap} from './clip-automation.js';
 
 const clamp=(n,min,max)=>Math.max(min,Math.min(max,n));
 const short=n=>Number(n.toFixed(3));
@@ -37,7 +37,7 @@ export function mountClipInspector({element,project,clip,frame=0,commit,seek,get
   if(sidecar){element.replaceChildren();return noop;}
   const modes=video?['mask','focus',...(asset.kind==='video'?['curve']:[])]:['graphic'];
   const identity=JSON.stringify([project.id,clip.id]),signature=JSON.stringify([clip.assetId,clip.duration,clip.sourceIn,clip.speed,clip.timeMap,
-    clip.framing,clip.mask,clip.keyframes,clip.geometry,clip.portraitPlacement,project.profile,project.style]);
+    clip.pictureAdjust,clip.framing,clip.mask,clip.keyframes,clip.geometry,clip.portraitPlacement,project.profile,project.style]);
   const saved=drafts.get(identity);
   let state=saved?.state??initial(clip,graphic),conflict=Boolean(saved&&saved.signature!==signature&&Object.keys(state.dirty).length);
   if(saved&&saved.signature!==signature&&!conflict)state=initial(clip,graphic);
@@ -59,6 +59,8 @@ export function mountClipInspector({element,project,clip,frame=0,commit,seek,get
     const ms=asset?.kind==='video'?Math.max(0,Math.round(sourceAt(clip,local)*1000/project.profile.fps)):0;
     return asset&&srcUrl(project,clip,ms);
   }
+  const presets=(names,title)=>'<div class="ae-presets" role="group" aria-label="'+title+'">'+
+    Object.entries(names).map(([id,label])=>button('style-'+id,label)).join('')+'</div>';
   function controls(){
     const m=state.mode,items=data(),i=state.selected[m]??0,p=m==='mask'?state.mask:items[i];
     const bar=modes.map(k=>button('mode-'+k,labels[k],'aria-pressed="'+(m===k)+'"')).join('');
@@ -67,22 +69,26 @@ export function mountClipInspector({element,project,clip,frame=0,commit,seek,get
       actions=button('rectangle','矩形')+button('ellipse','椭圆')+button('clear','移除蒙版');
       if(p){fields=['x','y','width','height','feather'].map(k=>input(k,properties[k][0],p[k]??0,...properties[k].slice(1))).join('')+
         '<label class="ae-check"><input data-ae-value="invert" type="checkbox" '+(p.invert?'checked':'')+'>反选区域</label>';}
-      caption=p?'拖动轮廓中心移动，拖动右下角调整尺寸。':'选择形状后，上层画面仅在蒙版内可见。';
+      caption=p?.layers||p?.angle?'这里只显示第一层的未旋转轮廓。请在「蒙版与钢笔」查看实际合成。':p?'拖动轮廓中心移动，拖动右下角调整尺寸。':'选择形状后，上层画面仅在蒙版内可见。';
     }else{
       const end=m==='focus'?clip.duration-1:clip.duration;
       markers=items.map((k,j)=>button('key-'+j,'第 '+k.frame+' 帧','aria-pressed="'+(i===j)+'"')).join('');
       if(m==='curve'){
         actions=button('add','在播放头加锚点')+button('delete','移除锚点')+button('slow','先慢后快')+button('fast','先快后慢')+button('clear','恢复恒速');
+        actions+=presets(rampNames,'变速预设');
         const last=items.at(-1),a=items[i-1],b=items[i+1];
         if(a&&b)fields=input('frame','片段帧',p.frame,a.frame+1,b.frame-1,1)+input('sourceFrame','原片距离（帧）',p.sourceFrame,a.sourceFrame,b.sourceFrame,.01);
-        caption='横轴为片段时间，纵轴为从入点起经过的原片帧。'+items.slice(1).map((k,j)=>short((k.sourceFrame-items[j].sourceFrame)/(k.frame-items[j].frame))+'×').join(' → ')+
+        const speeds=items.slice(1).map((k,j)=>(k.sourceFrame-items[j].sourceFrame)/(k.frame-items[j].frame));
+        caption='横轴为片段时间，纵轴为原片距离。斜率为速度。'+
+          (speeds.length<=5?speeds.map(v=>short(v)+'×').join(' → '):short(Math.min(...speeds))+'–'+short(Math.max(...speeds))+'× · 所选段 '+short(speeds[Math.min(i,speeds.length-1)])+'×')+
           '。首尾锁定在 '+short(last.sourceFrame)+' 原片帧。';
       }else{
         actions=button('add','在播放头加关键帧')+button('delete','移除关键帧')+button('clear',m==='focus'?'恢复默认取景':'清除动画');
         if(i>0&&i<items.length-1)fields=input('frame','片段帧',p.frame,items[i-1].frame+1,items[i+1].frame-1,1);
+        if(m==='graphic')actions+=presets(animationNames,'动画预设');
         const keys=m==='focus'?['x','y','zoom']:['x','y','scale','opacity','rotation'];
         fields+=keys.map(k=>input(k,properties[k][0],p[k],...properties[k].slice(1))).join('');
-        caption=m==='focus'?'原片上拖动焦点，取景框显示该关键帧的裁切范围。':'拖动位置点调整图层中心。相邻关键帧间线性插值。';
+        caption=m==='focus'?'原片上拖动焦点，取景框显示该关键帧的裁切范围。':'拖动位置点调整图层中心。动画预设将替换本片段的关键帧。';
       }
       if(end<1)actions=button('clear','重设');
     }
@@ -112,19 +118,25 @@ export function mountClipInspector({element,project,clip,frame=0,commit,seek,get
       content+='<line class="ae-time" x1="'+local/clip.duration*1000+'" x2="'+local/clip.duration*1000+'" y1="0" y2="1000"/>';
     }else{
       if(m==='focus'||m==='mask'){
-        ratio=m==='focus'?asset.width*(asset.pixelAspect||1)/asset.height:paneRatio;
+        const t=clip.pictureAdjust||{},swap=[90,270].includes(t.rotate);
+        const cropW=1-((t.left||0)+(t.right||0))/100,cropH=1-((t.top||0)+(t.bottom||0))/100;
+        const w=asset.width*(asset.pixelAspect||1)*cropW,h=asset.height*cropH;
+        const shown={width:swap?h:w,height:swap?w:h};
+        ratio=m==='focus'?shown.width/shown.height:paneRatio;
         const focus=state.focusOff?null:blendKeys(state.focus,local);
-        const r=m==='focus'?{x:0,y:0,w:1,h:1}:projectImage(asset,ratio,focus,clip.fit==='cover');
-        content='<image href="'+thumb()+'" x="'+r.x*1000+'" y="'+r.y*1000+'" width="'+r.w*1000+'" height="'+r.h*1000+'" preserveAspectRatio="none"/>';
+        const r=m==='focus'?{x:0,y:0,w:1,h:1}:projectImage(shown,ratio,focus,clip.fit==='cover');
+        const transform=`translate(500 500) scale(${t.mirrorX?-1:1} ${t.mirrorY?-1:1}) rotate(${t.rotate||0}) translate(-500 -500)`;
+        content=`<svg x="${r.x*1000}" y="${r.y*1000}" width="${r.w*1000}" height="${r.h*1000}" viewBox="0 0 1000 1000" overflow="hidden" preserveAspectRatio="none">
+          <image href="${thumb()}" transform="${transform}" x="${-10*(t.left||0)/cropW}" y="${-10*(t.top||0)/cropH}" width="${1000/cropW}" height="${1000/cropH}" preserveAspectRatio="none"/></svg>`;
       }else{const area=portraitCaption?project.profile:graphicBounds(project,clip);ratio=area.width/area.height;const image=composedBackdrop();if(image)content='<image href="'+image+'" width="1000" height="1000" preserveAspectRatio="none"/>';}
       if(m==='mask'&&p){
         const x=(p.x-p.width/2)*1000,y=(p.y-p.height/2)*1000,w=p.width*1000,h=p.height*1000;
-        content+=p.shape==='ellipse'?'<ellipse class="ae-outline" cx="'+p.x*1000+'" cy="'+p.y*1000+'" rx="'+w/2+'" ry="'+h/2+'"/>':
+        content+=p.shape==='polygon'?'<polygon class="ae-outline" points="'+p.points.map(([a,b])=>[x+a*w,y+b*h].join(',')).join(' ')+'"/>':p.shape==='ellipse'?'<ellipse class="ae-outline" cx="'+p.x*1000+'" cy="'+p.y*1000+'" rx="'+w/2+'" ry="'+h/2+'"/>':
           '<rect class="ae-outline" x="'+x+'" y="'+y+'" width="'+w+'" height="'+h+'"/>';
         content+=dot(p.x,p.y,'center',true)+dot((x+w)/1000,(y+h)/1000,'scale',false);
       }else if(m!=='mask'){
         if(m==='focus'){
-          const aw=asset.width*(asset.pixelAspect||1)/asset.height,w=Math.min(1,paneRatio/aw)/p.zoom,h=Math.min(1,aw/paneRatio)/p.zoom;
+          const aw=ratio,w=Math.min(1,paneRatio/aw)/p.zoom,h=Math.min(1,aw/paneRatio)/p.zoom;
           content+='<rect class="ae-outline" x="'+clamp(p.x-w/2,0,1-w)*1000+'" y="'+clamp(p.y-h/2,0,1-h)*1000+'" width="'+w*1000+'" height="'+h*1000+'"/>';
         }
         content+=line(pointsAttr(rows,k=>k.x,k=>k.y))+rows.map((k,j)=>dot(k.x,k.y,j,k===p)).join('');
@@ -154,7 +166,17 @@ export function mountClipInspector({element,project,clip,frame=0,commit,seek,get
     if(readOnly())return;
     if(action.startsWith('key-')){select(Number(action.slice(4)),true);draw();return;}
     if(action==='apply'){save().catch(error=>{message=error.message;if(!removed)draw();});return;}
-    if(action==='add'){add(local);}
+    if(action.startsWith('style-')){
+      try{
+        const name=action.slice(6),fps=project.profile.fps;
+        if(m==='curve'){
+          state.curve=speedRamp(clip,name,fps);state.flat=false;select(Math.floor(state.curve.length/2));
+        }else if(m==='graphic'){
+          state.graphic=graphicAnimation(clip,name,fps);select(1);
+        }else return;
+        mark();message='已换成可编辑的锚点，应用前可撤销。';
+      }catch(error){message=error.message;}
+    }else if(action==='add'){add(local);}
     else if(action==='delete'){
       const index=state.selected[m];if(index<=0||index>=data().length-1){message='首尾锚点固定。';draw();return;}
       data().splice(index,1);select(index-1);mark();
@@ -164,7 +186,7 @@ export function mountClipInspector({element,project,clip,frame=0,commit,seek,get
       if(m==='graphic')state.graphic=graphicKeys({...clip,keyframes:null});
       if(m==='curve'){state.curve=timeKeys({...clip,timeMap:null});state.flat=true;}
       state.selected[m]=0;mark();if(m==='graphic')state.graphicOff=true;
-    }else if(action==='ellipse'||action==='rectangle'){state.mask={...defaultMask,...state.mask,shape:action};mark();}
+    }else if(action==='ellipse'||action==='rectangle'){state.mask={...defaultMask,...state.mask,shape:action};delete state.mask.points;mark();}
     else if(action==='slow'||action==='fast'){
       if(clip.duration<2){message='片段至少需要两帧才能加入中间锚点。';draw();return;}
       const rows=timeKeys({...clip,timeMap:null}),f=Math.round(clip.duration/2),end=rows.at(-1);

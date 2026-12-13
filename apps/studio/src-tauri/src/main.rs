@@ -49,6 +49,13 @@ fn main() {
     }
     let app = tauri::Builder::default()
         .on_window_event(|window,event| {
+            // Closing a Mac window hides it. Never leave a recording running in
+            // the hidden WebView, even while a permission prompt is pending.
+            if matches!(event, tauri::WindowEvent::CloseRequested { .. } | tauri::WindowEvent::Focused(false)) {
+                if let Some(view) = window.get_webview_window("studio") {
+                    let _ = view.eval("window.dispatchEvent(new Event('studio-stop-input'))");
+                }
+            }
             if let tauri::WindowEvent::CloseRequested { api, .. } = event {
                 api.prevent_close();
                 let _ = window.hide();

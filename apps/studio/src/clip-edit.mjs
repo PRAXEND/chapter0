@@ -1,11 +1,16 @@
-import {timeSection,setTimeMap,sourceAt,remapFocus,focusKeys,framingFor} from '../www/clip-automation.js';
+import {sliceType} from '../www/type-design.js';
+import {activePair,groupsOf,laneOf} from '../www/tracks.js';
+import {sectionAudio} from '../www/adjustments.js';
+import {canRemap,timeSection,setTimeMap,curveEdit,sourceAt,remapFocus,focusKeys,framingFor} from '../www/clip-automation.js';
 import {splitGraphicKeys} from './graphic-keys.mjs';
 import {transitionEnvelope,validFraming} from './framing.mjs';
 
+import {pathClock} from '../www/mask-path.js';
+import {sectionEnvelope,rateEnvelope} from '../www/envelopes.js';
 const fail=(message,status=422)=>{throw Object.assign(new Error(message),{status});};
 const end=c=>c.start+c.duration;
 const mediaTracks=new Set(['video','music','narration']);
-const mediaClip=(clip,project)=>mediaTracks.has(clip.track)&&project.assets.find(a=>a.id===clip.assetId&&a.kind!=='image');
+const mediaClip=(clip,project)=>mediaTracks.has(clip.track)&&project.assets?.find(a=>a.id===clip.assetId&&a.kind!=='image');
 const nearZero=n=>Math.abs(n)<1e-8?0:n;
 
 // A retained section of a retimed source must sample the same fps/atempo stream.
@@ -27,7 +32,7 @@ export function validateSampleWindow(c,project) {
     fail('变速采样窗口超出原片。');
 }
 
-function keysWithin(clip,from,to) {
+export function keysWithin(clip,from,to) {
   let keys=clip.keyframes, duration=clip.duration;
   if(from>0){[,keys]=splitGraphicKeys(clip,from);duration-=from;}
   if(to<clip.duration){[keys]=splitGraphicKeys({...clip,keyframes:keys,duration},to-Math.max(0,from));}
@@ -46,8 +51,15 @@ function croppedEffects(effects,from,to) {
 }
 
 // Local bounds may extend outside the previous trim, but only within the underlying source.
-function section(clip,from,to,project) {
+export function section(clip,from,to,project) {
   const changes={duration:to-from};
+  if(clip.followPath)changes.followPath=clip.followPath.map(k=>({...k,frame:k.frame-from}));
+  const type=sliceType(clip,from);
+  if(type)changes.style=type;
+  const mask=pathClock(clip.mask,from);
+  if(mask)changes.mask=mask;
+  if(clip.envelope)changes.envelope=sectionEnvelope(clip,from);
+  if(clip.audioAdjust)changes.audioAdjust=sectionAudio(clip,from,to-from);
   if(from!==0)changes.start=clip.start+from;
   const asset=mediaClip(clip,project);
   if(clip.timeMap){
@@ -104,7 +116,14 @@ function changeSpeed(clip,requested,project) {
   const speed=span/duration;
   const flat=clip.timeMap&&duration===clip.duration?setTimeMap(clip,null):{sampleWindow:null,...(clip.timeMap&&{timeMap:null})};
   const changes={duration,speed,...flat};
+  const mask=pathClock(clip.mask,0,(duration-1)/Math.max(1,clip.duration-1));
+  if(mask)changes.mask=mask;
+  if(clip.envelope)changes.envelope=rateEnvelope(clip,duration);
   const local=n=>Math.round(n*duration/clip.duration);
+  if(clip.audioAdjust?.totalFrames){
+    const offsetFrames=local(clip.audioAdjust.offsetFrames||0);
+    changes.audioAdjust={...clip.audioAdjust,offsetFrames,totalFrames:Math.max(offsetFrames+duration,local(clip.audioAdjust.totalFrames))};
+  }
   if(clip.framing?.keys?.length){
     const scaled=focusKeys(clip).map(k=>({...k,frame:Math.round(k.frame*(duration-1)/Math.max(1,clip.duration-1))}));
     changes.framing=framingFor([...new Map(scaled.map(k=>[k.frame,k])).values()],duration);
@@ -130,9 +149,12 @@ export function* timelineCommands(commands,project) {
     if(cmd.op==='move'){yield move(clip,cmd.start);continue;}
     if(cmd.op==='ripple-remove'){
       // A bound event follows its picture/graphic, even when that owner is on another track.
-      const others=clips.filter(c=>c!==clip&&c.track===clip.track&&!c.soundBinding);
+      const others=clips.filter(c=>c!==clip&&laneOf(c)===laneOf(clip)&&!c.soundBinding);
       if(others.some(c=>c.start<end(clip)&&clip.start<end(c)))fail('同轨片段重叠，不能波纹删除。可先分割重叠区间，或只删除所选片段。',409);
       const later=others.filter(c=>c.start>=end(clip));
+      const shifted=new Set(later.map(c=>c.id));
+      if(groupsOf(project).some(g=>g.members.includes(clip.id)||g.members.some(k=>shifted.has(k))&&!g.members.every(k=>shifted.has(k))))
+        fail('同轨波纹删除会拆开关联片段。请使用全轨区间提取，或先解除关联。',409);
       if(later.some(c=>c.locked))fail('同轨后方有已锁定片段，无法移动。',409);
       yield {op:'remove',id:clip.id};
       for(const c of later)yield move(c,c.start-clip.duration);
@@ -140,7 +162,12 @@ export function* timelineCommands(commands,project) {
     }
     if(clip.motion)fail('原版 JSX 组件使用独立动画时钟，出场、退场和音效都跟随完整片段。可移动整个组件，或在组件参数中调整出场帧。');
     if(cmd.op==='time-map'){
-      if(clip.track!=='video'||mediaClip(clip,project)?.kind!=='video')fail('时间曲线需要录像素材。');
+      if(!canRemap(clip,mediaClip(clip,project)))fail('时间曲线需要录像或声音素材。');
+      if(cmd.ramp!==undefined){
+        if(cmd.points!==undefined)fail('手柄与分段锚点只能选择一种变速输入。');
+        yield {op:'update',id:clip.id,changes:curveEdit(clip,cmd.ramp)};
+        continue;
+      }
       if(cmd.points!==null||clip.timeMap)yield {op:'update',id:clip.id,changes:setTimeMap(clip,cmd.points)};
       continue;
     }
@@ -155,6 +182,10 @@ export function* timelineCommands(commands,project) {
       const left=section(clip,0,head,project),right={...clip,...section(clip,head,clip.duration,project),id:cmd.newId};
       // An explicitly split sound is now two independently editable audio pieces.
       delete right.soundBinding;
+      // Only the retained start owns an incoming cut. Transfer any outgoing
+      // handle to the new tail in the same revision, respecting both locks.
+      delete right.cutPair;
+      const outgoing=clips.find(c=>activePair(clip,c));
       const cues=clip.track==='narration'?clips.filter(c=>c.track==='caption'&&c.speechGroup===clip.id):[];
       const rightCues=cues.filter(c=>c.start>=at),leftIdentities=new Set(cues.filter(c=>end(c)<=at).map(c=>c.stackOrigin?.id??c.id));
       const separatesCues=cues.length&&cues.every(c=>c.start>=clip.start&&end(c)<=end(clip)&&(end(c)<=at||c.start>=at))&&
@@ -163,6 +194,7 @@ export function* timelineCommands(commands,project) {
       if(cues.length)right.speechGroup=separatesCues?right.id:clip.id;
       yield {op:'update',id:clip.id,changes:left};
       yield {op:'add',clip:right};
+      if(outgoing)yield {op:'update',id:outgoing.id,changes:{cutPair:{...outgoing.cutPair,left:right.id}}};
       if(separatesCues)for(const c of rightCues)
         yield {op:'update',id:c.id,changes:{speechGroup:right.id}};
     }else{

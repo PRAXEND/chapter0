@@ -1,7 +1,9 @@
 import {createHash} from 'node:crypto';
-import {publisherFacts,robotics,dailySources,youtubeSources,youtubeId,acquireYoutube} from './robot-sources.mjs';
+import {publisherFacts,robotics,dailySources,youtubeSources,acquireYoutube} from './robot-sources.mjs';
 import dns from 'node:dns/promises';
-import {githubRoute, macGithubResponse} from './github-media.mjs';
+import {sourceKey} from './source-privacy.mjs';
+import {webCandidates,archiveVideos,webUrl} from './web-media.mjs';
+import {githubRoute, publicRoute, macGithubResponse} from './github-media.mjs';
 import https from 'node:https';
 import { BlockList, isIP } from 'node:net';
 import { createWriteStream } from 'node:fs';
@@ -15,21 +17,25 @@ import { publisherCatalogs, searchPublisherCatalog } from './publisher-catalogs.
 const agent = 'VideoStudio/1.0 (local video editor; source attribution retained)';
 const limit = 64 * 1024 * 1024;
 const videoLimit = 256 * 1024 * 1024;
-const catalogHosts = new Set([
-  'commons.wikimedia.org',
-  'upload.wikimedia.org',
-  'api.openverse.org',
-  'images-api.nasa.gov',
-  'images-assets.nasa.gov',
-  'www.nasa.gov',
-  'apollojournals.org',
-  'science.nasa.gov',
-  'api.crossref.org',
-  'en.wikipedia.org',
-  'zh.wikipedia.org',
-]);
-// Use the configured network proxy for known catalog services, including their media hosts.
-// Unknown user-provided hosts continue to use the public IP resolved below.
+// Fixed public providers can be resolved by the selected proxy itself. A local
+// DNS timeout must not precede every proxy request to a known media catalog.
+// All other names and every direct socket require a checked public address.
+const catalogHosts=new Set(['commons.wikimedia.org','upload.wikimedia.org','api.openverse.org','images-api.nasa.gov',
+  'images-assets.nasa.gov','www.nasa.gov','apollojournals.org','science.nasa.gov','api.crossref.org',
+  'en.wikipedia.org','zh.wikipedia.org','api.gdeltproject.org','archive.org']);
+async function publicRecords(host,signal) {
+  signal?.throwIfAborted();
+  let abort;
+  try{
+    const lookup=dns.lookup(host,{all:true});
+    const records=signal?await Promise.race([lookup,new Promise((_,reject)=>{
+      abort=()=>reject(signal.reason);
+      signal.addEventListener('abort',abort,{once:true});
+    })]):await lookup;
+    if(!records.length||records.some(r=>!publicAddress(r.address)))throw Error('素材地址不属于公开网络。若代理使用虚拟地址，请改用其他公开来源。');
+    return records;
+  }finally{if(abort)signal.removeEventListener('abort',abort);}
+}
 const catalogAgent = new https.Agent({ proxyEnv: process.env });
 const directAgent = new https.Agent({keepAlive: true});
 const blocked = new BlockList();
@@ -66,21 +72,22 @@ async function publicRequest(
   if (url.protocol !== 'https:' || url.username || url.password || (url.port && url.port !== '443'))
     throw new Error('素材地址必须是公开 HTTPS 直链。');
   const host = url.hostname.replace(/^\[|\]$/g, '');
-  const records = await dns.lookup(host, { all: true });
-  if (!records.length || records.some((record) => !publicAddress(record.address)))
-    throw new Error('素材地址不属于公开网络。');
-  const route = githubRoute(host);
+  signal?.throwIfAborted();
+  const github=githubRoute(host),route=github||publicRoute(host);
+  const proxyLookup=route!=='direct'&&(github||catalogHosts.has(host));
+  let records=proxyLookup?null:await publicRecords(host,signal);
   const native = route === 'system' ? await macGithubResponse(url, {signal, maxBytes, accept, userAgent: agent}) : null;
+  if(!native&&route!=='environment'&&!records)records=await publicRecords(host,signal);
   const res = native ?? await new Promise((resolve, reject) => {
     const req = https.get(
       url,
       {
         signal,
-        agent: route === 'environment' || catalogHosts.has(host) ? catalogAgent : route ? directAgent : undefined,
+        agent: route === 'environment' ? catalogAgent : directAgent,
         headers: { 'user-agent': agent, accept },
         // Use the addresses that were just checked for this connection as well.
-        lookup: (_host, options, callback) =>
-          options.all ? callback(null, records) : callback(null, records[0].address, records[0].family),
+        lookup: records ? (_host, options, callback) =>
+          options.all ? callback(null, records) : callback(null, records[0].address, records[0].family) : undefined,
       },
       resolve
     );
@@ -100,6 +107,7 @@ async function publicRequest(
         : '来源响应 HTTP ' + res.statusCode + (retry ? '（Retry-After ' + retry + '）' : '');
     throw Object.assign(new Error(reason), { status: res.statusCode, retryAfter: retry });
   }
+  res.publicUrl=url.href;
   return res;
 }
 
@@ -108,6 +116,10 @@ const mimeExtensions = {
   'image/png': '.png',
   'image/webp': '.webp',
   'image/gif': '.gif',
+  'image/avif': '.avif',
+  'audio/flac': '.flac',
+  'audio/aac': '.aac',
+  'audio/x-m4a': '.m4a',
   'video/mp4': '.mp4',
   'video/webm': '.webm',
   'video/quicktime': '.mov',
@@ -122,8 +134,8 @@ const mimeExtensions = {
 const suffixKind = (file) => {
   const suffix = path.extname(new URL(file).pathname).toLowerCase();
   if (['.mp4', '.webm', '.mov', '.ogv', '.mpg', '.mpeg', '.m4v'].includes(suffix)) return 'video';
-  if (['.jpg', '.jpeg', '.png', '.webp', '.gif'].includes(suffix)) return 'image';
-  if (['.wav', '.mp3', '.m4a', '.ogg'].includes(suffix)) return 'audio';
+  if (['.jpg', '.jpeg', '.png', '.webp', '.gif', '.avif'].includes(suffix)) return 'image';
+  if (['.wav', '.mp3', '.m4a', '.ogg', '.flac', '.aac'].includes(suffix)) return 'audio';
   return undefined;
 };
 async function download(url, candidate, temp, signal, maxBytes, openMedia, probe) {
@@ -160,7 +172,7 @@ async function download(url, candidate, temp, signal, maxBytes, openMedia, probe
   try {
     await pipeline(res, check, createWriteStream(file, { flags: 'wx' }), { signal });
     if ((digest && digest.digest('hex')!==candidate.expectedSha256)||(candidate.expectedBytes&&bytes!==candidate.expectedBytes)) throw Error('媒体大小或指纹与原始清单不一致。');
-    const actual = await probe(file, { signal });
+    const actual = await probe(file, { signal, publicMedia:true });
     if (candidate.kind && candidate.kind !== actual.kind)
       throw new Error('候选标为 ' + candidate.kind + '，实际文件是 ' + actual.kind + '。');
     return { file, kind: actual.kind };
@@ -173,9 +185,15 @@ export async function importSource(
   store,
   projectId,
   candidate,
-  { signal, openMedia = publicRequest, probe = probeMedia, window } = {}
+  { signal, openMedia = publicRequest, probe = probeMedia, window, manual=false } = {}
 ) {
   const p = await store.get(projectId);
+  if(p.settings?.sourceScope==='project')throw Error('本工程仅使用已有素材。');
+  const register=async(file,source)=>{
+    signal?.throwIfAborted();
+    if((await store.get(projectId)).settings?.sourceScope==='project')throw Error('工程已切换为仅使用已有素材。');
+    return store.addAsset(projectId,file,source,undefined,{signal});
+  };
   const existing = p.assets.find(
     (a) =>
       (a.source?.downloadUrl === candidate.downloadUrl || a.source?.requestedDownloadUrl === candidate.downloadUrl) && (!candidate.youtubeId || (a.source?.sourceOffsetSeconds === window?.start && a.source?.sourceEndSeconds === window?.end))
@@ -187,9 +205,9 @@ export async function importSource(
   try {
     if(candidate.youtubeId) {
       const {file,source}=await acquireYoutube(candidate,temp,window,{signal,probe});
-      return await store.addAsset(projectId,file,{...source,acquiredAt:new Date().toISOString()});
+      return await register(file,{...source,acquiredAt:new Date().toISOString()});
     }
-    const video = (candidate.kind || suffixKind(candidate.downloadUrl)) === 'video';
+    const video = (candidate.kind || suffixKind(candidate.downloadUrl)) === 'video'||manual;
     const timeout = AbortSignal.timeout(video ? 180_000 : 30_000);
     const deadline = signal ? AbortSignal.any([signal, timeout]) : timeout;
     const alternatives = [...new Set([candidate.downloadUrl, ...(candidate.alternateUrls || [])])];
@@ -197,7 +215,7 @@ export async function importSource(
     for (const url of alternatives) {
       let saved;
       try {
-        saved = await download(url, candidate, temp, deadline, video ? videoLimit : limit, openMedia, probe);
+        saved = await download(url, candidate, temp, deadline, manual?350*1024*1024:video ? videoLimit : limit, openMedia, probe);
       } catch (error) {
         deadline.throwIfAborted();
         if (error.status === 429 || error.retryAfter) throw error;
@@ -205,7 +223,7 @@ export async function importSource(
         continue;
       }
       const { alternateUrls, ...source } = candidate;
-      return await store.addAsset(projectId, saved.file, {
+      return await register(saved.file, {
         ...source,
         kind: saved.kind,
         requestedDownloadUrl: candidate.downloadUrl,
@@ -248,9 +266,11 @@ const isMediaUrl = (url) => Boolean(suffixKind(url));
 export async function readBriefSources(project, { signal } = {}) {
   const provided = Array.isArray(project.settings?.factUrls) ? project.settings.factUrls : [];
   const urls = [...new Set([...provided, ...briefUrls(project).filter((url) => !isMediaUrl(url))])];
-  const known = new Map((project.factSources || []).map((f) => [f.url, f]));
+  const known = new Map((project.factSources || []).map((f) => [sourceKey(f), f]));
+  const originals=new Set((project.factSources||[]).map(f=>f.url));
   for (const url of urls.slice(0, 8)) {
-    if (known.has(url)) continue;
+    signal?.throwIfAborted();
+    if (originals.has(url)) continue;
     try {
       const s = signal ? AbortSignal.any([signal, AbortSignal.timeout(9000)]) : AbortSignal.timeout(9000);
       const maxBytes = 1024 * 1024;
@@ -280,18 +300,22 @@ export async function readBriefSources(project, { signal } = {}) {
       const date =
         raw.match(/<meta[^>]*property=["']article:published_time["'][^>]*content=["']([^"']+)/i)?.[1] || '';
       if (excerpt)
-        known.set(url, { url, title, excerpt, date, publisher: new URL(url).hostname, type: 'user-source' });
+        known.set(sourceKey({url}), { url, title, excerpt, date, publisher: new URL(url).hostname, type: 'user-source' });
     } catch {
       signal?.throwIfAborted();
     }
   }
   return [...known.values()];
 }
-async function catalogBody(url, signal, accept) {
+async function catalogBody(url, signal, accept, inspect=false) {
   const timeout = AbortSignal.timeout(10_000);
   const deadline = signal ? AbortSignal.any([signal, timeout]) : timeout;
   const maxBytes = 3 * 1024 * 1024;
-  const res = await publicRequest(url, deadline, 0, { accept, maxBytes });
+  const res = await publicRequest(url, deadline, 0, { accept, maxBytes:inspect?videoLimit:maxBytes });
+  if(inspect){
+    const ext=mimeExtensions[String(res.headers['content-type']||'').toLowerCase().split(';')[0]];
+    if(ext){res.destroy();return {kind:suffixKind('https://media.invalid/content'+ext)};}
+  }
   if (accept === 'text/html' && !/^text\/html\b/i.test(res.headers['content-type'] || '')) {
     res.destroy();
     throw Error('目录没有返回 HTML。');
@@ -306,7 +330,8 @@ async function catalogBody(url, signal, accept) {
     }
     parts.push(part);
   }
-  return Buffer.concat(parts).toString('utf8');
+  const html=Buffer.concat(parts).toString('utf8');
+  return inspect?{url:res.publicUrl,html}:html;
 }
 async function json(url, signal) {
   return JSON.parse(await catalogBody(url, signal, 'application/json'));
@@ -465,8 +490,8 @@ async function nasa(query, kind, readJson, signal) {
   if (results.length && results.every((r) => r.status === 'rejected')) throw results[0].reason;
   return results.flatMap((r) => (r.status === 'fulfilled' && r.value ? [r.value] : []));
 }
-async function openverse(query, readJson, signal) {
-  const url = new URL('https://api.openverse.org/v1/images/');
+async function openverse(query, readJson, signal, kind='image') {
+  const url = new URL('https://api.openverse.org/v1/'+(kind==='audio'?'audio':'images')+'/');
   url.search = new URLSearchParams({ q: query, license: 'cc0,by,by-sa,pdm', page_size: '6' });
   const timeout = AbortSignal.timeout(5000);
   const data = await readJson(url, signal ? AbortSignal.any([signal, timeout]) : timeout);
@@ -479,7 +504,7 @@ async function openverse(query, readJson, signal) {
     )
     .map((r) => ({
       provider: 'Openverse / ' + clean(r.source),
-      kind: 'image',
+      kind,
       title: clean(r.title),
       url: r.foreign_landing_url,
       downloadUrl: r.url,
@@ -519,7 +544,7 @@ export async function searchFacts(query, { signal,readJson=json } = {}) {
     rows: '5',
     select: 'DOI,title,abstract,published,publisher',
   });
-  const [papers, encyclopedia, primary] = await Promise.allSettled([readJson(crossref, signal), readJson(wiki, signal), robotics.test(term)?publisherFacts(term,readJson,signal):[]]);
+  const [papers, encyclopedia, primary] = await Promise.allSettled([readJson(crossref, signal), readJson(wiki, signal), publisherFacts(term,readJson,signal)]);
   signal?.throwIfAborted();
   const a =
     papers.status === 'fulfilled'
@@ -582,7 +607,7 @@ function interleave(groups) {
       const mirrored = all.some(
         (other) =>
           other.provider !== item.provider &&
-          item.statement.length > 100 &&
+          item.statement?.length > 100 &&
           other.statement === item.statement &&
           (item.title.includes(other.title) || other.title.includes(item.title))
       );
@@ -591,20 +616,21 @@ function interleave(groups) {
   return { distinct: all, mirrors };
 }
 export async function searchSources(query, {
-  signal, kind = 'any', onDiagnostic, readJson = json, readHtml = publisherHtml, catalogs = publisherCatalogs, roboticsCatalog = dailySources, channelSearch=youtubeSources,
+  signal, kind = 'any', urls, onDiagnostic, readJson = json, readHtml = publisherHtml, catalogs = publisherCatalogs, roboticsCatalog = dailySources, channelSearch=youtubeSources,archiveSearch=archiveVideos,
 } = {}) {
-  const term = String(query || '')
-    .trim()
-    .slice(0, 200);
-  if (!term) return [];
-  if (!['any', 'video', 'image'].includes(kind)) throw Error('素材类型须为 any、video 或 image。');
-  if(youtubeId(term))return channelSearch(term,{signal});
+  const raw=String(query||'').trim(),term=raw.slice(0,200);
+  if (!['any','video','image','audio'].includes(kind))throw Error('请选择视频、图片、音频或全部素材。');
+  if(urls?.length||/^\w+:\/\//i.test(raw))return webCandidates(urls?.length?urls:[raw],{kind,channelSearch,signal,onDiagnostic,
+    readHtml:readHtml===publisherHtml?(url,s)=>catalogBody(url,s,'text/html',true):readHtml});
+  if(!term)return [];
+  if(kind==='audio')return openverse(term,readJson,signal,kind);
+  const caller=signal,deadline=AbortSignal.timeout(12000);
+  signal=caller?AbortSignal.any([caller,deadline]):deadline;
   const space = spaceTerms.test(term) && nasaQuery(term);
   const requests = [];
   for (const type of kind === 'any' ? ['video', 'image'] : [kind]) {
     if(robotics.test(term)) {
       requests.push({name:'每日 X 素材仓库',type,result:roboticsCatalog(term,{readJson,signal,kind:type})});
-      if(type==='video')requests.push({name:'YouTube',type,result:channelSearch(term,{signal})});
     }
     if (type === 'video') for (const catalog of catalogs) {
       const q = space || term;
@@ -614,9 +640,14 @@ export async function searchSources(query, {
     if (space) requests.push({ name: 'NASA', type, result: nasa(space, type, readJson, signal) });
     requests.push({ name: 'Wikimedia Commons', type, result: commons(term, type, readJson, signal) });
     if (type === 'image') requests.push({ name: 'Openverse', type, result: openverse(term, readJson, signal) });
+    if(type==='video'&&archiveSearch)requests.push({name:'Internet Archive',type,result:archiveSearch(term,{readJson,signal})});
+    if (type === 'video' && channelSearch) {
+      const timeout=AbortSignal.timeout(10500);
+      requests.push({name:'YouTube',type,result:channelSearch(term,{signal:signal?AbortSignal.any([signal,timeout]):timeout})});
+    }
   }
   const settled = await Promise.allSettled(requests.map((r) => r.result));
-  signal?.throwIfAborted();
+  caller?.throwIfAborted();
   const groups = { video: [], image: [] },
     failures = [];
   settled.forEach((result, i) => {
@@ -639,6 +670,14 @@ export async function searchSources(query, {
     ...video.mirrors,
     ...image.mirrors,
   ].slice(0, 12);
+}
+
+export async function importPublicLink(store,id,url,rights,signal) {
+  const file=webUrl(url);
+  if(!file)throw Error('请输入公开的 HTTPS 媒体直链。');
+  const u=new URL(file);
+  return importSource(store,id,{url:file,downloadUrl:file,provider:u.hostname,title:u.pathname.split('/').pop()||u.hostname,
+    credit:u.hostname,license:clean(rights)||'使用范围待核',rights:clean(rights),evidenceLevel:'direct-media'}, {manual:true,signal});
 }
 
 function expectedKind(entry) {

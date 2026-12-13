@@ -1,3 +1,4 @@
+import {outputView} from '../www/tracks.js';
 import {localAtSource} from '../www/clip-automation.js';
 import {portraitFindings} from './presentation.mjs';
 import {execFile} from 'node:child_process';
@@ -139,7 +140,7 @@ function measuredSpeechEdge(project,caption,edge) {
   const hash=project.assets.find(a=>a.id===voice.assetId)?.sha256,alignment=hash&&project.speechAlignments?.[hash];
   const cue=alignment?.cues?.[caption.speechCue];
   if(!cue||alignment.audioHash!==hash||normText(cue.text)!==normText(caption.text)) return false;
-  const fps=project.profile.fps,t=cue[edge],projected=Math.max(0,Math.min(voice.duration,Math.round((t*fps-(voice.sourceIn||0))/(voice.speed||1))));
+  const fps=project.profile.fps,t=cue[edge],projected=Math.max(0,Math.min(voice.duration,Math.round(localAtSource(voice,t*fps))));
   if(!Number.isFinite(t)||voice.start+projected!==(edge==='start'?caption.start:caption.start+caption.duration))return false;
   return Math.abs(t-alignment.audible?.[edge])<=.5/fps||alignment.method==='whisper.cpp'&&alignment.segments?.some(s=>Math.abs(t-s[edge])<=.5/fps);
 }
@@ -213,7 +214,7 @@ async function audioChecks(project,narration,{ffmpeg,videoPath,signal},findings,
     if(!sourceHash||!asset.sha256||sourceHash!==asset.sha256) {
       findings.push(issue('voice-source-'+clip.id,'unknown','本地旁白原件不存在或内容已变化','重新关联工程导入时的原件。',from,to));continue;
     }
-    if((clip.speed??1)!==1 || clip.duration/fps<.45) {evidence.audio.push({clip:clip.id,method:'source-hash',sourceHash});continue;}
+    if(clip.timeMap || (clip.speed??1)!==1 || clip.duration/fps<.45) {evidence.audio.push({clip:clip.id,method:'source-hash',sourceHash});continue;}
     const results=[],dropouts=[];
     const seconds=clip.duration/fps, length=Math.min(.38,seconds*.32);
     for(const fraction of [.16,.50,.78]) {
@@ -262,6 +263,7 @@ function currentDirectorFindings(project) {
   return problems;
 }
 export async function reviewProject(project,{videoPath,srtPath,findings=[],signal,preview=false,comparePreview,styleSpec,styleMusicResource,previousCandidate,resolveTool=defaultResolver}={}) {
+  project=outputView(project);
   const problems=[...findings,...currentDirectorFindings(project)],evidence={audio:[],decode:false};
   const meta={revision:project.revision,frameRate:project.profile.fps,artifactSha256:null,subtitleSha256:null,candidatePlayable:false,evidence,
     limitations:['波形与抽帧提供技术证据。音色自然度、发音、节奏偏好和未标注的动作语义需要原速观看或试听。']};
