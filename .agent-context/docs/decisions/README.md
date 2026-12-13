@@ -4,3 +4,4 @@
 已接受决定保留历史；改变时新记录 supersedes 旧编号，旧记录补替代链接，不改写原理由。
 
 - [0001 · 让 Codex 直接操作多轨工程并自动采集公开素材](0001-studio-editing-and-media.md) · T-006 分支方案，待人工审阅。
+- [0002 · 让预览、后台回看和个人库共用可追溯的工程版本](0002-editor-preview-evidence-library.md) · T-006 第三阶段，待人工审阅。

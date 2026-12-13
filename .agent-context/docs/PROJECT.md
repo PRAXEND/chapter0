@@ -25,7 +25,7 @@
 | [T-003-github-media · GitHub 素材导入](tasks/T-003-github-media.md) | Mac 工作台维护者 | 已合入共享开发分支，两条原片已在本机质量验证版成功导入。[PR #8](https://github.com/PRAXEND/chapter0/pull/8) |
 | [T-004-live-edit-review · 剪辑提交、文字比例和审片开关](tasks/T-004-live-edit-review.md) | Mac 工作台维护者 | 已合入共享开发分支并在本机质量验证版安装，待创作者体验验收。[PR #9](https://github.com/PRAXEND/chapter0/pull/9) |
 | [T-005-preview-progress · 工程预览与进度滚动](tasks/T-005-preview-progress.md) | Mac 工作台维护者 | 已合入共享开发分支，已装入本机质量验证版。[PR #10](https://github.com/PRAXEND/chapter0/pull/10) |
-| [T-006-glass-editing · 剪辑台与编辑工具](tasks/T-006-glass-editing.md) | Mac 工作台维护者 | [PR #11](https://github.com/PRAXEND/chapter0/pull/11) 开发分支已实现多轨、动效、混音、批量导出、默认联网采集与[后台工具](../../apps/studio/CODEX-TOOLS.md)。质量验证版已本机复测，待人工审阅，未合入共享分支。[能力核查和差距](../../apps/studio/EDITING-AUDIT.md) |
+| [T-006-glass-editing · 剪辑台与编辑工具](tasks/T-006-glass-editing.md) | Mac 工作台维护者 | [PR #11](https://github.com/PRAXEND/chapter0/pull/11) 开发分支已实现多轨、动效、混音、批量导出、默认联网采集与[后台工具](../../apps/studio/CODEX-TOOLS.md)。同一任务分支已加入分段预览、双屏精剪、连续回看和个人库。质量验证版已本机安装，400 项回归通过。双层 1080p 通过 10/10 轮，v8 空缓存通过 6/8 轮，首轮出现两次位置更新超时。待同伴审阅，未合入共享分支。[能力核查和差距](../../apps/studio/EDITING-AUDIT.md) |
 
 从[任务索引](tasks/README.md)进入同一份记录。既有的 Mac 与插件研发证据继续维护在[历史任务目录](../../docs/tasks/README.md)。新开并行任务时登记结果、分支和涉及模块，仅凭本机保留的旧 worktree 无法推断谁在工作。
 

@@ -87,6 +87,8 @@ node scripts/test-webview.mjs
 
 ```sh
 export VIDEO_STUDIO_FFMPEG_DIR="$VIDEO_STUDIO_RESOURCE_DIR/bin"
+export VIDEO_STUDIO_METAL_HELPER="$VIDEO_STUDIO_FFMPEG_DIR/metal-preview"
+test -x "$VIDEO_STUDIO_METAL_HELPER"
 export VIDEO_STUDIO_TEST_CODEX="$VIDEO_STUDIO_RESOURCE_DIR/codex-runtime/$(cat "$VIDEO_STUDIO_RESOURCE_DIR/codex-executable.txt")"
 test -x "$VIDEO_STUDIO_TEST_CODEX"
 node --test test/studio-actions.test.mjs test/director.test.mjs test/exports.test.mjs
@@ -105,3 +107,31 @@ VIDEO_STUDIO_TEST_PUBLIC_MEDIA=1 node --test --test-name-pattern='live public pa
 - **工具未出现。** 核对使用的是同一构建的 Codex 和 Node，创作回合先查询 `studio_capabilities`。用 `studio_context` 检查工程版本、选区、轨道、分享与素材范围。终审没有创作工具。`studio_action` 的 `paramsJson` 传 JSON 对象字符串，先计划或试调，再按相同版本提交。409 或锁冲突后应重读。不要强制覆盖用户刚做的改动。[调用示例](../../apps/studio/CODEX-TOOLS.md)
 - **预览与成片不同。** 比较相同修订、帧率和帧号，切换原片精度、检查代理与原件指纹。原片离线先重连同一文件。检查轨道、编组、上层遮挡与调节层。J 倒放只用于找画面，响度读数不能替代正常速度试听。失焦应停止本机麦克风。自动化录音回归使用合成输入。
 - **导出与恢复。** 逐项检查快照修订、范围和交付格式，在本工程队列取消或重试。独立导出不影响自动终审结论。OTIO 会携带引用的完整原片。给其他人继续编辑前优先选便携工程，检验重新打开后需重新授权分享且不含私人音色登记。回退前保留工程与资料库副本，退出空闲的质量应用后再恢复匹配版本。
+
+## T-006 播放、局部修订和个人库
+
+先确认检出 `codex/glass-studio-editing`，在 `apps/studio` 执行。沿用上方 `VIDEO_STUDIO_RESOURCE_DIR` 和二进制路径设置。完整回归未指定 `VIDEO_STUDIO_METAL_HELPER` 时会跳过硬件实测，检查输出中的跳过数。用 `otool -L "$VIDEO_STUDIO_RESOURCE_DIR/../MacOS/video-studio"` 核对 macOS 主程序已链接 `AVKit.framework`。使用同一质量包里的 FFmpeg、Node 和助手。完整操作见[播放复测](../../apps/studio/MEDIA.md#播放复测)和[剪辑能力核查](../../apps/studio/EDITING-AUDIT.md)。
+
+```sh
+node --test --test-concurrency=2 test/preview-cache.test.mjs test/master-depth.test.mjs test/frame-clock.test.mjs test/timeline-playback.test.mjs
+node --test --test-concurrency=2 test/mix-bus.test.mjs test/creative-bank.test.mjs test/studio-actions.test.mjs
+node --test --test-concurrency=1 test/portrait-fade-window.test.mjs test/creative-roundtrip.test.mjs
+node scripts/verify-editor-tools.mjs
+# 临时生成一条带音频的校准片，保留检查器的 48 帧输出
+TEMP_DIR="$(mktemp -d)"
+export VIDEO_STUDIO_TEST_CLIP="$TEMP_DIR/sample.mp4"
+"$VIDEO_STUDIO_FFMPEG_DIR/ffmpeg" -v error -f lavfi -i testsrc2=s=320x180:r=24:d=6 -f lavfi -i sine=f=440:r=48000:d=6 -c:v libx264 -pix_fmt yuv420p -c:a aac "$VIDEO_STUDIO_TEST_CLIP"
+node scripts/verify-clip-inspector.mjs "$VIDEO_STUDIO_TEST_CLIP" "$TEMP_DIR/inspector"
+node scripts/test-webview.mjs "$TEMP_DIR/webview.png"
+node scripts/verify-sound-clock.mjs 29.97
+# 当本机已安装 Whisper 语音模型和中文系统音色时
+node scripts/verify-interview-clock.mjs
+node scripts/verify-continuous-playback.mjs 1080 1 auto editor cold
+node scripts/verify-continuous-playback.mjs 1080 10 auto editor
+VIDEO_STUDIO_PROBE_CLOCK=1 node scripts/verify-continuous-playback.mjs v8-portrait 1 auto editor cold
+```
+
+- **拖动或播放慢。** 记录显示精度、素材分辨率和帧率，区分首次合成、已准备窗口、已导出成片三种输入。对照 `slow` 里的定位耗时、WebKit 读入元数据和定位结束事件。检查 `paints`、`waiting`、`over`、`seams` 与真实掉帧计数。先确认代理是否生成且原件仍可读。只在开发进程临时设 `VIDEO_STUDIO_DISABLE_METAL=1` 或 `VIDEO_STUDIO_DISABLE_VT=1`，在新的临时资料库复现以排除缓存命中。检查完移除变量。
+- **音画边界有疑问。** 对比相同工程帧率、片段入点和变速，试听合成与母版同一时刻。复测脚本按播放器真实追加字节的 SHA-256 独立解码，核验窗口、音频标记和空洞。物理扬声器、蓝牙延迟与内容听感需另测。试听间隔内有修改时重新生成 A/B 对照。仅用响度或失真检测不能标记已听过。
+- **跟踪和回看。** 先检查原片动作证据及置信区间。换源后重新采样。`timeline.patch` 已返回新修订而对照取证失败时，重新读取当前工程并单独调用 `review.compare`。不要再次提交修改。核对当前帧分享状态，终审和创作分别核验。
+- **找不到个人库条目。** 对照个人库和本工程草稿、归档状态、固定版本、风格和分享范围。跨工程素材保留来源与授权，文件变更或缺失先修复原工程。模板文件只传数据层，不带源素材、可执行代码或个人音色。旧工程使用原先固定版本。升级或回退前备份整份资料库和项目文件，勿将新版写入的工程直接交给旧应用。
