@@ -28,7 +28,7 @@ try{
     raw.writeInt16LE(Math.round((pos>=step*.3&&pos<step*.5?16500:3300)*Math.sin(i*2*Math.PI*487/48000)),2*i);
   }
   await Promise.all([
-    exec('/usr/bin/xcrun',['swiftc',fileURLToPath(new URL('../test/timeline-player-webkit.swift',import.meta.url)),'-o',helper]),
+    exec('/usr/bin/xcrun',['swiftc',fileURLToPath(new URL('../test/timeline-player-webkit.swift',import.meta.url)),'-framework','AVKit','-o',helper]),
     exec(ff,[...ffBase,'-f','lavfi','-i','testsrc2=s=320x180','-frames:v','1',image]),
     writeFile(path.join(root,'tone.raw'),raw).then(()=>exec(ff,[...ffBase,'-f','s16le','-ar','48000','-ac','1','-i',path.join(root,'tone.raw'),sound]))
   ]);

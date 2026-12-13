@@ -25,7 +25,7 @@ try{
   assert.equal(info.frames,count);assert.equal(info.width,p.profile.width);assert.ok(count>12*fps+4);
   const at=fps*6-3;
   const script=path.join(root,'probe.js'),helper=path.join(root,'webkit-playback');
-  await exec('/usr/bin/xcrun',['swiftc',fileURLToPath(new URL('../test/timeline-player-webkit.swift',import.meta.url)),'-o',helper]);
+  await exec('/usr/bin/xcrun',['swiftc',fileURLToPath(new URL('../test/timeline-player-webkit.swift',import.meta.url)),'-framework','AVKit','-o',helper]);
   // Use the actual playback component in an ordinary WKWebView with a native click.
   await writeFile(script,`
     const report=v=>webkit.messageHandlers.transport.postMessage(v);

@@ -19,7 +19,7 @@ const server=await startStudio({root:path.join(root,'data'),owner:false,
 try{
   const binary=path.join(root,'editor-webkit'),probe=path.join(root,'probe.js'),movie=path.join(root,'target.mp4');
   await Promise.all([
-    run('/usr/bin/xcrun',['swiftc',src('timeline-player-webkit.swift'),'-o',binary],{timeout:90000}),
+    run('/usr/bin/xcrun',['swiftc',src('timeline-player-webkit.swift'),'-framework','AVKit','-o',binary],{timeout:90000}),
     run(await requiredTool('ffmpeg'),['-v','error','-f','lavfi','-i','color=c=0x122733:s=320x180:r=30:d=9',
       '-f','lavfi','-i','testsrc=s=52x44:r=30:d=9','-f','lavfi','-i','sine=frequency=330:sample_rate=48000:d=9',
       '-filter_complex',"[0:v][1:v]overlay=x='134+25*t':y=68:shortest=1[out]",'-map','[out]','-map','2:a',

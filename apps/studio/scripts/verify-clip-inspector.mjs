@@ -59,7 +59,7 @@ try{
       inspector.dispose();send({revision:p.revision,dragged,rotation:120});
     }catch(error){send({error:String(error),stack:error.stack});}
   `);
-  await execute('/usr/bin/xcrun',['swiftc',path.join(root,'test/timeline-player-webkit.swift'),'-o',bin],{timeout:120000});
+  await execute('/usr/bin/xcrun',['swiftc',path.join(root,'test/timeline-player-webkit.swift'),'-framework','AVKit','-o',bin],{timeout:120000});
   const run=await execute(bin,['http://127.0.0.1:'+service.address().port,js],{timeout:108000}).catch(e=>{throw Error(e.stdout||e.stderr||e.message);});
   const result=JSON.parse(run.stdout.trim());p=store.get(p.id);
   const out=process.argv[3]?path.resolve(process.argv[3]):tmp;await mkdir(out,{recursive:true});

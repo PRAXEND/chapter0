@@ -1,6 +1,7 @@
 import AppKit
 import WebKit
 
+// Link with -framework AVKit as in src-tauri/build.rs.
 // Local integration probe. The caller supplies an isolated Studio URL and a JS test body.
 // Only the browser owned by this process can receive the click.
 final class Probe: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
@@ -41,6 +42,14 @@ final class Probe: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
         func offset(_ time:TimeInterval)->Int{Int(((time-start)*1000).rounded())}
         var data=m
         data["nativeGaps"]=mainGaps.map{[offset($0.0),$0.1]}
+        if let seeking=m["seekingMs"] as? NSNumber, let first=m["first"] as? NSNumber {
+            let zero=start - (seeking.doubleValue + first.doubleValue)/1000
+            let length=Int(seeking.doubleValue.rounded())
+            data["nativeSeekGaps"]=mainGaps.compactMap { tick, gap -> [Int]? in
+                let end=Int(((tick-zero)*1000).rounded())
+                return end>=0 && end-gap<length ? [end,gap] : nil
+            }
+        }
         data["nativeVisibility"]=visibleEvents.map{[offset($0.0),$0.1 ? 1 : 0]}
         return data
     }

@@ -121,7 +121,7 @@ try{
  }
  const json=JSON.stringify({id:p.id,timeline:p.timeline,profile:p.profile,revision:p.revision,assets:p.assets.map(({path,...a})=>a)});
  const scriptFile=path.join(dir,'check.js'),helper=path.join(dir,'probe');
- await promisify(execFile)('/usr/bin/xcrun',['swiftc',fileURLToPath(new URL('../test/timeline-player-webkit.swift',import.meta.url)),'-o',helper]);
+ await promisify(execFile)('/usr/bin/xcrun',['swiftc',fileURLToPath(new URL('../test/timeline-player-webkit.swift',import.meta.url)),'-framework','AVKit','-o',helper]);
  await writeFile(scriptFile,`
    const send=x=>window.webkit.messageHandlers.transport.postMessage(x);
    try{
@@ -150,7 +150,7 @@ try{
        }
      };
      await wait(()=>transport.displayedFrame===0);
-     const seeks=[];
+     const seeks=[],seekStart=now();
      if(!cold)for(const f of [126,40,94,8,93,165,182,240,220,184,232,198,360,451,12,5,146,35,162,0]){
        const start=now();await transport.seek(f);await wait(()=>transport.displayedFrame===f);await tick();
        seeks.push(now()-start);
@@ -185,7 +185,12 @@ try{
        last=current;frame=f;
      }
      const result={quality,cold,stream,first,frame,elapsed:now()-start-first,max,over,seams,paints,waiting,seeks:seeks.map(Math.round),slow:transport.perSeek?.filter((_,i)=>seeks[i]>=100),seekP95:cold?null:seeks.sort((a,b)=>a-b)[18],counts:st.counts};
-     if(witness)result.events=witness();
+     if(witness){
+       result.events=witness();
+       // Native callbacks are measured relative to playback. Align them
+       // with jumps as well, without changing any acceptance threshold.
+       result.seekingMs=start-seekStart;
+     }
      transport.destroy();send(result);
    }catch(error){send({error:String(error),stack:error.stack});}
  `);
